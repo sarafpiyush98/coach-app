@@ -378,27 +378,53 @@ describe("Nov 30 Clean Reset, Warm-Ups, Hebe's Macros & Cardio Tracker", () => {
     expect(getSplitWarmupRoutine("cardio_pool")[0].id).toContain("cardio");
   });
 
-  it("includes full Hebe's Cafe P/C/F macro catalog and verified chain benchmarks", () => {
+  it("includes full Zomato-verified Hebe's Cafe P/C/F macro catalog and verified chain benchmarks", () => {
     const expectedHebe = [
-      "hebe_mega_panini",
-      "hebe_mega_panini_clean",
       "hebe_salsa_chicken",
+      "hebe_chicken_bowl",
+      "hebe_chicken_omelette",
+      "hebe_chicken_omelette_toast",
+      "hebe_egg_inside_egg",
       "hebe_salsa_toast",
       "hebe_salsa_solo",
-      "hebe_chicken_omelette",
-      "hebe_chicken_bowl",
+      "hebe_veggie_omelette",
+      "hebe_paprika_chicken_bowl",
+      "hebe_garlic_chicken_bowl",
+      "hebe_chicken_tikka_bowl",
       "hebe_shrimps_bowl",
+      "hebe_ramen_chicken_bowl",
+      "hebe_soya_rice_bowl",
+      "hebe_paneer_tikka_bowl",
+      "hebe_veg_delight_bowl",
+      "hebe_caesar_chicken",
+      "hebe_tribean_chicken",
+      "hebe_tribean_salad",
+      "hebe_med_salad",
+      "hebe_quinoa_salad",
+      "hebe_corn_salad",
+      "hebe_garden_salad",
+      "hebe_chicken_gyro",
+      "hebe_bbq_wings",
       "hebe_grilled_panini",
+      "hebe_peri_panini",
+      "hebe_mega_panini_clean",
+      "hebe_mega_panini",
+      "hebe_addon_chicken",
+      "hebe_addon_shrimps",
+      "hebe_addon_egg",
       "hebe_banana_almond",
-      "mezziki_bowl",
     ];
     for (const id of expectedHebe) {
       const p = FOOD_PRESETS.find((item) => item.id === id);
       expect(p, `Missing preset ${id}`).toBeDefined();
+      expect(p!.spot).toBe("Hebe's Cafe, HSR Sec 3");
       expect(p!.carbsG).toBeTypeOf("number");
       expect(p!.fatG).toBeTypeOf("number");
       expect(p!.macroSource).toBe("estimated");
     }
+
+    const mezziki = FOOD_PRESETS.find((item) => item.id === "mezziki_bowl")!;
+    expect(mezziki.spot).toBe("Mezziki, 16th Main HSR");
 
     for (const cid of ["cal_burrito_bowl", "kfc_smoky_red", "subway_salad"]) {
       const chain = FOOD_PRESETS.find((item) => item.id === cid)!;

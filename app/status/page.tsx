@@ -200,7 +200,7 @@ export default function HunterStatusPage() {
           <div className="p-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)]">
             <div className="text-[10px] text-[var(--text-muted)]">BEST STREAK</div>
             <div className="text-sm font-bold text-[#4ade80] mt-0.5">
-              {Math.max(store.bestActiveStreak || 14, streak.activeStreak)}d
+              {Math.max(store.bestActiveStreak ?? 0, streak.activeStreak)}d
             </div>
           </div>
           <div className="p-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)]">

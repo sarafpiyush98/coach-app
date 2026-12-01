@@ -17,6 +17,7 @@ import { KILI_CHECKLIST_ITEMS, WEIGHT_RAID_BOSSES } from "@/lib/monarch-catalog"
 import {
   computeStreakAndCombo,
   computeWeeklyKiliStats,
+  EPOCH_BASELINE_KG,
   isDayActive,
   useMonarchStore,
 } from "@/lib/monarch-store";
@@ -39,7 +40,7 @@ export default function RaidsPage() {
     () =>
       recomputeWeightTrend(
         store.days,
-        112.4,
+        EPOCH_BASELINE_KG,
         store.rawWeight,
         DEFAULT_EMA_ALPHA,
         todayKey

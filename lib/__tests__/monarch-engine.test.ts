@@ -1,20 +1,28 @@
 import { describe, expect, it } from "vitest";
 import {
   computeNutritionCoachAdvice,
+  computeWarmupSets,
   DEFAULT_WEEKLY_MEAL_PLAN,
   evaluateFoodViability,
   FOOD_PRESETS,
   getPrescribedWorkout,
+  getSplitWarmupRoutine,
   isPlannedMealLogged,
   WEEKDAY_ORDER,
 } from "../monarch-catalog";
 import {
+  applyNov30CleanStart,
+  computeCardioTiming,
   computeStreakAndCombo,
   computeWeeklyTraining,
   createEmptyDay,
+  EPOCH_BASELINE_KG,
+  EPOCH_RESET_VERSION,
+  EPOCH_START_DATE,
   isRealActivityDay,
   syncBossSlainIds,
   useMonarchStore,
+  type ActiveCardioSession,
   type DayRecord,
 } from "../monarch-store";
 import {
@@ -270,5 +278,158 @@ describe("Nutrition Science, OMAD Plan & Reading Tracker", () => {
     useMonarchStore.getState().removeReadingEntry(localTodayKey, logs[0].id);
     const updatedBook = useMonarchStore.getState().books.find((b) => b.id === book.id);
     expect(updatedBook?.currentPage).toBe(17); // 25 - 8 = 17
+  });
+});
+
+describe("Nov 30 Clean Reset, Warm-Ups, Hebe's Macros & Cardio Tracker", () => {
+  it("resets corrupted pre-Nov-30 legacy state while preserving real Nov 30+ user logs idempotently", () => {
+    const base = useMonarchStore.getState();
+    const corrupted = {
+      ...base,
+      epochResetVersion: undefined,
+      legacyXp: 4850,
+      legacyWorkouts: 82,
+      earnedXp: 470,
+      weightEma: 108.7,
+      bestWeightEma: 102.8,
+      kiliMeters: 1470,
+      lateNightsSaved: 8,
+      bestActiveStreak: 14,
+      slainBossIds: ["gatekeeper", "iron_golem"],
+      coachBanner: "Week 1 starts Mon Nov 30",
+      books: [{ id: "bk_1", title: "Great Expectations", currentPage: 70, totalPages: 443, status: "reading" as const, startedAtIso: "2026-11-30T10:00:00Z" }],
+      days: {
+        "2026-11-25": { ...createEmptyDay("2026-11-25"), scaleWeightKg: 75.4 },
+        "2026-11-26": { ...createEmptyDay("2026-11-26"), scaleWeightKg: 75.5 },
+        "2026-11-29": { ...createEmptyDay("2026-11-29"), samsungSteps: 4784 },
+        "2026-11-30": {
+          ...createEmptyDay("2026-11-30"),
+          scaleWeightKg: 114.8,
+          samsungSteps: 18193,
+          steps10kAwarded: true,
+          steps15kAwarded: true,
+          dinnerSkipped: true,
+          readingFloorXpAwarded: true,
+          workouts: [
+            {
+              id: "wo_nov30",
+              timeIso: "2026-11-30T11:00:00+05:30",
+              split: "upper_a" as const,
+              arena: "cg_gym" as const,
+              gateRank: "regular" as const,
+              setsCompleted: 21,
+              verticalGainM: 25,
+              xpAwarded: 120,
+            },
+          ],
+          foods: [
+            {
+              id: "fd_nov30",
+              timeIso: "2026-11-30T14:00:00+05:30",
+              label: "OMAD Plate",
+              kcal: 1700,
+              proteinG: 89,
+              multiplier: 1,
+            },
+          ],
+        },
+        "2026-12-01": {
+          ...createEmptyDay("2026-12-01"),
+          scaleWeightKg: 113.3,
+          samsungSteps: 4326,
+        },
+      },
+    };
+
+    const cleaned = applyNov30CleanStart(corrupted);
+    expect(cleaned.epochResetVersion).toBe(EPOCH_RESET_VERSION);
+    expect(Object.keys(cleaned.days).sort()).toEqual(["2026-11-30", "2026-12-01"]);
+    expect(cleaned.days["2026-11-25"]).toBeUndefined();
+    expect(cleaned.legacyXp).toBe(0);
+    expect(cleaned.legacyWorkouts).toBe(0);
+    expect(cleaned.coachBanner).toBe("");
+    expect(cleaned.weightEma).toBe(114.6);
+    expect(cleaned.bestWeightEma).toBe(114.6);
+    expect(cleaned.rawWeight).toBe(113.3);
+    expect(cleaned.slainBossIds).toEqual(["gatekeeper"]); // NOT iron_golem (110 kg)!
+    expect(cleaned.kiliMeters).toBe(105); // 25m upper_a + 45m (10k) + 35m (15k)
+    expect(cleaned.lateNightsSaved).toBe(1);
+    expect(cleaned.books).toHaveLength(1);
+    expect(EPOCH_START_DATE).toBe("2026-11-30");
+    expect(EPOCH_BASELINE_KG).toBe(114.8);
+
+    // Idempotent second pass preserves everything
+    const again = applyNov30CleanStart(cleaned);
+    expect(again).toBe(cleaned);
+  });
+
+  it("generates compound warm-up sets rounded to 2.5 kg and split-specific warm-up routines", () => {
+    expect(computeWarmupSets(20, true)).toEqual([]);
+    expect(computeWarmupSets(40, false)).toEqual([]);
+    const bench60 = computeWarmupSets(60, true);
+    expect(bench60.map((s) => [s.label, s.weightKg, s.reps])).toEqual([
+      ["W1", 30, 8],
+      ["W2", 42.5, 5],
+      ["W3", 50, 2],
+    ]);
+
+    expect(getSplitWarmupRoutine("upper_a").length).toBeGreaterThanOrEqual(3);
+    expect(getSplitWarmupRoutine("lower_a")[0].id).toContain("lower");
+    expect(getSplitWarmupRoutine("cardio_pool")[0].id).toContain("cardio");
+  });
+
+  it("includes full Hebe's Cafe P/C/F macro catalog and verified chain benchmarks", () => {
+    const expectedHebe = [
+      "hebe_mega_panini",
+      "hebe_mega_panini_clean",
+      "hebe_salsa_chicken",
+      "hebe_salsa_toast",
+      "hebe_salsa_solo",
+      "hebe_chicken_omelette",
+      "hebe_chicken_bowl",
+      "hebe_shrimps_bowl",
+      "hebe_grilled_panini",
+      "hebe_banana_almond",
+      "mezziki_bowl",
+    ];
+    for (const id of expectedHebe) {
+      const p = FOOD_PRESETS.find((item) => item.id === id);
+      expect(p, `Missing preset ${id}`).toBeDefined();
+      expect(p!.carbsG).toBeTypeOf("number");
+      expect(p!.fatG).toBeTypeOf("number");
+      expect(p!.macroSource).toBe("estimated");
+    }
+
+    for (const cid of ["cal_burrito_bowl", "kfc_smoky_red", "subway_salad"]) {
+      const chain = FOOD_PRESETS.find((item) => item.id === cid)!;
+      expect(chain.macroSource).toBe("verified");
+      expect(chain.carbsG).toBeTypeOf("number");
+      expect(chain.fatG).toBeTypeOf("number");
+    }
+  });
+
+  it("tracks active, rest, pause, and pace math in computeCardioTiming", () => {
+    const start = 1_700_000_000_000;
+    const session: ActiveCardioSession = {
+      activity: "jog",
+      startedAtIso: new Date(start).toISOString(),
+      startedAtMs: start,
+      phase: "rest",
+      phaseStartedAtMs: start + 600_000, // 10 min after start
+      pausedAtMs: start + 720_000, // paused after 2m in rest (120s)
+      totalPausedMs: 0,
+      phasePausedMs: 0,
+      phaseTotalsSec: { warmup: 180, active: 420, rest: 0, cooldown: 0 },
+      laps: [],
+      distanceKm: 2.0,
+      notes: "",
+    };
+
+    const timing = computeCardioTiming(session, start + 900_000); // pausedAtMs freezes clock!
+    expect(timing.currentPhaseElapsedSec).toBe(120);
+    expect(timing.totalActiveSec).toBe(600);
+    expect(timing.totalRestSec).toBe(120);
+    expect(timing.totalElapsedSec).toBe(720);
+    expect(timing.paceMinPerKm).toBe(6); // 12m / 2km = 6.0 min/km
   });
 });

@@ -4,15 +4,22 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronUp,
+  Flame,
   Info,
+  Play,
+  Plus,
   RefreshCw,
   RotateCcw,
   Timer,
   X,
 } from "lucide-react";
 import {
+  computeWarmupSets,
   GATE_RANKS,
   getPrescribedWorkout,
+  getSplitWarmupRoutine,
   normalizeGateRankInput,
   SPLITS,
   type ArenaId,
@@ -74,6 +81,10 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   const syncActiveSession = useMonarchStore((s) => s.syncActiveSession);
   const setActiveSetLog = useMonarchStore((s) => s.setActiveSetLog);
   const toggleActiveSet = useMonarchStore((s) => s.toggleActiveSet);
+  const toggleWarmupDrill = useMonarchStore((s) => s.toggleWarmupDrill);
+  const toggleWarmupSet = useMonarchStore((s) => s.toggleWarmupSet);
+  const startActiveRestTimer = useMonarchStore((s) => s.startActiveRestTimer);
+  const extendActiveRestTimer = useMonarchStore((s) => s.extendActiveRestTimer);
   const clearActiveRestTimer = useMonarchStore((s) => s.clearActiveRestTimer);
   const discardActiveSession = useMonarchStore((s) => s.discardActiveSession);
   const clearSurvivalFloor = useMonarchStore((s) => s.clearSurvivalFloor);
@@ -87,10 +98,12 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     () => getPrescribedWorkout(arena, split, normRank),
     [arena, split, normRank]
   );
+  const warmupDrills = useMemo(() => getSplitWarmupRoutine(split), [split]);
 
   const [nowMs, setNowMs] = useState<number>(() => nowEpochMs());
   const [wakeActive, setWakeActive] = useState<boolean>(false);
   const [openTips, setOpenTips] = useState<Record<string, boolean>>({});
+  const [warmupOpen, setWarmupOpen] = useState<boolean>(true);
   const [zeroFinishPrompt, setZeroFinishPrompt] = useState(false);
   const wakeRef = useRef<WakeLockSentinelLike | null>(null);
   const pingedRestAtRef = useRef<number | null>(null);
@@ -165,23 +178,25 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     };
   }, [open]);
 
-  // Wall-clock count-up rest stopwatch honoring per-exercise restSec
+  // Wall-clock workout + rest countdown tick
   const lastSetAtMs = activeSession?.lastSetAtMs ?? null;
   const restTargetSec = activeSession?.activeRestTargetSec ?? 90;
   useEffect(() => {
-    if (!open || !lastSetAtMs) return;
+    if (!open) return;
     const id = setInterval(() => {
       const now = nowEpochMs();
       setNowMs(now);
-      const sec = Math.floor((now - lastSetAtMs) / 1000);
-      if (restTargetSec > 0 && sec >= restTargetSec && pingedRestAtRef.current !== lastSetAtMs) {
-        pingedRestAtRef.current = lastSetAtMs;
-        try {
-          navigator.vibrate?.([120, 60, 120]);
-        } catch {
-          // ignore
+      if (lastSetAtMs) {
+        const sec = Math.floor((now - lastSetAtMs) / 1000);
+        if (restTargetSec > 0 && sec >= restTargetSec && pingedRestAtRef.current !== lastSetAtMs) {
+          pingedRestAtRef.current = lastSetAtMs;
+          try {
+            navigator.vibrate?.([120, 60, 120]);
+          } catch {
+            // ignore
+          }
+          playSystemPing();
         }
-        playSystemPing();
       }
     }, 1000);
     return () => clearInterval(id);
@@ -273,7 +288,25 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   const elapsedRestSec =
     lastSetAtMs !== null ? Math.max(0, Math.floor((nowMs - lastSetAtMs) / 1000)) : null;
 
-  const targetSec = Math.max(45, restTargetSec || 90);
+  const targetSec = Math.max(15, restTargetSec || 90);
+  const restRemainingSec =
+    elapsedRestSec !== null ? targetSec - elapsedRestSec : null;
+  const restProgressPct =
+    elapsedRestSec !== null ? Math.min(100, Math.round((elapsedRestSec / targetSec) * 100)) : 0;
+
+  const workoutElapsedSec = activeSession?.startedAtMs
+    ? Math.max(0, Math.floor((nowMs - activeSession.startedAtMs) / 1000))
+    : 0;
+
+  const restDurations = activeSession?.restDurationsSec ?? [];
+  const avgRestSec =
+    restDurations.length > 0
+      ? Math.round(restDurations.reduce((a, b) => a + b, 0) / restDurations.length)
+      : null;
+
+  const completedWarmupDrills = activeSession?.completedWarmupDrillIds ?? [];
+  const completedWarmupSetKeys = activeSession?.completedWarmupSetKeys ?? [];
+
   const restPhase =
     elapsedRestSec === null
       ? null
@@ -506,6 +539,102 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
         </div>
       </div>
 
+      {/* Sticky Live Workout & Rest Tracker Bar */}
+      <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-0)]/95 backdrop-blur-sm">
+        <div className="max-w-lg mx-auto space-y-2">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+            <div className="flex items-center gap-3 text-[var(--text-secondary)]">
+              <span className="inline-flex items-center gap-1 text-[var(--text-primary)] font-semibold">
+                <Timer size={12} className="text-[#60a5fa]" />
+                {formatRestDuration(workoutElapsedSec)}
+              </span>
+              <span>
+                {doneSets}/{totalSets} sets
+              </span>
+              <span>
+                Avg rest: {avgRestSec !== null ? formatRestDuration(avgRestSec) : "--"}
+              </span>
+            </div>
+
+            {restRemainingSec !== null ? (
+              <span
+                className={`font-semibold ${
+                  restRemainingSec <= 0 ? "text-[#4ade80]" : "text-[#93c5fd]"
+                }`}
+              >
+                {restRemainingSec > 0
+                  ? `${formatRestDuration(restRemainingSec)} left`
+                  : `READY (+${formatRestDuration(Math.abs(restRemainingSec))})`}
+              </span>
+            ) : (
+              <span className="text-[var(--text-muted)]">Rest idle</span>
+            )}
+          </div>
+
+          {elapsedRestSec !== null && (
+            <div className="h-1 w-full rounded-full bg-[var(--surface-2)] overflow-hidden">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  (restRemainingSec ?? 0) <= 0 ? "bg-[#22c55e]" : "bg-[#3b6cf6]"
+                }`}
+                style={{ width: `${restProgressPct}%` }}
+              />
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-1.5 flex-wrap">
+            <div className="flex items-center gap-1">
+              {[60, 90, 120, 180].map((sec) => (
+                <button
+                  key={sec}
+                  onClick={() => {
+                    setNowMs(nowEpochMs());
+                    startActiveRestTimer(sec);
+                  }}
+                  className={`h-7 px-2 rounded-lg font-mono text-[11px] border transition-colors ${
+                    elapsedRestSec !== null && targetSec === sec
+                      ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd] font-semibold"
+                      : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {sec < 120 ? `${sec}s` : `${sec / 60}m`}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => {
+                  setNowMs(nowEpochMs());
+                  startActiveRestTimer(targetSec);
+                }}
+                className="h-7 px-2.5 rounded-lg bg-[#3b6cf6]/15 border border-[#3b6cf6]/40 text-[#93c5fd] text-[11px] font-medium inline-flex items-center gap-1"
+              >
+                <Play size={10} />
+                <span>{elapsedRestSec !== null ? "Reset" : "Start Rest"}</span>
+              </button>
+              <button
+                onClick={() => {
+                  setNowMs(nowEpochMs());
+                  extendActiveRestTimer(30);
+                }}
+                className="h-7 px-2 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-mono text-[11px] inline-flex items-center gap-0.5"
+              >
+                <Plus size={10} />30s
+              </button>
+              {elapsedRestSec !== null && (
+                <button
+                  onClick={clearActiveRestTimer}
+                  className="h-7 px-2 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] text-[11px]"
+                >
+                  Skip
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* Exercise List */}
       <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4 pb-36 max-w-lg w-full mx-auto">
         {sessionMismatch && activeSession && (
@@ -554,6 +683,71 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
           </p>
         )}
 
+        {/* Collapsible Simple Pre-Lift Warm-Up */}
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-1)] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setWarmupOpen((v) => !v)}
+            className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Flame size={14} className="text-[#f59e0b] shrink-0" />
+              <span className="text-xs font-semibold tracking-wide text-[var(--text-primary)] truncate">
+                Simple Warm-Up (3-5 min)
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[11px] font-mono tabular-nums text-[#4ade80]">
+                {warmupDrills.filter((d) => completedWarmupDrills.includes(d.id)).length}/{warmupDrills.length}
+              </span>
+              {warmupOpen ? (
+                <ChevronUp size={15} className="text-[var(--text-muted)]" />
+              ) : (
+                <ChevronDown size={15} className="text-[var(--text-muted)]" />
+              )}
+            </div>
+          </button>
+
+          {warmupOpen && (
+            <div className="px-4 pb-3.5 pt-1 space-y-2 border-t border-[var(--border-subtle)]">
+              {warmupDrills.map((drill) => {
+                const done = completedWarmupDrills.includes(drill.id);
+                return (
+                  <button
+                    key={drill.id}
+                    type="button"
+                    onClick={() => toggleWarmupDrill(drill.id)}
+                    className={`w-full p-2.5 rounded-xl border text-left flex items-start justify-between gap-2.5 transition-colors ${
+                      done
+                        ? "bg-[#22c55e]/12 border-[#22c55e]/40"
+                        : "bg-[var(--surface-0)] border-[var(--border-subtle)] hover:border-[var(--border-accent)]"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-[var(--text-primary)]">
+                        {drill.name}
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">
+                        {drill.cue}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 px-2 py-0.5 rounded-lg font-mono text-[11px] inline-flex items-center gap-1 ${
+                        done
+                          ? "bg-[#22c55e]/20 text-[#4ade80]"
+                          : "bg-[var(--surface-2)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {done && <Check size={11} />}
+                      <span>{drill.durationOrReps}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         {exercises.map((ex, idx) => {
           const {
             progKey,
@@ -592,6 +786,13 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
               !ex.timeBased &&
               setList.some((s) => s.done && s.reps > maxCap)
           );
+          const isCompoundLift =
+            Boolean(isSwapped ? ex.swap.isBarbellCompound : ex.isBarbellCompound) ||
+            (ex.restSec >= 90 &&
+              (setList[0]?.weightKg ?? 0) >= 35 &&
+              activeTrackLoad &&
+              !activeBodyweightOnly);
+          const warmupSets = computeWarmupSets(setList[0]?.weightKg ?? 0, isCompoundLift);
 
           return (
             <div key={ex.id} className="space-y-4">
@@ -681,6 +882,43 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                         Too light -&gt; +{stepKg} kg next
                       </span>
                     )}
+                  </div>
+                )}
+
+                {/* Progressive Compound Warm-Up Sets */}
+                {warmupSets.length > 0 && (
+                  <div className="mt-3 pt-2.5 border-t border-[var(--border-subtle)] space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                      <span>Warm-up ramp (non-fatiguing)</span>
+                      <span className="font-mono">target {setList[0]?.weightKg ?? 0} kg</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {warmupSets.map((ws) => {
+                        const wuDone = completedWarmupSetKeys.includes(`${ex.id}:${ws.id}`);
+                        return (
+                          <button
+                            key={ws.id}
+                            type="button"
+                            onClick={() => {
+                              setNowMs(nowEpochMs());
+                              const { turnedOn } = toggleWarmupSet(ex.id, ws.id, ws.restSec);
+                              if (turnedOn) playSystemPing();
+                            }}
+                            className={`h-8 px-2.5 rounded-lg border font-mono text-[11px] inline-flex items-center gap-1 transition-colors ${
+                              wuDone
+                                ? "bg-[#22c55e]/20 border-[#22c55e]/45 text-[#4ade80]"
+                                : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            }`}
+                          >
+                            {wuDone && <Check size={11} />}
+                            <span className="font-semibold">{ws.label}</span>
+                            <span>
+                              {ws.weightKg}kg x {ws.reps}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 

@@ -20,6 +20,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { CardioTrackerSheet } from "@/components/cardio-tracker-sheet";
 import { CombatSheet, formatRestDuration } from "@/components/combat-sheet";
 import { FuelSheet, tierBadgeStyle } from "@/components/fuel-sheet";
 import { MealPlanSheet } from "@/components/meal-plan-sheet";
@@ -48,17 +49,20 @@ import {
   type SplitId,
 } from "@/lib/monarch-catalog";
 import {
+  computeCardioTiming,
   computeDeloadAdvisory,
   computeReadingStreak,
   computeWeeklyAvgKcal,
   computeWeeklyTraining,
   createEmptyDay,
+  EPOCH_BASELINE_KG,
   getAmbientShadow,
   getDailyReadingPages,
   getDailyTotals,
   levelFromMonarchXp,
   MOVEMENT_PRESETS,
   useMonarchStore,
+  type CardioActivityType,
   type MovementKind,
 } from "@/lib/monarch-store";
 import { useTodayKey } from "@/lib/use-today-key";
@@ -144,8 +148,11 @@ export default function CommandDeckPage() {
   const clearSurvivalFloor = useMonarchStore((s) => s.clearSurvivalFloor);
   const logFoodPreset = useMonarchStore((s) => s.logFoodPreset);
   const lockDinnerSkip = useMonarchStore((s) => s.lockDinnerSkip);
+  const dismissCoachBanner = useMonarchStore((s) => s.dismissCoachBanner);
 
   const [combatOpen, setCombatOpen] = useState(false);
+  const [cardioOpen, setCardioOpen] = useState(false);
+  const [cardioActivity, setCardioActivity] = useState<CardioActivityType>("jog");
   const [switchOpen, setSwitchOpen] = useState(false);
   const [fuelSheetOpen, setFuelSheetOpen] = useState(false);
   const [mealPlanOpen, setMealPlanOpen] = useState(false);
@@ -154,7 +161,7 @@ export default function CommandDeckPage() {
   const [stepsSheetOpen, setStepsSheetOpen] = useState(false);
   const [contextSheetOpen, setContextSheetOpen] = useState(false);
   const [weightEditorOpen, setWeightEditorOpen] = useState(false);
-  const [draftWeight, setDraftWeight] = useState(112.4);
+  const [draftWeight, setDraftWeight] = useState(EPOCH_BASELINE_KG);
   const [draftBf, setDraftBf] = useState("");
   const [draftBw, setDraftBw] = useState("");
   const [bleBusy, setBleBusy] = useState(false);
@@ -181,7 +188,7 @@ export default function CommandDeckPage() {
     () =>
       recomputeWeightTrend(
         store.days,
-        112.4,
+        EPOCH_BASELINE_KG,
         store.rawWeight,
         DEFAULT_EMA_ALPHA,
         todayKey
@@ -274,11 +281,15 @@ export default function CommandDeckPage() {
     };
   }, [store.activeSession, store.swappedExercises, todayKey]);
 
+  const activeCardio = store.activeCardio ?? null;
+  const activeCardioTiming = activeCardio ? computeCardioTiming(activeCardio, nowMs) : null;
+
   useEffect(() => {
-    if (!activeResume?.lastSetAtMs) return;
+    const cardioTick = Boolean(activeCardio && activeCardio.pausedAtMs === null);
+    if (!activeResume?.lastSetAtMs && !cardioTick) return;
     const id = setInterval(() => setNowMs(nowEpochMs()), 1000);
     return () => clearInterval(id);
-  }, [activeResume?.lastSetAtMs]);
+  }, [activeResume?.lastSetAtMs, activeCardio]);
 
   const normGateRank = normalizeGateRankInput(store.gateRank as string);
   const prescribedPreview = useMemo(
@@ -874,17 +885,48 @@ export default function CommandDeckPage() {
       {/* OPTIONAL ACTIONABLE SYSTEM BANNERS */}
       {(store.coachBanner.trim() ||
         activeResume ||
+        activeCardio ||
         sleepLowAlert ||
         deload.recommended ||
         actionableDirective) && (
         <div className="space-y-2.5">
           {store.coachBanner.trim() && (
             <div className="rounded-2xl px-4 py-3 bg-[var(--surface-1)] border border-[#f59e0b]/35 flex items-center justify-between gap-3">
-              <p className="text-xs text-[var(--text-primary)] leading-snug">
+              <p className="text-xs text-[var(--text-primary)] leading-snug min-w-0">
                 <span className="font-semibold text-[#fbbf24] mr-1.5">System Note:</span>
                 {store.coachBanner}
               </p>
+              <button
+                type="button"
+                onClick={dismissCoachBanner}
+                className="shrink-0 w-7 h-7 rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                aria-label="Dismiss system note"
+              >
+                <X size={13} />
+              </button>
             </div>
+          )}
+
+          {activeCardio && activeCardioTiming && (
+            <button
+              type="button"
+              onClick={() => {
+                setCardioActivity(activeCardio.activity);
+                setCardioOpen(true);
+              }}
+              className="w-full rounded-2xl px-4 py-3 bg-[#22c55e]/10 border border-[#22c55e]/40 flex items-center justify-between text-left"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-2 h-2 rounded-full bg-[#4ade80] animate-pulse shrink-0" />
+                <span className="text-xs font-medium text-[var(--text-primary)] truncate">
+                  Live {activeCardio.activity === "jog" ? "Jog" : activeCardio.activity === "pool" ? "Pool" : "Walk"}{" "}
+                  ({activeCardio.phase === "rest" ? "Rest" : activeCardio.phase}) ·{" "}
+                  {formatRestDuration(activeCardioTiming.totalElapsedSec)}
+                  {activeCardio.pausedAtMs !== null ? " · Paused" : ""}
+                </span>
+              </div>
+              <span className="text-xs font-semibold text-[#4ade80] shrink-0">Open</span>
+            </button>
           )}
 
           {sleepLowAlert && (
@@ -1221,31 +1263,46 @@ export default function CommandDeckPage() {
             5m Floor
           </button>
           <button
-            onClick={() => handleQuickMove("zone2_jog")}
+            onClick={() => {
+              setCardioActivity("jog");
+              setCardioOpen(true);
+            }}
             className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
-              today.movements.some((m) => m.kind === "zone2_jog")
-                ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
-                : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              activeCardio?.activity === "jog"
+                ? "bg-[#3b6cf6]/18 border-[#3b6cf6]/50 text-[#93c5fd]"
+                : today.movements.some((m) => m.kind === "zone2_jog")
+                  ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
+                  : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
             Jog
           </button>
           <button
-            onClick={() => handleQuickMove("brisk_walk")}
+            onClick={() => {
+              setCardioActivity("walk");
+              setCardioOpen(true);
+            }}
             className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
-              today.movements.some((m) => m.kind === "brisk_walk")
-                ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
-                : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              activeCardio?.activity === "walk"
+                ? "bg-[#3b6cf6]/18 border-[#3b6cf6]/50 text-[#93c5fd]"
+                : today.movements.some((m) => m.kind === "brisk_walk")
+                  ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
+                  : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
             Walk
           </button>
           <button
-            onClick={() => handleQuickMove("cg_swim")}
+            onClick={() => {
+              setCardioActivity("pool");
+              setCardioOpen(true);
+            }}
             className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
-              today.movements.some((m) => m.kind === "cg_swim")
-                ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
-                : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              activeCardio?.activity === "pool"
+                ? "bg-[#3b6cf6]/18 border-[#3b6cf6]/50 text-[#93c5fd]"
+                : today.movements.some((m) => m.kind === "cg_swim")
+                  ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
+                  : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
             Pool
@@ -1554,6 +1611,11 @@ export default function CommandDeckPage() {
 
       {/* MODULAR BOTTOM SHEETS */}
       <CombatSheet open={combatOpen} onClose={() => setCombatOpen(false)} />
+      <CardioTrackerSheet
+        open={cardioOpen}
+        initialActivity={cardioActivity}
+        onClose={() => setCardioOpen(false)}
+      />
       <FuelSheet
         open={fuelSheetOpen}
         onClose={() => setFuelSheetOpen(false)}

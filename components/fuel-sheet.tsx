@@ -393,32 +393,55 @@ function FuelSheetBody({
             ))}
           </div>
 
-          {/* Search input on list tabs */}
+          {/* Search input + quick spot chip on list tabs */}
           {tab !== "new" && (
-            <div className="relative">
-              <Search
-                size={14}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
-              />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={
-                  tab === "all"
-                    ? "Search tandoori, eggs, salad, nuts, fruit, whey..."
-                    : "Filter dishes or spots..."
-                }
-                className="w-full h-9 pl-8 pr-8 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-accent)]"
-              />
-              {query && (
-                <button
-                  onClick={() => setQuery("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                  aria-label="Clear search"
-                >
-                  <X size={13} />
-                </button>
+            <div className="space-y-2">
+              <div className="relative">
+                <Search
+                  size={14}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+                />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={
+                    tab === "all"
+                      ? "Search Hebe's, tandoori, eggs, salad, nuts, whey..."
+                      : "Filter dishes or spots (try Hebe's)..."
+                  }
+                  className="w-full h-9 pl-8 pr-8 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-accent)]"
+                />
+                {query && (
+                  <button
+                    onClick={() => setQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    aria-label="Clear search"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+              {(tab === "for_you" || tab === "all") && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  {["Hebe's", "Whey", "Egg", "Tandoori"].map((chip) => {
+                    const active = query.toLowerCase() === chip.toLowerCase();
+                    return (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => setQuery(active ? "" : chip)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-medium border shrink-0 transition-colors ${
+                          active
+                            ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd]"
+                            : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {chip}
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
           )}
@@ -458,9 +481,25 @@ function FuelSheetBody({
                           {preset.shortLabel}
                         </p>
                       </div>
-                      <p className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
-                        {preset.spot} · {viability.label}
-                      </p>
+                      <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                        <p className="text-[11px] text-[var(--text-muted)] truncate">
+                          {preset.spot}
+                          {preset.carbsG !== undefined && preset.fatG !== undefined
+                            ? ` · ${preset.proteinG}P / ${preset.carbsG}C / ${preset.fatG}F`
+                            : ` · ${viability.label}`}
+                        </p>
+                        {preset.macroSource && (
+                          <span
+                            className={`px-1.5 py-0.2 rounded text-[9px] font-mono shrink-0 ${
+                              preset.macroSource === "verified"
+                                ? "bg-[#22c55e]/15 text-[#4ade80]"
+                                : "bg-[#f59e0b]/15 text-[#fbbf24]"
+                            }`}
+                          >
+                            {preset.macroSource === "verified" ? "Verified" : "Est."}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">

@@ -150,6 +150,9 @@ export interface WorkoutLogSummary {
   e1rm?: number;
   verticalGainM: number;
   xpAwarded: number;
+  durationMin?: number;
+  totalRestSec?: number;
+  avgRestSec?: number | null;
 }
 
 export type MovementKind =
@@ -265,38 +268,16 @@ export interface ActiveWorkoutSession {
   benchWeight: number;
   benchReps: number;
   startedAtMs?: number;
+  pausedAtMs?: number | null;
+  totalPausedMs?: number;
   lastSetAtMs: number | null;
   activeRestTargetSec?: number | null;
   lastExerciseId?: string | null;
+  lastSetIdx?: number | null;
   completedWarmupDrillIds?: string[];
   completedWarmupSetKeys?: string[];
   restDurationsSec?: number[];
-}
-
-export type CardioActivityType = "jog" | "walk" | "pool";
-export type CardioPhase = "warmup" | "active" | "rest" | "cooldown";
-
-export interface CardioLap {
-  id: string;
-  phase: CardioPhase;
-  durationSec: number;
-  distanceKm?: number;
-  endedAtIso: string;
-}
-
-export interface ActiveCardioSession {
-  activity: CardioActivityType;
-  startedAtIso: string;
-  startedAtMs: number;
-  phase: CardioPhase;
-  phaseStartedAtMs: number;
-  pausedAtMs: number | null;
-  totalPausedMs: number;
-  phasePausedMs: number;
-  phaseTotalsSec: Record<CardioPhase, number>;
-  laps: CardioLap[];
-  distanceKm: number;
-  notes: string;
+  restAfterSetSec?: Record<string, Record<number, number>>;
 }
 
 export interface MonarchPersistedState {
@@ -339,7 +320,6 @@ export interface MonarchPersistedState {
   webhookUrl: string;
   swappedExercises: Record<string, boolean>;
   activeSession: ActiveWorkoutSession | null;
-  activeCardio?: ActiveCardioSession | null;
   savedFoods: SavedFoodItem[];
   weeklyMealPlan: Record<WeekdayKey, DayMealPlan>;
   weeklyMealPlanCustomized: boolean;
@@ -383,22 +363,11 @@ export interface MonarchActions {
   }) => { turnedOn: boolean };
   toggleWarmupDrill: (drillId: string) => void;
   toggleWarmupSet: (exId: string, warmupId: string, restSec: number) => { turnedOn: boolean };
+  toggleActiveSessionPause: () => void;
   startActiveRestTimer: (durationSec: number) => void;
   extendActiveRestTimer: (deltaSec: number) => void;
   clearActiveRestTimer: () => void;
   discardActiveSession: () => void;
-  startCardioSession: (activity: CardioActivityType) => void;
-  switchCardioPhase: (nextPhase: CardioPhase) => void;
-  toggleCardioPause: () => void;
-  recordCardioLap: () => void;
-  setCardioDistance: (km: number) => void;
-  finishCardioSession: () => {
-    xpAwarded: number;
-    verticalGainM: number;
-    totalElapsedSec: number;
-    totalRestSec: number;
-  };
-  discardCardioSession: () => void;
   toggleRestDay: () => { isRest: boolean };
   toggleDailyRitual: (kind: "water" | "electrolytes" | "creatine") => {
     done: boolean;
@@ -422,12 +391,18 @@ export interface MonarchActions {
       allSetsAtCap?: boolean;
     }>;
     verticalGainM?: number;
+    durationMin?: number;
+    totalRestSec?: number;
+    avgRestSec?: number | null;
   }) => {
     xpAwarded: number;
     isPr: boolean;
     prsHit: number;
     newE1rm?: number;
     nextSplit: SplitId;
+    durationMin: number;
+    totalRestSec: number;
+    avgRestSec: number | null;
   };
   logQuickMovement: (kind: MovementKind) => { xpAwarded: number; verticalGainM: number };
   logFoodPreset: (presetId: string, multiplier?: number, slot?: MealSlot) => {
@@ -534,44 +509,40 @@ export const EPOCH_START_DATE = "2026-11-30";
 export const EPOCH_BASELINE_KG = 114.8;
 export const EPOCH_RESET_VERSION = "2026-11-30-v1";
 
-export function computeCardioTiming(
-  session: ActiveCardioSession,
+export function computeWorkoutClock(
+  session: ActiveWorkoutSession,
   nowMs: number = Date.now()
 ): {
-  currentPhaseElapsedSec: number;
-  phaseSeconds: Record<CardioPhase, number>;
-  totalActiveSec: number;
+  elapsedWorkoutSec: number;
+  elapsedRestSec: number | null;
   totalRestSec: number;
-  totalElapsedSec: number;
-  paceMinPerKm: number | null;
+  avgRestSec: number | null;
+  isPaused: boolean;
 } {
+  const isPaused = Boolean(session.pausedAtMs);
   const effectiveNow = session.pausedAtMs ?? nowMs;
-  const currentPhaseElapsedSec = Math.max(
-    0,
-    Math.floor((effectiveNow - session.phaseStartedAtMs - session.phasePausedMs) / 1000)
-  );
-  const phaseSeconds: Record<CardioPhase, number> = {
-    warmup: session.phaseTotalsSec.warmup ?? 0,
-    active: session.phaseTotalsSec.active ?? 0,
-    rest: session.phaseTotalsSec.rest ?? 0,
-    cooldown: session.phaseTotalsSec.cooldown ?? 0,
-  };
-  phaseSeconds[session.phase] += currentPhaseElapsedSec;
-  const totalActiveSec = phaseSeconds.warmup + phaseSeconds.active + phaseSeconds.cooldown;
-  const totalRestSec = phaseSeconds.rest;
-  const totalElapsedSec = totalActiveSec + totalRestSec;
-  const paceMinPerKm =
-    session.distanceKm > 0.05 && totalElapsedSec > 0
-      ? Math.round((totalElapsedSec / 60 / session.distanceKm) * 10) / 10
+  const totalPausedMs = session.totalPausedMs ?? 0;
+  const elapsedWorkoutSec = session.startedAtMs
+    ? Math.max(0, Math.floor((effectiveNow - session.startedAtMs - totalPausedMs) / 1000))
+    : 0;
+  const elapsedRestSec =
+    session.lastSetAtMs !== null
+      ? Math.max(0, Math.floor((effectiveNow - session.lastSetAtMs) / 1000))
+      : null;
+  const completedRests = session.restDurationsSec ?? [];
+  const completedTotalRestSec = completedRests.reduce((a, b) => a + b, 0);
+  const totalRestSec = completedTotalRestSec + (elapsedRestSec ?? 0);
+  const avgRestSec =
+    completedRests.length > 0
+      ? Math.round(completedTotalRestSec / completedRests.length)
       : null;
 
   return {
-    currentPhaseElapsedSec,
-    phaseSeconds,
-    totalActiveSec,
+    elapsedWorkoutSec,
+    elapsedRestSec,
     totalRestSec,
-    totalElapsedSec,
-    paceMinPerKm,
+    avgRestSec,
+    isPaused,
   };
 }
 
@@ -1271,7 +1242,6 @@ const INITIAL_PERSISTED_STATE: MonarchPersistedState = {
   webhookUrl: DEFAULT_WEBHOOK_URL,
   swappedExercises: {},
   activeSession: null,
-  activeCardio: null,
   savedFoods: [],
   weeklyMealPlan: DEFAULT_WEEKLY_MEAL_PLAN,
   weeklyMealPlanCustomized: false,
@@ -1362,6 +1332,7 @@ export function applyNov30CleanStart(state: MonarchPersistedState): MonarchPersi
           completedWarmupDrillIds: state.activeSession.completedWarmupDrillIds ?? [],
           completedWarmupSetKeys: state.activeSession.completedWarmupSetKeys ?? [],
           restDurationsSec: state.activeSession.restDurationsSec ?? [],
+          restAfterSetSec: state.activeSession.restAfterSetSec ?? {},
         }
       : null;
 
@@ -1384,7 +1355,6 @@ export function applyNov30CleanStart(state: MonarchPersistedState): MonarchPersi
     coachBanner: "",
     dismissedBannerText: "",
     activeSession,
-    activeCardio: state.activeCardio ?? null,
     pendingSyncDates: (state.pendingSyncDates ?? []).filter((dt) => dt >= EPOCH_START_DATE),
     days: keptDays,
   };
@@ -1435,9 +1405,13 @@ function getOrCreateActiveSession(
     return {
       ...current,
       startedAtMs: current.startedAtMs ?? Date.now(),
+      pausedAtMs: current.pausedAtMs ?? null,
+      totalPausedMs: current.totalPausedMs ?? 0,
+      lastSetIdx: current.lastSetIdx ?? null,
       completedWarmupDrillIds: current.completedWarmupDrillIds ?? [],
       completedWarmupSetKeys: current.completedWarmupSetKeys ?? [],
       restDurationsSec: current.restDurationsSec ?? [],
+      restAfterSetSec: current.restAfterSetSec ?? {},
     };
   }
   return {
@@ -1451,26 +1425,51 @@ function getOrCreateActiveSession(
     benchWeight: s.benchBest.weightKg || 60,
     benchReps: 8,
     startedAtMs: Date.now(),
+    pausedAtMs: null,
+    totalPausedMs: 0,
     lastSetAtMs: null,
     activeRestTargetSec: null,
     lastExerciseId: null,
+    lastSetIdx: null,
     completedWarmupDrillIds: [],
     completedWarmupSetKeys: [],
     restDurationsSec: [],
+    restAfterSetSec: {},
   };
 }
 
-function appendCompletedRestDuration(
+function recordCompletedRest(
   prev: ActiveWorkoutSession,
   nowMs: number
-): number[] {
-  const existing = prev.restDurationsSec ?? [];
-  if (!prev.lastSetAtMs) return existing;
-  const elapsedSec = Math.round((nowMs - prev.lastSetAtMs) / 1000);
-  if (elapsedSec >= 5 && elapsedSec <= 600) {
-    return [...existing, elapsedSec];
+): {
+  restDurationsSec: number[];
+  restAfterSetSec: Record<string, Record<number, number>>;
+} {
+  const existingList = prev.restDurationsSec ?? [];
+  const existingMap = prev.restAfterSetSec ?? {};
+  if (!prev.lastSetAtMs) {
+    return { restDurationsSec: existingList, restAfterSetSec: existingMap };
   }
-  return existing;
+  const effectiveNow = prev.pausedAtMs ?? nowMs;
+  const elapsedSec = Math.round((effectiveNow - prev.lastSetAtMs) / 1000);
+  if (elapsedSec < 5 || elapsedSec > 900) {
+    return { restDurationsSec: existingList, restAfterSetSec: existingMap };
+  }
+  const nextList = [...existingList, elapsedSec];
+  if (prev.lastExerciseId && prev.lastSetIdx !== null && prev.lastSetIdx !== undefined) {
+    const prevExMap = existingMap[prev.lastExerciseId] ?? {};
+    return {
+      restDurationsSec: nextList,
+      restAfterSetSec: {
+        ...existingMap,
+        [prev.lastExerciseId]: {
+          ...prevExMap,
+          [prev.lastSetIdx]: elapsedSec,
+        },
+      },
+    };
+  }
+  return { restDurationsSec: nextList, restAfterSetSec: existingMap };
 }
 
 export const useMonarchStore = create<MonarchStore>()(
@@ -1639,13 +1638,20 @@ export const useMonarchStore = create<MonarchStore>()(
         const turnedOn = !padded[setIdx];
         padded[setIdx] = turnedOn;
         const now = Date.now();
-        const restDurationsSec = turnedOn
-          ? appendCompletedRestDuration(prev, now)
-          : prev.restDurationsSec ?? [];
+        const recorded = turnedOn
+          ? recordCompletedRest(prev, now)
+          : {
+              restDurationsSec: prev.restDurationsSec ?? [],
+              restAfterSetSec: prev.restAfterSetSec ?? {},
+            };
+        const unpauseDelta =
+          turnedOn && prev.pausedAtMs ? Math.max(0, now - prev.pausedAtMs) : 0;
 
         set({
           activeSession: {
             ...prev,
+            pausedAtMs: turnedOn ? null : prev.pausedAtMs,
+            totalPausedMs: (prev.totalPausedMs ?? 0) + unpauseDelta,
             completedSets: {
               ...prev.completedSets,
               [exId]: padded,
@@ -1653,7 +1659,9 @@ export const useMonarchStore = create<MonarchStore>()(
             lastSetAtMs: turnedOn ? now : prev.lastSetAtMs,
             activeRestTargetSec: turnedOn ? (restSec ?? 90) : prev.activeRestTargetSec,
             lastExerciseId: turnedOn ? exId : prev.lastExerciseId,
-            restDurationsSec,
+            lastSetIdx: turnedOn ? setIdx : prev.lastSetIdx,
+            restDurationsSec: recorded.restDurationsSec,
+            restAfterSetSec: recorded.restAfterSetSec,
           },
         });
         return { turnedOn };
@@ -1682,29 +1690,71 @@ export const useMonarchStore = create<MonarchStore>()(
         const turnedOn = !cur.includes(setKey);
         const next = turnedOn ? [...cur, setKey] : cur.filter((k) => k !== setKey);
         const now = Date.now();
+        const recorded = turnedOn
+          ? recordCompletedRest(base, now)
+          : {
+              restDurationsSec: base.restDurationsSec ?? [],
+              restAfterSetSec: base.restAfterSetSec ?? {},
+            };
+        const unpauseDelta =
+          turnedOn && base.pausedAtMs ? Math.max(0, now - base.pausedAtMs) : 0;
+
         set({
           activeSession: {
             ...base,
+            pausedAtMs: turnedOn ? null : base.pausedAtMs,
+            totalPausedMs: (base.totalPausedMs ?? 0) + unpauseDelta,
             completedWarmupSetKeys: next,
             lastSetAtMs: turnedOn ? now : base.lastSetAtMs,
             activeRestTargetSec: turnedOn ? restSec : base.activeRestTargetSec,
             lastExerciseId: turnedOn ? exId : base.lastExerciseId,
+            lastSetIdx: turnedOn ? null : base.lastSetIdx,
+            restDurationsSec: recorded.restDurationsSec,
+            restAfterSetSec: recorded.restAfterSetSec,
           },
         });
         return { turnedOn };
+      },
+
+      toggleActiveSessionPause: () => {
+        const key = getTodayKey();
+        const base = getOrCreateActiveSession(get(), key);
+        const now = Date.now();
+        if (base.pausedAtMs === null || base.pausedAtMs === undefined) {
+          set({
+            activeSession: {
+              ...base,
+              pausedAtMs: now,
+            },
+          });
+          return;
+        }
+        const pausedDelta = Math.max(0, now - base.pausedAtMs);
+        set({
+          activeSession: {
+            ...base,
+            pausedAtMs: null,
+            totalPausedMs: (base.totalPausedMs ?? 0) + pausedDelta,
+            lastSetAtMs: base.lastSetAtMs !== null ? base.lastSetAtMs + pausedDelta : null,
+          },
+        });
       },
 
       startActiveRestTimer: (durationSec) => {
         const key = getTodayKey();
         const base = getOrCreateActiveSession(get(), key);
         const now = Date.now();
-        const restDurationsSec = appendCompletedRestDuration(base, now);
+        const recorded = recordCompletedRest(base, now);
+        const unpauseDelta = base.pausedAtMs ? Math.max(0, now - base.pausedAtMs) : 0;
         set({
           activeSession: {
             ...base,
+            pausedAtMs: null,
+            totalPausedMs: (base.totalPausedMs ?? 0) + unpauseDelta,
             lastSetAtMs: now,
             activeRestTargetSec: Math.max(15, Math.round(durationSec)),
-            restDurationsSec,
+            restDurationsSec: recorded.restDurationsSec,
+            restAfterSetSec: recorded.restAfterSetSec,
           },
         });
       },
@@ -1735,218 +1785,19 @@ export const useMonarchStore = create<MonarchStore>()(
         set((s) => {
           if (!s.activeSession) return { activeSession: null };
           const now = Date.now();
-          const restDurationsSec = appendCompletedRestDuration(s.activeSession, now);
+          const recorded = recordCompletedRest(s.activeSession, now);
           return {
             activeSession: {
               ...s.activeSession,
               lastSetAtMs: null,
               activeRestTargetSec: null,
-              restDurationsSec,
+              restDurationsSec: recorded.restDurationsSec,
+              restAfterSetSec: recorded.restAfterSetSec,
             },
           };
         }),
 
       discardActiveSession: () => set({ activeSession: null }),
-
-      startCardioSession: (activity) => {
-        const now = Date.now();
-        set({
-          activeCardio: {
-            activity,
-            startedAtIso: new Date(now).toISOString(),
-            startedAtMs: now,
-            phase: "warmup",
-            phaseStartedAtMs: now,
-            pausedAtMs: null,
-            totalPausedMs: 0,
-            phasePausedMs: 0,
-            phaseTotalsSec: { warmup: 0, active: 0, rest: 0, cooldown: 0 },
-            laps: [],
-            distanceKm: 0,
-            notes: "",
-          },
-        });
-      },
-
-      switchCardioPhase: (nextPhase) => {
-        const cur = get().activeCardio;
-        if (!cur || cur.phase === nextPhase) return;
-        const now = Date.now();
-        const effectiveNow = cur.pausedAtMs ?? now;
-        const timing = computeCardioTiming(cur, effectiveNow);
-        const lapSec = timing.currentPhaseElapsedSec;
-        const nextTotals = {
-          ...cur.phaseTotalsSec,
-          [cur.phase]: (cur.phaseTotalsSec[cur.phase] ?? 0) + lapSec,
-        };
-        const nextLaps =
-          lapSec > 0
-            ? [
-                ...cur.laps,
-                {
-                  id: makeId("lap"),
-                  phase: cur.phase,
-                  durationSec: lapSec,
-                  distanceKm: cur.distanceKm > 0 ? cur.distanceKm : undefined,
-                  endedAtIso: new Date(effectiveNow).toISOString(),
-                },
-              ]
-            : cur.laps;
-        set({
-          activeCardio: {
-            ...cur,
-            phase: nextPhase,
-            phaseStartedAtMs: effectiveNow,
-            phasePausedMs: 0,
-            phaseTotalsSec: nextTotals,
-            laps: nextLaps,
-          },
-        });
-      },
-
-      toggleCardioPause: () => {
-        const cur = get().activeCardio;
-        if (!cur) return;
-        const now = Date.now();
-        if (cur.pausedAtMs === null) {
-          set({ activeCardio: { ...cur, pausedAtMs: now } });
-        } else {
-          const pausedDelta = Math.max(0, now - cur.pausedAtMs);
-          set({
-            activeCardio: {
-              ...cur,
-              pausedAtMs: null,
-              totalPausedMs: cur.totalPausedMs + pausedDelta,
-              phasePausedMs: cur.phasePausedMs + pausedDelta,
-            },
-          });
-        }
-      },
-
-      recordCardioLap: () => {
-        const cur = get().activeCardio;
-        if (!cur) return;
-        const now = Date.now();
-        const effectiveNow = cur.pausedAtMs ?? now;
-        const timing = computeCardioTiming(cur, effectiveNow);
-        const lapSec = Math.max(1, timing.currentPhaseElapsedSec);
-        const nextTotals = {
-          ...cur.phaseTotalsSec,
-          [cur.phase]: (cur.phaseTotalsSec[cur.phase] ?? 0) + timing.currentPhaseElapsedSec,
-        };
-        set({
-          activeCardio: {
-            ...cur,
-            phaseStartedAtMs: effectiveNow,
-            phasePausedMs: 0,
-            phaseTotalsSec: nextTotals,
-            laps: [
-              ...cur.laps,
-              {
-                id: makeId("lap"),
-                phase: cur.phase,
-                durationSec: lapSec,
-                distanceKm: cur.distanceKm > 0 ? cur.distanceKm : undefined,
-                endedAtIso: new Date(effectiveNow).toISOString(),
-              },
-            ],
-          },
-        });
-      },
-
-      setCardioDistance: (km) => {
-        const cur = get().activeCardio;
-        if (!cur) return;
-        set({
-          activeCardio: {
-            ...cur,
-            distanceKm: Math.max(0, Math.round(km * 100) / 100),
-          },
-        });
-      },
-
-      finishCardioSession: () => {
-        const state = get();
-        const cur = state.activeCardio;
-        if (!cur) {
-          return { xpAwarded: 0, verticalGainM: 0, totalElapsedSec: 0, totalRestSec: 0 };
-        }
-        const now = Date.now();
-        const timing = computeCardioTiming(cur, now);
-        const kind: MovementKind =
-          cur.activity === "jog"
-            ? "zone2_jog"
-            : cur.activity === "pool"
-              ? "cg_swim"
-              : "brisk_walk";
-        const spec = MOVEMENT_PRESETS[kind];
-        const totalMin = Math.max(1, Math.round(timing.totalElapsedSec / 60));
-        const restMin = Math.floor(timing.totalRestSec / 60);
-        const restRemSec = timing.totalRestSec % 60;
-        const restStr =
-          timing.totalRestSec > 0
-            ? ` · Rest ${restMin}m${restRemSec > 0 ? ` ${restRemSec}s` : ""}`
-            : "";
-        const distStr = cur.distanceKm > 0 ? ` · ${cur.distanceKm.toFixed(2)} km` : "";
-        const lapCount = cur.laps.length + (timing.currentPhaseElapsedSec > 0 ? 1 : 0);
-        const lapsStr = lapCount > 1 ? ` · ${lapCount} splits` : "";
-        const activityLabel =
-          cur.activity === "jog"
-            ? "Zone-2 Jog"
-            : cur.activity === "pool"
-              ? "CG Pool Swim"
-              : "Brisk Walk";
-        const xpAwarded = applyMonarchXpBonus(spec.xp, state);
-        const key = getTodayKey();
-        const existing = state.days[key] ?? createEmptyDay(key);
-        const nextFlex = spec.grantsFlex
-          ? Math.max(existing.activeFlexKcal, 220)
-          : existing.activeFlexKcal;
-
-        const entry: MovementLogEntry = {
-          id: makeId("mv"),
-          timeIso: new Date(now).toISOString(),
-          kind,
-          label: `${totalMin}m ${activityLabel}${distStr}${restStr}${lapsStr}`,
-          verticalGainM: spec.verticalGainM,
-          grantsFlex: spec.grantsFlex,
-          xpAwarded,
-        };
-
-        const updatedDays = {
-          ...state.days,
-          [key]: {
-            ...existing,
-            activeFlexKcal: nextFlex,
-            swimSportMin:
-              cur.activity === "pool"
-                ? (existing.swimSportMin ?? 0) + totalMin
-                : existing.swimSportMin,
-            movements: [...existing.movements, entry],
-          },
-        };
-        const streak = computeStreakAndCombo(updatedDays);
-
-        set({
-          earnedXp: state.earnedXp + xpAwarded,
-          kiliMeters: state.kiliMeters + spec.verticalGainM,
-          bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
-          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
-          activeCardio: null,
-          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
-          days: updatedDays,
-        });
-        fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
-
-        return {
-          xpAwarded,
-          verticalGainM: spec.verticalGainM,
-          totalElapsedSec: timing.totalElapsedSec,
-          totalRestSec: timing.totalRestSec,
-        };
-      },
-
-      discardCardioSession: () => set({ activeCardio: null }),
 
       toggleRestDay: () => {
         const key = getTodayKey();
@@ -2044,6 +1895,9 @@ export const useMonarchStore = create<MonarchStore>()(
         benchReps,
         loggedExercises,
         verticalGainM,
+        durationMin,
+        totalRestSec,
+        avgRestSec,
       }) => {
         const key = getTodayKey();
         const state = get();
@@ -2127,6 +1981,15 @@ export const useMonarchStore = create<MonarchStore>()(
 
         const xpAwarded = applyMonarchXpBonus(rawXp, state, { isPr: isPr || prsHit > 0 });
 
+        const clock =
+          state.activeSession && state.activeSession.date === key
+            ? computeWorkoutClock(state.activeSession, Date.now())
+            : null;
+        const resolvedDurationMin =
+          durationMin ?? (clock ? Math.max(1, Math.round(clock.elapsedWorkoutSec / 60)) : 0);
+        const resolvedTotalRestSec = totalRestSec ?? (clock?.totalRestSec ?? 0);
+        const resolvedAvgRestSec = avgRestSec !== undefined ? avgRestSec : (clock?.avgRestSec ?? null);
+
         const summary: WorkoutLogSummary = {
           id: makeId("wo"),
           timeIso: new Date().toISOString(),
@@ -2139,6 +2002,9 @@ export const useMonarchStore = create<MonarchStore>()(
           e1rm: newE1rm,
           verticalGainM: gainM,
           xpAwarded,
+          durationMin: resolvedDurationMin > 0 ? resolvedDurationMin : undefined,
+          totalRestSec: resolvedTotalRestSec > 0 ? resolvedTotalRestSec : undefined,
+          avgRestSec: resolvedAvgRestSec,
         };
 
         const updatedDays = {
@@ -2170,7 +2036,16 @@ export const useMonarchStore = create<MonarchStore>()(
 
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
 
-        return { xpAwarded, isPr, prsHit, newE1rm, nextSplit };
+        return {
+          xpAwarded,
+          isPr,
+          prsHit,
+          newE1rm,
+          nextSplit,
+          durationMin: resolvedDurationMin,
+          totalRestSec: resolvedTotalRestSec,
+          avgRestSec: resolvedAvgRestSec,
+        };
       },
 
       logQuickMovement: (kind) => {
@@ -3211,7 +3086,6 @@ export const useMonarchStore = create<MonarchStore>()(
           webhookUrl: s.webhookUrl,
           swappedExercises: s.swappedExercises,
           activeSession: s.activeSession,
-          activeCardio: s.activeCardio ?? null,
           savedFoods: s.savedFoods ?? [],
           weeklyMealPlan: s.weeklyMealPlan ?? DEFAULT_WEEKLY_MEAL_PLAN,
           weeklyMealPlanCustomized: Boolean(s.weeklyMealPlanCustomized),
@@ -3362,7 +3236,6 @@ export const useMonarchStore = create<MonarchStore>()(
         webhookUrl: state.webhookUrl,
         swappedExercises: state.swappedExercises,
         activeSession: state.activeSession,
-        activeCardio: state.activeCardio ?? null,
         savedFoods: state.savedFoods ?? [],
         weeklyMealPlan: state.weeklyMealPlan ?? DEFAULT_WEEKLY_MEAL_PLAN,
         weeklyMealPlanCustomized: Boolean(state.weeklyMealPlanCustomized),

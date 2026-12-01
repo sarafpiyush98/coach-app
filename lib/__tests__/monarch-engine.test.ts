@@ -12,9 +12,9 @@ import {
 } from "../monarch-catalog";
 import {
   applyNov30CleanStart,
-  computeCardioTiming,
   computeStreakAndCombo,
   computeWeeklyTraining,
+  computeWorkoutClock,
   createEmptyDay,
   EPOCH_BASELINE_KG,
   EPOCH_RESET_VERSION,
@@ -22,7 +22,7 @@ import {
   isRealActivityDay,
   syncBossSlainIds,
   useMonarchStore,
-  type ActiveCardioSession,
+  type ActiveWorkoutSession,
   type DayRecord,
 } from "../monarch-store";
 import {
@@ -408,28 +408,68 @@ describe("Nov 30 Clean Reset, Warm-Ups, Hebe's Macros & Cardio Tracker", () => {
     }
   });
 
-  it("tracks active, rest, pause, and pace math in computeCardioTiming", () => {
+  it("tracks running workout elapsed clock, pause freeze, and per-set inter-set rest durations", () => {
     const start = 1_700_000_000_000;
-    const session: ActiveCardioSession = {
-      activity: "jog",
-      startedAtIso: new Date(start).toISOString(),
+    const session: ActiveWorkoutSession = {
+      date: "2026-12-01",
+      split: "upper_a",
+      arena: "cg_gym",
+      gateRank: "regular",
+      completedSets: { cg_bench: [true, true, false] },
+      benchWeight: 60,
+      benchReps: 8,
       startedAtMs: start,
-      phase: "rest",
-      phaseStartedAtMs: start + 600_000, // 10 min after start
-      pausedAtMs: start + 720_000, // paused after 2m in rest (120s)
-      totalPausedMs: 0,
-      phasePausedMs: 0,
-      phaseTotalsSec: { warmup: 180, active: 420, rest: 0, cooldown: 0 },
-      laps: [],
-      distanceKm: 2.0,
-      notes: "",
+      pausedAtMs: start + 720_000, // 12m elapsed
+      totalPausedMs: 60_000, // paused 1m earlier -> active clock = 11m (660s)
+      lastSetAtMs: start + 630_000, // 90s rest when paused
+      activeRestTargetSec: 120,
+      lastExerciseId: "cg_bench",
+      lastSetIdx: 1,
+      restDurationsSec: [105],
+      restAfterSetSec: { cg_bench: { 0: 105 } },
     };
 
-    const timing = computeCardioTiming(session, start + 900_000); // pausedAtMs freezes clock!
-    expect(timing.currentPhaseElapsedSec).toBe(120);
-    expect(timing.totalActiveSec).toBe(600);
-    expect(timing.totalRestSec).toBe(120);
-    expect(timing.totalElapsedSec).toBe(720);
-    expect(timing.paceMinPerKm).toBe(6); // 12m / 2km = 6.0 min/km
+    // Clock stays frozen at pausedAtMs even when wall clock advances
+    const frozen = computeWorkoutClock(session, start + 1_200_000);
+    expect(frozen.isPaused).toBe(true);
+    expect(frozen.elapsedWorkoutSec).toBe(660);
+    expect(frozen.elapsedRestSec).toBe(90);
+    expect(frozen.avgRestSec).toBe(105);
+    expect(frozen.totalRestSec).toBe(195);
+
+    // Store action logs per-set rest into restAfterSetSec when next set completes
+    const store = useMonarchStore.getState();
+    store.syncActiveSession({ reset: true, split: "upper_a", arena: "cg_gym", gateRank: "regular" });
+    store.toggleActiveSet({
+      split: "upper_a",
+      arena: "cg_gym",
+      gateRank: "regular",
+      exId: "cg_bench",
+      setIdx: 0,
+      totalSetsForEx: 3,
+      restSec: 120,
+    });
+    // Backdate lastSetAtMs by 75s so clearing rest logs 75s under set 0
+    const sAfterSet1 = useMonarchStore.getState().activeSession!;
+    useMonarchStore.setState({
+      activeSession: {
+        ...sAfterSet1,
+        startedAtMs: Date.now() - 180_000,
+        lastSetAtMs: Date.now() - 75_000,
+      },
+    });
+    useMonarchStore.getState().clearActiveRestTimer();
+    const sAfterEndRest = useMonarchStore.getState().activeSession!;
+    expect(sAfterEndRest.restAfterSetSec?.cg_bench?.[0]).toBeGreaterThanOrEqual(74);
+    expect(sAfterEndRest.restDurationsSec?.length).toBe(1);
+
+    const woRes = useMonarchStore.getState().completeGateWorkout({
+      split: "upper_a",
+      arena: "cg_gym",
+      gateRank: "regular",
+      setsCompleted: 1,
+    });
+    expect(woRes.durationMin).toBeGreaterThanOrEqual(2);
+    expect(woRes.avgRestSec).toBeGreaterThanOrEqual(74);
   });
 });

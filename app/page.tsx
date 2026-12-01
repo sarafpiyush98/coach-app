@@ -20,7 +20,6 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { CardioTrackerSheet } from "@/components/cardio-tracker-sheet";
 import { CombatSheet, formatRestDuration } from "@/components/combat-sheet";
 import { FuelSheet, tierBadgeStyle } from "@/components/fuel-sheet";
 import { MealPlanSheet } from "@/components/meal-plan-sheet";
@@ -49,11 +48,11 @@ import {
   type SplitId,
 } from "@/lib/monarch-catalog";
 import {
-  computeCardioTiming,
   computeDeloadAdvisory,
   computeReadingStreak,
   computeWeeklyAvgKcal,
   computeWeeklyTraining,
+  computeWorkoutClock,
   createEmptyDay,
   EPOCH_BASELINE_KG,
   getAmbientShadow,
@@ -62,7 +61,6 @@ import {
   levelFromMonarchXp,
   MOVEMENT_PRESETS,
   useMonarchStore,
-  type CardioActivityType,
   type MovementKind,
 } from "@/lib/monarch-store";
 import { useTodayKey } from "@/lib/use-today-key";
@@ -151,8 +149,6 @@ export default function CommandDeckPage() {
   const dismissCoachBanner = useMonarchStore((s) => s.dismissCoachBanner);
 
   const [combatOpen, setCombatOpen] = useState(false);
-  const [cardioOpen, setCardioOpen] = useState(false);
-  const [cardioActivity, setCardioActivity] = useState<CardioActivityType>("jog");
   const [switchOpen, setSwitchOpen] = useState(false);
   const [fuelSheetOpen, setFuelSheetOpen] = useState(false);
   const [mealPlanOpen, setMealPlanOpen] = useState(false);
@@ -271,6 +267,7 @@ export default function CommandDeckPage() {
       return acc + arr.slice(0, c).filter(Boolean).length;
     }, 0);
     if (checkedSets === 0) return null;
+    const sessClock = computeWorkoutClock(sess, nowMs);
     return {
       split: sess.split,
       arena: sess.arena,
@@ -278,18 +275,17 @@ export default function CommandDeckPage() {
       checkedSets,
       totalSets,
       lastSetAtMs: sess.lastSetAtMs,
+      elapsedWorkoutSec: sessClock.elapsedWorkoutSec,
+      elapsedRestSec: sessClock.elapsedRestSec,
+      isPaused: sessClock.isPaused,
     };
-  }, [store.activeSession, store.swappedExercises, todayKey]);
-
-  const activeCardio = store.activeCardio ?? null;
-  const activeCardioTiming = activeCardio ? computeCardioTiming(activeCardio, nowMs) : null;
+  }, [store.activeSession, store.swappedExercises, todayKey, nowMs]);
 
   useEffect(() => {
-    const cardioTick = Boolean(activeCardio && activeCardio.pausedAtMs === null);
-    if (!activeResume?.lastSetAtMs && !cardioTick) return;
+    if (!activeResume || activeResume.isPaused) return;
     const id = setInterval(() => setNowMs(nowEpochMs()), 1000);
     return () => clearInterval(id);
-  }, [activeResume?.lastSetAtMs, activeCardio]);
+  }, [activeResume]);
 
   const normGateRank = normalizeGateRankInput(store.gateRank as string);
   const prescribedPreview = useMemo(
@@ -885,7 +881,6 @@ export default function CommandDeckPage() {
       {/* OPTIONAL ACTIONABLE SYSTEM BANNERS */}
       {(store.coachBanner.trim() ||
         activeResume ||
-        activeCardio ||
         sleepLowAlert ||
         deload.recommended ||
         actionableDirective) && (
@@ -905,28 +900,6 @@ export default function CommandDeckPage() {
                 <X size={13} />
               </button>
             </div>
-          )}
-
-          {activeCardio && activeCardioTiming && (
-            <button
-              type="button"
-              onClick={() => {
-                setCardioActivity(activeCardio.activity);
-                setCardioOpen(true);
-              }}
-              className="w-full rounded-2xl px-4 py-3 bg-[#22c55e]/10 border border-[#22c55e]/40 flex items-center justify-between text-left"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-2 h-2 rounded-full bg-[#4ade80] animate-pulse shrink-0" />
-                <span className="text-xs font-medium text-[var(--text-primary)] truncate">
-                  Live {activeCardio.activity === "jog" ? "Jog" : activeCardio.activity === "pool" ? "Pool" : "Walk"}{" "}
-                  ({activeCardio.phase === "rest" ? "Rest" : activeCardio.phase}) ·{" "}
-                  {formatRestDuration(activeCardioTiming.totalElapsedSec)}
-                  {activeCardio.pausedAtMs !== null ? " · Paused" : ""}
-                </span>
-              </div>
-              <span className="text-xs font-semibold text-[#4ade80] shrink-0">Open</span>
-            </button>
           )}
 
           {sleepLowAlert && (
@@ -988,13 +961,12 @@ export default function CommandDeckPage() {
               <div className="flex items-center gap-2.5 min-w-0">
                 <Timer size={15} className="text-[#60a5fa] shrink-0" />
                 <span className="text-xs font-medium text-[var(--text-primary)] truncate">
-                  {formatSplitTitle(activeResume.split)} in progress ({activeResume.checkedSets}/
-                  {activeResume.totalSets} sets)
-                  {activeResume.lastSetAtMs
-                    ? ` · Resting ${formatRestDuration(
-                        Math.max(0, Math.floor((nowMs - activeResume.lastSetAtMs) / 1000))
-                      )}`
+                  {formatSplitTitle(activeResume.split)} · {formatRestDuration(activeResume.elapsedWorkoutSec)} ·{" "}
+                  {activeResume.checkedSets}/{activeResume.totalSets} sets
+                  {activeResume.elapsedRestSec !== null
+                    ? ` · Rest ${formatRestDuration(activeResume.elapsedRestSec)}`
                     : ""}
+                  {activeResume.isPaused ? " (Paused)" : ""}
                 </span>
               </div>
               <span className="text-xs font-semibold text-[#60a5fa] shrink-0">Resume</span>
@@ -1263,46 +1235,31 @@ export default function CommandDeckPage() {
             5m Floor
           </button>
           <button
-            onClick={() => {
-              setCardioActivity("jog");
-              setCardioOpen(true);
-            }}
+            onClick={() => handleQuickMove("zone2_jog")}
             className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
-              activeCardio?.activity === "jog"
-                ? "bg-[#3b6cf6]/18 border-[#3b6cf6]/50 text-[#93c5fd]"
-                : today.movements.some((m) => m.kind === "zone2_jog")
-                  ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
-                  : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              today.movements.some((m) => m.kind === "zone2_jog")
+                ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
+                : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
             Jog
           </button>
           <button
-            onClick={() => {
-              setCardioActivity("walk");
-              setCardioOpen(true);
-            }}
+            onClick={() => handleQuickMove("brisk_walk")}
             className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
-              activeCardio?.activity === "walk"
-                ? "bg-[#3b6cf6]/18 border-[#3b6cf6]/50 text-[#93c5fd]"
-                : today.movements.some((m) => m.kind === "brisk_walk")
-                  ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
-                  : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              today.movements.some((m) => m.kind === "brisk_walk")
+                ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
+                : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
             Walk
           </button>
           <button
-            onClick={() => {
-              setCardioActivity("pool");
-              setCardioOpen(true);
-            }}
+            onClick={() => handleQuickMove("cg_swim")}
             className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
-              activeCardio?.activity === "pool"
-                ? "bg-[#3b6cf6]/18 border-[#3b6cf6]/50 text-[#93c5fd]"
-                : today.movements.some((m) => m.kind === "cg_swim")
-                  ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
-                  : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              today.movements.some((m) => m.kind === "cg_swim")
+                ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
+                : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
             Pool
@@ -1611,11 +1568,6 @@ export default function CommandDeckPage() {
 
       {/* MODULAR BOTTOM SHEETS */}
       <CombatSheet open={combatOpen} onClose={() => setCombatOpen(false)} />
-      <CardioTrackerSheet
-        open={cardioOpen}
-        initialActivity={cardioActivity}
-        onClose={() => setCardioOpen(false)}
-      />
       <FuelSheet
         open={fuelSheetOpen}
         onClose={() => setFuelSheetOpen(false)}

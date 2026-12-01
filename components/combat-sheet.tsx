@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Flame,
   Info,
+  Pause,
   Play,
   Plus,
   RefreshCw,
@@ -26,7 +27,12 @@ import {
   type GateRankId,
   type SplitId,
 } from "@/lib/monarch-catalog";
-import { epley1Rm, useMonarchStore, type ActiveSetDraft } from "@/lib/monarch-store";
+import {
+  computeWorkoutClock,
+  epley1Rm,
+  useMonarchStore,
+  type ActiveSetDraft,
+} from "@/lib/monarch-store";
 import { useTodayKey } from "@/lib/use-today-key";
 import {
   playLevelUp,
@@ -83,6 +89,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   const toggleActiveSet = useMonarchStore((s) => s.toggleActiveSet);
   const toggleWarmupDrill = useMonarchStore((s) => s.toggleWarmupDrill);
   const toggleWarmupSet = useMonarchStore((s) => s.toggleWarmupSet);
+  const toggleActiveSessionPause = useMonarchStore((s) => s.toggleActiveSessionPause);
   const startActiveRestTimer = useMonarchStore((s) => s.startActiveRestTimer);
   const extendActiveRestTimer = useMonarchStore((s) => s.extendActiveRestTimer);
   const clearActiveRestTimer = useMonarchStore((s) => s.clearActiveRestTimer);
@@ -181,8 +188,9 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   // Wall-clock workout + rest countdown tick
   const lastSetAtMs = activeSession?.lastSetAtMs ?? null;
   const restTargetSec = activeSession?.activeRestTargetSec ?? 90;
+  const sessionPaused = Boolean(activeSession?.pausedAtMs);
   useEffect(() => {
-    if (!open) return;
+    if (!open || sessionPaused) return;
     const id = setInterval(() => {
       const now = nowEpochMs();
       setNowMs(now);
@@ -200,7 +208,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
       }
     }, 1000);
     return () => clearInterval(id);
-  }, [open, lastSetAtMs, restTargetSec]);
+  }, [open, sessionPaused, lastSetAtMs, restTargetSec]);
 
   // Dismiss modal cleanly with Escape key
   useEffect(() => {
@@ -285,27 +293,46 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
         return acc + arr.slice(0, count).filter(Boolean).length;
       }, 0);
 
-  const elapsedRestSec =
-    lastSetAtMs !== null ? Math.max(0, Math.floor((nowMs - lastSetAtMs) / 1000)) : null;
-
+  const clock = activeSession
+    ? computeWorkoutClock(activeSession, nowMs)
+    : {
+        elapsedWorkoutSec: 0,
+        elapsedRestSec: null,
+        totalRestSec: 0,
+        avgRestSec: null,
+        isPaused: false,
+      };
+  const elapsedRestSec = clock.elapsedRestSec;
   const targetSec = Math.max(15, restTargetSec || 90);
   const restRemainingSec =
     elapsedRestSec !== null ? targetSec - elapsedRestSec : null;
   const restProgressPct =
     elapsedRestSec !== null ? Math.min(100, Math.round((elapsedRestSec / targetSec) * 100)) : 0;
 
-  const workoutElapsedSec = activeSession?.startedAtMs
-    ? Math.max(0, Math.floor((nowMs - activeSession.startedAtMs) / 1000))
-    : 0;
+  const workoutElapsedSec = clock.elapsedWorkoutSec;
+  const totalRestSec = clock.totalRestSec;
+  const avgRestSec = clock.avgRestSec;
 
-  const restDurations = activeSession?.restDurationsSec ?? [];
-  const avgRestSec =
-    restDurations.length > 0
-      ? Math.round(restDurations.reduce((a, b) => a + b, 0) / restDurations.length)
-      : null;
+  let upNextLabel: string | null = null;
+  for (const ex of exercises) {
+    const { isSwapped, activeTrackLoad, activeBodyweightOnly, setList } = resolveSetList(ex);
+    const nextIdx = setList.findIndex((item) => !item.done);
+    if (nextIdx !== -1) {
+      const name = isSwapped ? ex.swap.name : ex.name;
+      const item = setList[nextIdx];
+      const spec = activeTrackLoad
+        ? activeBodyweightOnly
+          ? `BW x ${item.reps}`
+          : `${item.weightKg}kg x ${item.reps}`
+        : "";
+      upNextLabel = `${name} · Set ${nextIdx + 1}${spec ? ` (${spec})` : ""}`;
+      break;
+    }
+  }
 
   const completedWarmupDrills = activeSession?.completedWarmupDrillIds ?? [];
   const completedWarmupSetKeys = activeSession?.completedWarmupSetKeys ?? [];
+  const restAfterSetSec = activeSession?.restAfterSetSec ?? {};
 
   const restPhase =
     elapsedRestSec === null
@@ -423,26 +450,33 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
 
     const nextSpec = SPLITS.find((s) => s.id === res.nextSplit);
     const nextHint = nextSpec ? `Next: ${nextSpec.label}` : "";
+    const timingBits = [
+      res.durationMin > 0 ? `${res.durationMin}m` : "",
+      res.avgRestSec !== null ? `avg rest ${formatRestDuration(res.avgRestSec)}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const statsLine = timingBits ? `${setsCount} sets · ${timingBits}` : `${setsCount} sets`;
 
     if (res.isPr && res.newE1rm) {
       playLevelUp();
       addToast({
         title: `NEW BENCH 1RM RECORD: ${res.newE1rm} KG`,
-        message: `Vulcan's Anvil struck · +${res.xpAwarded} XP · ${nextHint}`,
+        message: `Vulcan's Anvil struck · ${statsLine} · +${res.xpAwarded} XP · ${nextHint}`,
         variant: "warning",
       });
     } else if (res.prsHit > 0) {
       playLevelUp();
       addToast({
         title: `${res.prsHit} LIFT PR${res.prsHit > 1 ? "S" : ""} HIT!`,
-        message: `${setsCount} sets · +${res.xpAwarded} XP · ${nextHint}`,
+        message: `${statsLine} · +${res.xpAwarded} XP · ${nextHint}`,
         variant: "warning",
       });
     } else {
       playQuestComplete();
       addToast({
         title: `${rankSpec.tag} GATE SWEPT`,
-        message: `${setsCount} sets · +${res.xpAwarded} XP · ${nextHint}`,
+        message: `${statsLine} · +${res.xpAwarded} XP · ${nextHint}`,
         variant: "success",
       });
     }
@@ -539,49 +573,83 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
         </div>
       </div>
 
-      {/* Sticky Live Workout & Rest Tracker Bar */}
+      {/* Sticky Live Workout & Inter-Set Rest Tracker Bar */}
       <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-0)]/95 backdrop-blur-sm">
         <div className="max-w-lg mx-auto space-y-2">
+          {/* Row 1: Session Clock + Pause/Resume + Avg Rest */}
           <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
-            <div className="flex items-center gap-3 text-[var(--text-secondary)]">
-              <span className="inline-flex items-center gap-1 text-[var(--text-primary)] font-semibold">
-                <Timer size={12} className="text-[#60a5fa]" />
-                {formatRestDuration(workoutElapsedSec)}
-              </span>
+            <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+              <button
+                type="button"
+                onClick={() => {
+                  setNowMs(nowEpochMs());
+                  toggleActiveSessionPause();
+                }}
+                className="h-6 px-2 rounded-md bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[var(--text-primary)] font-semibold inline-flex items-center gap-1"
+                aria-label={clock.isPaused ? "Resume workout clock" : "Pause workout clock"}
+              >
+                {clock.isPaused ? <Play size={10} className="text-[#4ade80]" /> : <Pause size={10} className="text-[#60a5fa]" />}
+                <span>{formatRestDuration(workoutElapsedSec)}</span>
+              </button>
               <span>
                 {doneSets}/{totalSets} sets
               </span>
-              <span>
-                Avg rest: {avgRestSec !== null ? formatRestDuration(avgRestSec) : "--"}
+              <span className="hidden sm:inline">
+                Rest {formatRestDuration(totalRestSec)}
               </span>
             </div>
 
-            {restRemainingSec !== null ? (
-              <span
-                className={`font-semibold ${
-                  restRemainingSec <= 0 ? "text-[#4ade80]" : "text-[#93c5fd]"
-                }`}
-              >
-                {restRemainingSec > 0
-                  ? `${formatRestDuration(restRemainingSec)} left`
-                  : `READY (+${formatRestDuration(Math.abs(restRemainingSec))})`}
+            <div className="flex items-center gap-2.5">
+              <span className="text-[var(--text-muted)]">
+                Avg rest: {avgRestSec !== null ? formatRestDuration(avgRestSec) : "--"}
               </span>
-            ) : (
-              <span className="text-[var(--text-muted)]">Rest idle</span>
-            )}
+              {restRemainingSec !== null ? (
+                <span
+                  className={`font-semibold ${
+                    clock.isPaused
+                      ? "text-[#fbbf24]"
+                      : restRemainingSec <= 0
+                        ? "text-[#4ade80]"
+                        : "text-[#93c5fd]"
+                  }`}
+                >
+                  {clock.isPaused
+                    ? "PAUSED"
+                    : restRemainingSec > 0
+                      ? `${formatRestDuration(restRemainingSec)} left`
+                      : `READY +${formatRestDuration(Math.abs(restRemainingSec))}`}
+                </span>
+              ) : (
+                <span className="text-[var(--text-muted)]">
+                  {clock.isPaused ? "PAUSED" : "Rest idle"}
+                </span>
+              )}
+            </div>
           </div>
 
-          {elapsedRestSec !== null && (
-            <div className="h-1 w-full rounded-full bg-[var(--surface-2)] overflow-hidden">
-              <div
-                className={`h-full transition-all duration-300 ${
-                  (restRemainingSec ?? 0) <= 0 ? "bg-[#22c55e]" : "bg-[#3b6cf6]"
-                }`}
-                style={{ width: `${restProgressPct}%` }}
-              />
+          {/* Row 2: Live Inter-Set Rest Progress + Up Next Cue */}
+          {(elapsedRestSec !== null || upNextLabel) && (
+            <div className="space-y-1">
+              {upNextLabel && (
+                <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                  <span className="text-[var(--text-muted)] mr-1">Up next:</span>
+                  <span className="font-medium text-[var(--text-primary)]">{upNextLabel}</span>
+                </p>
+              )}
+              {elapsedRestSec !== null && (
+                <div className="h-1.5 w-full rounded-full bg-[var(--surface-2)] overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      (restRemainingSec ?? 0) <= 0 ? "bg-[#22c55e]" : "bg-[#3b6cf6]"
+                    }`}
+                    style={{ width: `${restProgressPct}%` }}
+                  />
+                </div>
+              )}
             </div>
           )}
 
+          {/* Row 3: Presets + Adjust + Start / Reset / End Rest */}
           <div className="flex items-center justify-between gap-1.5 flex-wrap">
             <div className="flex items-center gap-1">
               {[60, 90, 120, 180].map((sec) => (
@@ -610,24 +678,36 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                 }}
                 className="h-7 px-2.5 rounded-lg bg-[#3b6cf6]/15 border border-[#3b6cf6]/40 text-[#93c5fd] text-[11px] font-medium inline-flex items-center gap-1"
               >
-                <Play size={10} />
+                <Timer size={10} />
                 <span>{elapsedRestSec !== null ? "Reset" : "Start Rest"}</span>
+              </button>
+              <button
+                onClick={() => {
+                  setNowMs(nowEpochMs());
+                  extendActiveRestTimer(-15);
+                }}
+                className="h-7 px-1.5 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-mono text-[11px]"
+              >
+                -15s
               </button>
               <button
                 onClick={() => {
                   setNowMs(nowEpochMs());
                   extendActiveRestTimer(30);
                 }}
-                className="h-7 px-2 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-mono text-[11px] inline-flex items-center gap-0.5"
+                className="h-7 px-1.5 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-mono text-[11px] inline-flex items-center gap-0.5"
               >
                 <Plus size={10} />30s
               </button>
               {elapsedRestSec !== null && (
                 <button
-                  onClick={clearActiveRestTimer}
-                  className="h-7 px-2 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] text-[11px]"
+                  onClick={() => {
+                    setNowMs(nowEpochMs());
+                    clearActiveRestTimer();
+                  }}
+                  className="h-7 px-2 rounded-lg bg-[#22c55e]/15 border border-[#22c55e]/35 text-[#4ade80] text-[11px] font-medium"
                 >
-                  Skip
+                  End Rest
                 </button>
               )}
             </div>
@@ -925,49 +1005,93 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                 {/* Per-Set Tactile Rows */}
                 {activeTrackLoad ? (
                   <div className="mt-3 space-y-2">
-                    {setList.map((sItem, setIdx) => (
-                      <div
-                        key={setIdx}
-                        className={`p-2 rounded-xl border flex items-center justify-between gap-2 transition-colors ${
-                          sItem.done
-                            ? "bg-[#22c55e]/12 border-[#22c55e]/45"
-                            : "bg-[var(--surface-0)] border-[var(--border-subtle)]"
-                        }`}
-                      >
-                        <button
-                          onClick={() =>
-                            handleSetTap(ex.id, setIdx, activeSets, ex.restSec)
-                          }
-                          className={`h-9 px-3 rounded-lg font-medium text-xs flex items-center gap-1.5 shrink-0 transition-colors ${
-                            sItem.done
-                              ? "bg-[#22c55e]/25 text-[#4ade80]"
-                              : "bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                          }`}
-                        >
-                          {sItem.done && <Check size={13} />}
-                          <span>Set {setIdx + 1}</span>
-                        </button>
+                    {setList.map((sItem, setIdx) => {
+                      const loggedRestSec = restAfterSetSec[ex.id]?.[setIdx];
+                      return (
+                        <div key={setIdx} className="space-y-1">
+                          <div
+                            className={`p-2 rounded-xl border flex items-center justify-between gap-2 transition-colors ${
+                              sItem.done
+                                ? "bg-[#22c55e]/12 border-[#22c55e]/45"
+                                : "bg-[var(--surface-0)] border-[var(--border-subtle)]"
+                            }`}
+                          >
+                            <button
+                              onClick={() =>
+                                handleSetTap(ex.id, setIdx, activeSets, ex.restSec)
+                              }
+                              className={`h-9 px-3 rounded-lg font-medium text-xs flex items-center gap-1.5 shrink-0 transition-colors ${
+                                sItem.done
+                                  ? "bg-[#22c55e]/25 text-[#4ade80]"
+                                  : "bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                              }`}
+                            >
+                              {sItem.done && <Check size={13} />}
+                              <span>Set {setIdx + 1}</span>
+                            </button>
 
-                        <div className="flex items-center gap-1.5 font-mono text-xs">
-                          {!activeBodyweightOnly ? (
-                            <>
+                            <div className="flex items-center gap-1.5 font-mono text-xs">
+                              {!activeBodyweightOnly ? (
+                                <>
+                                  <button
+                                    onClick={() =>
+                                      setActiveSetLog(
+                                        progKey,
+                                        setIdx,
+                                        activeSets,
+                                        Math.max(0, sItem.weightKg - stepKg),
+                                        sItem.reps
+                                      )
+                                    }
+                                    className="h-8 w-7 rounded-lg bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white"
+                                    aria-label={`Decrease weight set ${setIdx + 1}`}
+                                  >
+                                    -
+                                  </button>
+                                  <span className="min-w-[46px] text-center font-medium text-[var(--text-primary)] tabular-nums">
+                                    {sItem.weightKg}kg
+                                  </span>
+                                  <button
+                                    onClick={() =>
+                                      setActiveSetLog(
+                                        progKey,
+                                        setIdx,
+                                        activeSets,
+                                        sItem.weightKg + stepKg,
+                                        sItem.reps
+                                      )
+                                    }
+                                    className="h-8 w-7 rounded-lg bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white"
+                                    aria-label={`Increase weight set ${setIdx + 1}`}
+                                  >
+                                    +
+                                  </button>
+                                  <span className="text-[var(--text-muted)] px-0.5">x</span>
+                                </>
+                              ) : (
+                                <span className="text-[11px] font-sans text-[var(--text-muted)] mr-1">
+                                  BW · Reps
+                                </span>
+                              )}
+
                               <button
                                 onClick={() =>
                                   setActiveSetLog(
                                     progKey,
                                     setIdx,
                                     activeSets,
-                                    Math.max(0, sItem.weightKg - stepKg),
-                                    sItem.reps
+                                    sItem.weightKg,
+                                    Math.max(1, sItem.reps - 1)
                                   )
                                 }
                                 className="h-8 w-7 rounded-lg bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white"
-                                aria-label={`Decrease weight set ${setIdx + 1}`}
+                                aria-label={`Decrease reps set ${setIdx + 1}`}
                               >
                                 -
                               </button>
-                              <span className="min-w-[46px] text-center font-medium text-[var(--text-primary)] tabular-nums">
-                                {sItem.weightKg}kg
+                              <span className="min-w-[26px] text-center font-medium text-[var(--text-primary)] tabular-nums">
+                                {sItem.reps}
+                                {ex.timeBased ? "s" : ""}
                               </span>
                               <button
                                 onClick={() =>
@@ -975,60 +1099,25 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                                     progKey,
                                     setIdx,
                                     activeSets,
-                                    sItem.weightKg + stepKg,
-                                    sItem.reps
+                                    sItem.weightKg,
+                                    sItem.reps + 1
                                   )
                                 }
                                 className="h-8 w-7 rounded-lg bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white"
-                                aria-label={`Increase weight set ${setIdx + 1}`}
+                                aria-label={`Increase reps set ${setIdx + 1}`}
                               >
                                 +
                               </button>
-                              <span className="text-[var(--text-muted)] px-0.5">x</span>
-                            </>
-                          ) : (
-                            <span className="text-[11px] font-sans text-[var(--text-muted)] mr-1">
-                              BW · Reps
-                            </span>
+                            </div>
+                          </div>
+                          {loggedRestSec !== undefined && (
+                            <p className="px-2 text-[11px] font-mono tabular-nums text-[#93c5fd]">
+                              Rested {formatRestDuration(loggedRestSec)} (target {formatRestDuration(ex.restSec)})
+                            </p>
                           )}
-
-                          <button
-                            onClick={() =>
-                              setActiveSetLog(
-                                progKey,
-                                setIdx,
-                                activeSets,
-                                sItem.weightKg,
-                                Math.max(1, sItem.reps - 1)
-                              )
-                            }
-                            className="h-8 w-7 rounded-lg bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white"
-                            aria-label={`Decrease reps set ${setIdx + 1}`}
-                          >
-                            -
-                          </button>
-                          <span className="min-w-[26px] text-center font-medium text-[var(--text-primary)] tabular-nums">
-                            {sItem.reps}
-                            {ex.timeBased ? "s" : ""}
-                          </span>
-                          <button
-                            onClick={() =>
-                              setActiveSetLog(
-                                progKey,
-                                setIdx,
-                                activeSets,
-                                sItem.weightKg,
-                                sItem.reps + 1
-                              )
-                            }
-                            className="h-8 w-7 rounded-lg bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white"
-                            aria-label={`Increase reps set ${setIdx + 1}`}
-                          >
-                            +
-                          </button>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 ) : (
                   <div

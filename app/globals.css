@@ -179,6 +179,7 @@ html[data-monarch-theme="white_flame"] {
   body {
     @apply bg-background text-foreground;
     overflow-x: hidden;
+    padding-top: var(--native-safe-top, 0px);
     background-image: radial-gradient(
       ellipse 90% 45% at 50% -10%,
       rgba(var(--sys-rgb), 0.11) 0%,

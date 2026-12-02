@@ -1,8 +1,12 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useToastStore } from "@/components/ui/system-toast";
-import { checkNativeOtaUpdate, isNativeApk } from "@/lib/native-bridge";
+import {
+  checkNativeOtaUpdate,
+  getNativeAppInfo,
+  isNativeApk,
+} from "@/lib/native-bridge";
 
 interface OtaStatusEventDetail {
   status?: string;
@@ -10,8 +14,35 @@ interface OtaStatusEventDetail {
   notify?: boolean;
 }
 
+const emptySubscribe = () => () => {};
+
+function getNeedsTopShieldClient(): boolean {
+  if (!isNativeApk()) return false;
+  const info = getNativeAppInfo();
+  return (info?.versionCode ?? 0) < 30501;
+}
+
 export function NativeRuntimeBridge() {
   const addToast = useToastStore((s) => s.add);
+  const needsTopShield = useSyncExternalStore(
+    emptySubscribe,
+    getNeedsTopShieldClient,
+    () => false
+  );
+
+  useEffect(() => {
+    if (!needsTopShield) {
+      document.documentElement.style.removeProperty("--native-safe-top");
+      return;
+    }
+    document.documentElement.style.setProperty(
+      "--native-safe-top",
+      "max(env(safe-area-inset-top, 0px), 38px)"
+    );
+    return () => {
+      document.documentElement.style.removeProperty("--native-safe-top");
+    };
+  }, [needsTopShield]);
 
   useEffect(() => {
     if (!isNativeApk()) return;
@@ -54,5 +85,13 @@ export function NativeRuntimeBridge() {
     };
   }, [addToast]);
 
-  return null;
+  if (!needsTopShield) return null;
+
+  return (
+    <div
+      aria-hidden="true"
+      className="fixed top-0 left-0 right-0 z-[65] pointer-events-none bg-[var(--surface-0)]"
+      style={{ height: "var(--native-safe-top, 0px)" }}
+    />
+  );
 }

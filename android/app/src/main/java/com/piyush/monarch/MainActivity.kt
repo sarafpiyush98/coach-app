@@ -92,11 +92,17 @@ class MainActivity : AppCompatActivity() {
                     WindowInsetsCompat.Type.displayCutout() or
                     WindowInsetsCompat.Type.ime()
             )
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            val statusBarsFixed = windowInsets.getInsetsIgnoringVisibility(
+                WindowInsetsCompat.Type.statusBars()
+            )
+            val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            val topInset = maxOf(bars.top, statusBarsFixed.top, cutout.top)
+            view.setPadding(bars.left, topInset, bars.right, bars.bottom)
             WindowInsetsCompat.CONSUMED
         }
         setContentView(rootContainer)
         ViewCompat.requestApplyInsets(rootContainer)
+        rootContainer.post { ViewCompat.requestApplyInsets(rootContainer) }
 
         onBackPressedDispatcher.addCallback(
             this,

@@ -808,6 +808,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
           exit={{ opacity: 0, y: 28 }}
           transition={{ type: "spring", stiffness: 360, damping: 32 }}
           className="fixed inset-0 z-[60] flex flex-col bg-[var(--surface-0)] text-[var(--text-primary)]"
+          style={{ top: "var(--native-safe-top, 0px)" }}
         >
       <CombatClockHeader
         splitTitle={formatSplitHeading(split)}

@@ -55,13 +55,17 @@ export function BottomNav() {
                 <Icon size={19} strokeWidth={isActive ? 2.2 : 1.75} />
                 {showStatDot && (
                   <span
-                    aria-label={`${availablePts} stat points available`}
-                    className="absolute -top-0.5 -right-1.5 w-1.5 h-1.5 rounded-full animate-pulse"
+                    aria-label={`${availablePts} unspent stat points`}
+                    title={`${availablePts} unspent stat points`}
+                    className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-mono font-bold leading-none flex items-center justify-center"
                     style={{
                       backgroundColor: "var(--sys-accent)",
-                      boxShadow: "0 0 6px rgba(var(--sys-rgb), 0.95)",
+                      color: "var(--sys-cta-fg, #04070f)",
+                      boxShadow: "0 0 8px rgba(var(--sys-rgb), 0.75)",
                     }}
-                  />
+                  >
+                    {availablePts > 9 ? "9+" : availablePts}
+                  </span>
                 )}
               </span>
               <span className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-wider truncate max-w-full">

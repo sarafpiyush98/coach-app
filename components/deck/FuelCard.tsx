@@ -244,12 +244,10 @@ export function FuelCard({
   }
 
   return (
-    <section className="rounded-2xl monarch-card p-5 space-y-3.5">
+    <section className="rounded-2xl sys-panel p-4 space-y-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2 flex-wrap">
-          <h2 className="font-[family-name:var(--font-rajdhani)] text-lg font-bold tracking-wide text-[var(--text-primary)]">
-            Fuel · OMAD
-          </h2>
+        <div className="flex items-center gap-2 flex-wrap min-w-0">
+          <h2 className="sys-eyebrow">FUEL · OMAD</h2>
           {calorieBank.daysLogged > 0 && (
             <span
               className={`px-2 py-0.5 rounded-full font-mono text-[10px] border ${
@@ -264,15 +262,15 @@ export function FuelCard({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             onClick={handleToggleDinnerOut}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
+            className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
               dinnerOutMode
-                ? "bg-[#8b5cf6]/20 text-[#c4b5fd] border border-[#8b5cf6]/35"
+                ? "bg-[#8b5cf6]/20 text-[#c4b5fd] border-[#8b5cf6]/40"
                 : today.dinnerSkipped
-                  ? "bg-[#22c55e]/15 text-[#4ade80] border border-[#22c55e]/30"
-                  : "bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  ? "bg-[#22c55e]/15 text-[#4ade80] border-[#22c55e]/35"
+                  : "bg-[var(--surface-0)]/80 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
             title="Switch today between OMAD Default & Dinner Out budget"
           >
@@ -284,7 +282,7 @@ export function FuelCard({
           </button>
           <button
             onClick={onOpenMealPlan}
-            className="px-2.5 py-1 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors"
+            className="px-2.5 py-1 rounded-full bg-[var(--surface-0)]/80 hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors"
           >
             <Calendar size={11} />
             <span>Week plan</span>
@@ -294,14 +292,14 @@ export function FuelCard({
 
       {/* Coach Nutrition Advice */}
       <div
-        className={`rounded-xl p-3 border flex items-center justify-between gap-3 ${
+        className={`rounded-xl px-3 py-2.5 border flex items-center justify-between gap-3 ${
           coachAdvice.tone === "amber"
-            ? "bg-[#f59e0b]/10 border-[#f59e0b]/30"
+            ? "bg-[#f59e0b]/8 border-[#f59e0b]/30"
             : coachAdvice.tone === "emerald"
-              ? "bg-[#22c55e]/10 border-[#22c55e]/30"
+              ? "bg-[#22c55e]/8 border-[#22c55e]/30"
               : coachAdvice.tone === "violet"
-                ? "bg-[#8b5cf6]/10 border-[#8b5cf6]/30"
-                : "bg-[var(--surface-0)] border-[var(--border-subtle)]"
+                ? "bg-[#8b5cf6]/8 border-[#8b5cf6]/30"
+                : "bg-[var(--surface-0)]/55 border-[var(--border-subtle)]"
         }`}
       >
         <div className="min-w-0">
@@ -315,7 +313,11 @@ export function FuelCard({
         {coachAdvice.nextPlannedMeal && (
           <button
             onClick={() => handleLogNextPlanned(coachAdvice.nextPlannedMeal!)}
-            className="shrink-0 h-8 px-2.5 rounded-lg bg-[#3b6cf6] hover:bg-[#2f5ee5] text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
+            className="shrink-0 h-8 px-2.5 rounded-lg text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-colors border"
+            style={{
+              backgroundColor: "rgba(var(--sys-accent-2-rgb), 0.9)",
+              borderColor: "rgba(var(--sys-rgb), 0.55)",
+            }}
             title={`Log planned: ${coachAdvice.nextPlannedMeal.label}`}
           >
             <Plus size={12} />
@@ -331,7 +333,7 @@ export function FuelCard({
             haptic("tick");
             onOpenFuelSheet();
           }}
-          className="h-11 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-sm font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 transition-colors"
+          className="h-11 rounded-xl bg-[var(--surface-2)]/90 hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] text-sm font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 transition-colors"
         >
           <Plus size={15} />
           <span>Log / build plate</span>
@@ -379,7 +381,7 @@ export function FuelCard({
             key={preset.id}
             whileTap={{ scale: 0.94 }}
             onClick={(e) => onFoodChip(preset.id, { x: e.clientX, y: e.clientY })}
-            className="px-3 py-1.5 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+            className="px-3 py-1.5 rounded-full bg-[var(--surface-0)]/80 hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
           >
             {preset.shortLabel}
           </motion.button>

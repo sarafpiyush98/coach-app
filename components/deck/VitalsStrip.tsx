@@ -73,17 +73,19 @@ export function VitalsStrip({
 
   return (
     <>
-      {/* 2. TODAY'S VITALS STRIP */}
+      {/* TODAY'S VITALS STRIP */}
       <section className="grid grid-cols-3 gap-2.5">
         <button
           onClick={onOpenSteps}
-          className="rounded-2xl bg-[var(--surface-1)] border border-[var(--border-subtle)] p-3.5 text-left hover:border-[var(--border-accent)] transition-colors"
+          className="rounded-2xl sys-panel p-3.5 text-left hover:border-[var(--border-accent)] transition-colors min-w-0"
         >
           <div className="flex items-center justify-between gap-1">
-            <span className="text-xs font-medium text-[var(--text-secondary)]">Steps</span>
+            <span className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--sys-accent)]">
+              MARCH
+            </span>
             {today.hcStepsLive && (
               <span
-                className="w-1.5 h-1.5 rounded-full bg-[#22c55e]"
+                className="w-1.5 h-1.5 rounded-full bg-[#22c55e] shadow-[0_0_6px_rgba(34,197,94,0.75)] shrink-0"
                 title="Live Health Connect telemetry"
               />
             )}
@@ -97,7 +99,7 @@ export function VitalsStrip({
             </span>
           </div>
           {sportStepEquiv > 0 && (
-            <p className="mt-0.5 font-mono text-[9px] text-[#93c5fd] truncate">
+            <p className="mt-0.5 font-mono text-[9px] text-[var(--sys-accent)] truncate opacity-90">
               Raw {(rawSteps / 1000).toFixed(1)}k + {(sportStepEquiv / 1000).toFixed(1)}k sport
             </p>
           )}
@@ -113,9 +115,11 @@ export function VitalsStrip({
 
         <button
           onClick={onOpenFuel}
-          className="rounded-2xl bg-[var(--surface-1)] border border-[var(--border-subtle)] p-3.5 text-left hover:border-[var(--border-accent)] transition-colors"
+          className="rounded-2xl sys-panel p-3.5 text-left hover:border-[var(--border-accent)] transition-colors min-w-0"
         >
-          <span className="text-xs font-medium text-[var(--text-secondary)]">Protein</span>
+          <span className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--sys-accent)]">
+            PROTEIN
+          </span>
           <div className="mt-1.5 flex items-baseline gap-1 truncate">
             <span className="font-mono tabular-nums text-base font-semibold text-[var(--text-primary)]">
               {totals.proteinG}g
@@ -136,9 +140,11 @@ export function VitalsStrip({
 
         <button
           onClick={onOpenFuel}
-          className="rounded-2xl bg-[var(--surface-1)] border border-[var(--border-subtle)] p-3.5 text-left hover:border-[var(--border-accent)] transition-colors"
+          className="rounded-2xl sys-panel p-3.5 text-left hover:border-[var(--border-accent)] transition-colors min-w-0"
         >
-          <span className="text-xs font-medium text-[var(--text-secondary)]">Calories</span>
+          <span className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--sys-accent)]">
+            FUEL
+          </span>
           <div className="mt-1.5 flex items-baseline gap-1 truncate">
             <span className="font-mono tabular-nums text-base font-semibold text-[var(--text-primary)]">
               {totals.kcal}
@@ -165,10 +171,10 @@ export function VitalsStrip({
           onClick={(e) => handleStepWater({ x: e.clientX, y: e.clientY })}
           className={`h-9 px-2 rounded-xl border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
             waterLiters >= 4
-              ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
+              ? "bg-[#22c55e]/15 border-[#22c55e]/40 text-[#4ade80]"
               : waterLiters > 0
-                ? "bg-[#3b6cf6]/15 border-[#3b6cf6]/35 text-[#93c5fd]"
-                : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--sys-accent)]"
+                : "bg-[var(--surface-1)]/90 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
           <Droplets size={12} />
@@ -182,8 +188,8 @@ export function VitalsStrip({
           }
           className={`h-9 px-2 rounded-xl border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
             today.electrolytesDone
-              ? "bg-[#3b6cf6]/15 border-[#3b6cf6]/35 text-[#93c5fd]"
-              : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--sys-accent)]"
+              : "bg-[var(--surface-1)]/90 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
           <Zap size={12} />
@@ -197,8 +203,8 @@ export function VitalsStrip({
           }
           className={`h-9 px-2 rounded-xl border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
             today.creatineDone
-              ? "bg-[#8b5cf6]/15 border-[#8b5cf6]/35 text-[#c4b5fd]"
-              : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              ? "bg-[#8b5cf6]/18 border-[#8b5cf6]/45 text-[#c4b5fd]"
+              : "bg-[var(--surface-1)]/90 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
           <Pill size={12} />
@@ -211,10 +217,10 @@ export function VitalsStrip({
           onClick={() => setSleepSheetOpen(true)}
           className={`h-9 px-2 rounded-xl border text-[11px] font-mono inline-flex items-center justify-center gap-1 transition-colors ${
             today.sleepHours && today.sleepHours < 5.5
-              ? "bg-[#f59e0b]/15 border-[#f59e0b]/35 text-[#fbbf24]"
+              ? "bg-[#f59e0b]/15 border-[#f59e0b]/40 text-[#fbbf24]"
               : today.sleepHours
-                ? "bg-[var(--surface-1)] border-[var(--border-accent)] text-[var(--text-primary)]"
-                : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--text-primary)]"
+                : "bg-[var(--surface-1)]/90 border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           }`}
           title="Tap to log or override sleep hours"
         >

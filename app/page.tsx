@@ -6,6 +6,7 @@ import { motion } from "framer-motion";
 import { ChevronDown, ChevronRight, Scale, Timer, X } from "lucide-react";
 import { CombatSheet, formatRestDuration } from "@/components/combat-sheet";
 import { DailyQuestModal, PenaltyQuestCard } from "@/components/daily-quest-modal";
+import { ActiveBossCard } from "@/components/deck/ActiveBossCard";
 import { DeckModals } from "@/components/deck/DeckModals";
 import { FuelCard } from "@/components/deck/FuelCard";
 import { formatSplitTitle, GateCard } from "@/components/deck/GateCard";
@@ -28,14 +29,17 @@ import {
 import {
   computeDailyQuestStatus,
   computeDeloadAdvisory,
+  computeDungeonRaidState,
   computeMovementStepEquiv,
   computePenaltyQuestStatus,
+  computePlayerIdentity,
   computeReadingStreak,
   computeStreakAndCombo,
   computeWeeklyAvgKcal,
   computeWeeklyCalorieBank,
   computeWeeklyDebrief,
   computeWeeklyTraining,
+  computeWorkoutBossDamage,
   computeWorkoutClock,
   createEmptyDay,
   EPOCH_BASELINE_KG,
@@ -48,6 +52,7 @@ import {
   MOVEMENT_PRESETS,
   useMonarchStore,
   type DailyQuestId,
+  type FatigueBand,
   type MovementKind,
   type PenaltyQuestChoice,
 } from "@/lib/monarch-store";
@@ -92,6 +97,7 @@ export default function CommandDeckPage() {
   const [dailyQuestMode, setDailyQuestMode] = useState<"briefing" | "complete">("briefing");
   const [weeklyDebriefOpen, setWeeklyDebriefOpen] = useState(false);
   const [weightEditorOpen, setWeightEditorOpen] = useState(false);
+  const [changeSplitOpen, setChangeSplitOpen] = useState(false);
   const [syncingLedger, setSyncingLedger] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => nowEpochMs());
   const handledUrlRef = useRef(false);
@@ -130,6 +136,11 @@ export default function CommandDeckPage() {
   const lvl = useMemo(
     () => levelFromMonarchXp(store.legacyXp + store.earnedXp),
     [store.legacyXp, store.earnedXp]
+  );
+  const identity = useMemo(() => computePlayerIdentity(store), [store]);
+  const raid = useMemo(
+    () => computeDungeonRaidState(store.days, todayKey),
+    [store.days, todayKey]
   );
 
   const books = store.books ?? [];
@@ -325,6 +336,7 @@ export default function CommandDeckPage() {
   }, [hasHydrated, setContext, clearSurvivalFloor, logFoodPreset, lockDinnerSkip, addToast]);
 
   function handleClear5mFloor(coords?: { x?: number; y?: number }) {
+    const hadFloorOrWorkout = today.survivalFloorCleared || today.workouts.length > 0;
     const res = store.clearSurvivalFloor();
     if (res.alreadyCleared) {
       playSystemPing();
@@ -335,11 +347,23 @@ export default function CommandDeckPage() {
       });
       return;
     }
+    const dmg = hadFloorOrWorkout ? 0 : 1800;
     playQuestComplete();
-    spawnFloat({ text: `+${res.xpAwarded} XP`, tone: "green", x: coords?.x, y: coords?.y });
+    spawnFloat({
+      text:
+        dmg > 0
+          ? `-${dmg.toLocaleString()} BOSS DMG · +${res.xpAwarded} XP`
+          : `+${res.xpAwarded} XP`,
+      tone: "green",
+      x: coords?.x,
+      y: coords?.y,
+    });
     addToast({
       title: "E-RANK SURVIVAL FLOOR CLEARED",
-      message: `No-Skip chain protected · +${res.xpAwarded} XP`,
+      message:
+        dmg > 0
+          ? `-${dmg.toLocaleString()} BOSS DMG · +${res.xpAwarded} XP`
+          : `No-Skip chain protected · +${res.xpAwarded} XP`,
       variant: "success",
     });
   }
@@ -350,9 +374,13 @@ export default function CommandDeckPage() {
     targetDateKey?: string
   ) {
     const res = store.logQuickMovement(kind, targetDateKey);
+    const dmg = res.bossDamageDealt;
     playQuestComplete();
     spawnFloat({
-      text: `+${res.bossDamageDealt.toLocaleString()} DMG · +${res.xpAwarded} XP`,
+      text:
+        dmg > 0
+          ? `-${dmg.toLocaleString()} BOSS DMG · +${res.xpAwarded} XP`
+          : `+${res.xpAwarded} XP`,
       tone: "green",
       x: coords?.x,
       y: coords?.y,
@@ -360,7 +388,10 @@ export default function CommandDeckPage() {
     const isBackfill = Boolean(targetDateKey && targetDateKey !== todayKey);
     addToast({
       title: `${MOVEMENT_PRESETS[kind].label.toUpperCase()} LOGGED${isBackfill ? ` (${targetDateKey})` : ""}`,
-      message: `${res.bossDamageDealt.toLocaleString()} Boss DMG dealt · +${res.xpAwarded} XP`,
+      message:
+        dmg > 0
+          ? `-${dmg.toLocaleString()} BOSS DMG · +${res.xpAwarded} XP`
+          : `+${res.xpAwarded} XP`,
       variant: "success",
     });
   }
@@ -543,29 +574,75 @@ export default function CommandDeckPage() {
   const fastingLabel =
     fastingMinutes !== null ? `${Math.floor(fastingMinutes / 60)}h ${fastingMinutes % 60}m` : null;
 
+  const armorBroken = Boolean(today.dinnerSkipped || totals.proteinG >= 140);
+  const splitTitle = formatSplitTitle(store.split);
+  const estDamage = useMemo(() => {
+    const normRank = normalizeGateRankInput(store.gateRank as string);
+    const prescribed = getPrescribedWorkout(store.arena, store.split, normRank, mesocycleBlock);
+    let estSets = 0;
+    let estTonnage = 0;
+    for (const ex of prescribed) {
+      const isSwapped = Boolean(store.swappedExercises[ex.id]);
+      const sets = isSwapped ? ex.swap.sets : ex.sets;
+      const repsStr = isSwapped ? ex.swap.reps : ex.reps;
+      const repsMatch = repsStr.match(/\d+/);
+      const repCount = repsMatch ? parseInt(repsMatch[0], 10) : 8;
+      const progKey = isSwapped
+        ? `${ex.progressKey ?? ex.id}_swap`
+        : (ex.progressKey ?? ex.id);
+      const loggedW = store.exerciseLogs?.[progKey]?.lastWeightKg;
+      const defaultW = isSwapped ? (ex.swap.defaultWeightKg ?? 0) : (ex.defaultWeightKg ?? 0);
+      const bw = isSwapped ? ex.swap.bodyweightOnly : ex.bodyweightOnly;
+      const w = bw ? 0 : (loggedW && loggedW > 0 ? loggedW : defaultW);
+      estSets += sets;
+      estTonnage += sets * repCount * w;
+    }
+    return computeWorkoutBossDamage(
+      {
+        id: "est",
+        timeIso: "",
+        split: store.split,
+        arena: store.arena,
+        gateRank: normRank,
+        setsCompleted: estSets,
+        tonnageKg: Math.round(estTonnage),
+        xpAwarded: 0,
+      },
+      armorBroken
+    ).damage;
+  }, [store.arena, store.split, store.gateRank, mesocycleBlock, store.swappedExercises, store.exerciseLogs, armorBroken]);
+
+  const fatigueChipStyle: Record<FatigueBand, string> = {
+    FRESH: "bg-[#22c55e]/12 border-[#22c55e]/40 text-[#4ade80]",
+    STEADY: "bg-[#00d4ff]/12 border-[#00d4ff]/40 text-[#67e8f9]",
+    STRAINED: "bg-[#f59e0b]/15 border-[#f59e0b]/45 text-[#fbbf24]",
+    CRITICAL: "bg-[#ef4444]/15 border-[#ef4444]/45 text-[#fca5a5]",
+  };
+
   return (
-    <div className="max-w-lg mx-auto px-5 pt-6 pb-24 space-y-4">
-      {/* 1. SOLO LEVELING MINIMAL TOP BAR + LIVE XP RAIL */}
+    <div className="max-w-lg mx-auto px-5 pt-5 pb-24 space-y-4">
+      {/* 1. SOLO LEVELING PLAYER CHROME + SYSTEM STATUS STRIP + DAILY QUEST */}
       <div className="space-y-2">
-        <header className="h-11 flex items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1.5 min-w-0">
+        <header className="h-10 flex items-center justify-between gap-1.5 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <h1 className="font-[family-name:var(--font-rajdhani)] text-lg font-bold tracking-wider uppercase text-[var(--text-primary)] shrink-0">
-              Monarch
+              MONARCH
             </h1>
             <Link
               href="/status"
-              className="px-1.5 py-0.5 rounded-full bg-[#3b6cf6]/15 border border-[#3b6cf6]/40 font-mono text-[10px] font-semibold text-[#93c5fd] whitespace-nowrap shrink-0 hover:border-[#3b6cf6]"
-              title={`Lv.${lvl.level} · ${lvl.rank.title} · Hunter Status`}
+              className="px-2 py-0.5 rounded-full border font-mono text-[10px] font-semibold truncate min-w-0 transition-colors"
+              style={{
+                backgroundColor: "rgba(var(--sys-rgb), 0.12)",
+                borderColor: "rgba(var(--sys-rgb), 0.38)",
+                color: "var(--sys-accent)",
+              }}
+              title={`LV.${lvl.level} · ${identity.jobClass} · Hunter Status`}
             >
-              Lv.{lvl.level} ·{" "}
-              {lvl.rank.title
-                .replace("-Rank", "")
-                .replace(" Level", "")
-                .replace("Shadow ", "")}
+              LV.{lvl.level} · {identity.jobClass}
             </Link>
             <button
               onClick={() => setContextSheetOpen(true)}
-              className="inline-flex items-center gap-0.5 px-2 py-1 rounded-full bg-[var(--surface-2)] text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-0.5 px-2 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-subtle)] text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0"
             >
               <span>{CONTEXTS[store.context].shortLabel}</span>
               <ChevronDown size={11} />
@@ -604,10 +681,10 @@ export default function CommandDeckPage() {
 
             <button
               onClick={() => setWeightEditorOpen(true)}
-              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-full bg-[var(--surface-1)] border border-[var(--border-subtle)] font-mono tabular-nums text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-accent)] transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-[var(--surface-1)] border border-[var(--border-subtle)] font-mono tabular-nums text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-accent)] transition-colors whitespace-nowrap shrink-0"
               title={`Trend ${store.weightEma} kg · Raw ${store.rawWeight} kg`}
             >
-              <Scale size={12} className="text-[var(--text-secondary)]" />
+              <Scale size={11} className="text-[var(--text-secondary)]" />
               <span>{store.weightEma} kg</span>
               {Math.abs(rawVsEmaDelta) >= 1.0 && (
                 <span
@@ -622,21 +699,43 @@ export default function CommandDeckPage() {
           </div>
         </header>
 
-        {/* Live XP Progress Rail */}
-        <Link href="/status" className="block group space-y-1">
-          <div className="h-[3px] w-full rounded-full bg-[var(--surface-2)] overflow-hidden">
-            <div
-              className="h-full progress-blue mana-bar-fill transition-all duration-500"
-              style={{ width: `${Math.max(4, Math.round(lvl.progress))}%` }}
-            />
-          </div>
-          <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] transition-colors">
-            <span>
-              XP {lvl.xpIntoLevel}/{lvl.currentLevelXp} · {streakSummary.comboMultiplier}x combo
+        {/* Row 2: Compact Single-Line System Status Strip (XP Rail + Gold + Fatigue) */}
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <Link href="/status" className="flex-1 min-w-0 group space-y-1">
+            <div className="h-[3px] w-full rounded-full bg-[var(--surface-2)] overflow-hidden">
+              <div
+                className="h-full progress-blue mana-bar-fill transition-all duration-500"
+                style={{ width: `${Math.max(4, Math.round(lvl.progress))}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-1 text-[10px] font-mono tabular-nums text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] transition-colors truncate">
+              <span className="truncate">
+                XP {lvl.xpIntoLevel}/{lvl.currentLevelXp} · {streakSummary.comboMultiplier}x
+              </span>
+              <span className="shrink-0 hidden sm:inline">
+                {lvl.xpNeeded} to Lv.{lvl.level + 1}
+              </span>
+            </div>
+          </Link>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Link
+              href="/status#store"
+              className="px-2 py-0.5 rounded-full bg-[#f59e0b]/12 border border-[#f59e0b]/40 font-mono tabular-nums text-[10px] font-semibold text-[#fbbf24] hover:bg-[#f59e0b]/20 transition-colors whitespace-nowrap"
+              title="Open System Store"
+            >
+              {identity.goldBalance.toLocaleString()} G
+            </Link>
+            <span
+              className={`px-2 py-0.5 rounded-full border font-mono tabular-nums text-[10px] font-semibold whitespace-nowrap ${
+                fatigueChipStyle[identity.fatigueBand]
+              }`}
+              title={`Fatigue ${identity.fatigueScore}/100 · ${identity.fatigueBand}`}
+            >
+              FATIGUE {identity.fatigueScore}
             </span>
-            <span>{lvl.xpNeeded} XP to Lv.{lvl.level + 1}</span>
           </div>
-        </Link>
+        </div>
 
         {/* Compact [ ! DAILY QUEST · X/5 ] Trigger Strip */}
         <motion.button
@@ -650,14 +749,15 @@ export default function CommandDeckPage() {
           className={`w-full px-3.5 py-2 rounded-xl border flex items-center justify-between gap-2.5 text-left transition-colors ${
             dailyQuest.allDone
               ? "bg-[#22c55e]/10 border-[#22c55e]/40"
-              : "bg-[var(--surface-1)]/90 border-[#3b6cf6]/30 hover:border-[#3b6cf6]/55"
+              : "sys-panel hover:border-[var(--border-accent)]"
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
             <span
               className={`font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-widest shrink-0 ${
-                dailyQuest.allDone ? "text-[#4ade80]" : "text-[#93c5fd]"
+                dailyQuest.allDone ? "text-[#4ade80]" : ""
               }`}
+              style={dailyQuest.allDone ? undefined : { color: "var(--sys-accent)" }}
             >
               [ ! ] DAILY QUEST
             </span>
@@ -676,7 +776,10 @@ export default function CommandDeckPage() {
           </div>
 
           <div className="flex items-center gap-1 shrink-0 font-mono text-[11px]">
-            <span className={dailyQuest.allDone ? "text-[#4ade80] font-semibold" : "text-[#93c5fd]"}>
+            <span
+              className={dailyQuest.allDone ? "text-[#4ade80] font-semibold" : "font-semibold"}
+              style={dailyQuest.allDone ? undefined : { color: "var(--sys-accent)" }}
+            >
               {dailyQuest.completedCount}/{dailyQuest.totalCount}
             </span>
             <ChevronRight size={13} className="text-[var(--text-muted)]" />
@@ -684,18 +787,30 @@ export default function CommandDeckPage() {
         </motion.button>
       </div>
 
-      {/* 2. TODAY'S VITALS STRIP & RITUALS */}
-      <VitalsStrip
-        todayKey={todayKey}
+      {/* 2. ACTIVE DUNGEON BOSS ENCOUNTER (HERO CENTERPIECE) */}
+      <ActiveBossCard
+        raid={raid}
+        armorBroken={armorBroken}
+        splitTitle={splitTitle}
+        estDamage={estDamage}
+        activeResume={activeResume}
+        workoutDoneToday={workoutDoneToday}
+        changeSplitOpen={changeSplitOpen}
+        onEnterGate={() => setCombatOpen(true)}
+        onToggleChangeSplit={() => setChangeSplitOpen((v) => !v)}
+      />
+
+      {/* 3. TACTICAL LOADOUT & QUICK STRIKE */}
+      <GateCard
         today={today}
-        totals={totals}
-        rawSteps={rawSteps}
-        sportStepEquiv={sportStepEquiv}
-        effectiveSteps={effectiveSteps}
-        stepTarget={store.stepTarget}
-        onOpenSteps={() => setStepsSheetOpen(true)}
-        onOpenFuel={() => setFuelSheetOpen(true)}
-        onToggleRitual={handleRitual}
+        weekly={weekly}
+        igrisShieldedThisWeek={streakSummary.igrisShieldedThisWeek}
+        bellionUnlocked={bellionUnlocked}
+        workoutDoneToday={workoutDoneToday}
+        switchOpen={changeSplitOpen}
+        onToggleSwitch={() => setChangeSplitOpen((v) => !v)}
+        onClear5mFloor={handleClear5mFloor}
+        onQuickMove={handleQuickMove}
       />
 
       {/* OPTIONAL ACTIONABLE SYSTEM BANNERS */}
@@ -913,20 +1028,21 @@ export default function CommandDeckPage() {
         </div>
       )}
 
-      {/* 3. TODAY'S GATE WORKOUT CARD */}
-      <GateCard
+      {/* 4. TODAY'S VITALS STRIP & RITUALS */}
+      <VitalsStrip
+        todayKey={todayKey}
         today={today}
-        weekly={weekly}
-        igrisShieldedThisWeek={streakSummary.igrisShieldedThisWeek}
-        bellionUnlocked={bellionUnlocked}
-        workoutDoneToday={workoutDoneToday}
-        activeResume={activeResume}
-        onOpenCombat={() => setCombatOpen(true)}
-        onClear5mFloor={handleClear5mFloor}
-        onQuickMove={handleQuickMove}
+        totals={totals}
+        rawSteps={rawSteps}
+        sportStepEquiv={sportStepEquiv}
+        effectiveSteps={effectiveSteps}
+        stepTarget={store.stepTarget}
+        onOpenSteps={() => setStepsSheetOpen(true)}
+        onOpenFuel={() => setFuelSheetOpen(true)}
+        onToggleRitual={handleRitual}
       />
 
-      {/* 4. FUEL CARD */}
+      {/* 5. FUEL CARD */}
       <FuelCard
         todayKey={todayKey}
         today={today}

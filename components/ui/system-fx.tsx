@@ -51,6 +51,13 @@ export interface GateClearedPayload {
   durationMin: number;
   avgRestSec: number | null;
   bossDamageDealt: number;
+  bossName?: string;
+  isCrit?: boolean;
+  bossHpBefore?: number;
+  bossHpAfter?: number;
+  bossMaxHp?: number;
+  bossSlain?: boolean;
+  goldEarned?: number;
   xpAwarded: number;
   comboMultiplier: number;
   prsHit: number;
@@ -328,10 +335,69 @@ export function SystemFxOverlay() {
                 </div>
               )}
 
+              {/* Boss HP Drain Bar */}
+              {gateClearedModal.bossName &&
+                typeof gateClearedModal.bossMaxHp === "number" &&
+                gateClearedModal.bossMaxHp > 0 && (() => {
+                  const maxHp = gateClearedModal.bossMaxHp;
+                  const hpBefore = Math.max(0, Math.min(maxHp, gateClearedModal.bossHpBefore ?? maxHp));
+                  const hpAfter = Math.max(0, Math.min(maxHp, gateClearedModal.bossHpAfter ?? hpBefore));
+                  const pctBefore = Math.round((hpBefore / maxHp) * 1000) / 10;
+                  const pctAfter = Math.round((hpAfter / maxHp) * 1000) / 10;
+                  return (
+                    <div className="p-3 rounded-xl bg-[var(--surface-0)]/90 border border-[#ef4444]/35 space-y-2">
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <span className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider text-white truncate min-w-0">
+                          {gateClearedModal.bossName}
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0 font-mono text-[10px]">
+                          {gateClearedModal.isCrit && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#f59e0b]/20 border border-[#f59e0b]/55 font-bold text-[#fcd34d]">
+                              CRIT 1.5x!
+                            </span>
+                          )}
+                          <span className="font-bold text-[#fca5a5]">
+                            -{gateClearedModal.bossDamageDealt.toLocaleString()} DMG
+                          </span>
+                          {typeof gateClearedModal.goldEarned === "number" &&
+                            gateClearedModal.goldEarned > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#f59e0b]/15 border border-[#f59e0b]/40 font-bold text-[#fbbf24]">
+                                +{gateClearedModal.goldEarned.toLocaleString()} G
+                              </span>
+                            )}
+                        </div>
+                      </div>
+                      <div className="relative h-2.5 rounded-full bg-[var(--surface-2)] overflow-hidden border border-[#ef4444]/30">
+                        <motion.div
+                          initial={{ width: `${pctBefore}%` }}
+                          animate={{ width: `${pctAfter}%` }}
+                          transition={{ duration: 1.0, ease: [0.16, 1, 0.3, 1], delay: 0.2 }}
+                          className="h-full boss-hp-fill"
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="absolute inset-0 boss-hp-segments pointer-events-none"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[var(--text-muted)]">
+                        <span>
+                          {hpAfter.toLocaleString()} / {maxHp.toLocaleString()} HP
+                        </span>
+                        <span>{Math.round(pctAfter)}% LEFT</span>
+                      </div>
+                      {gateClearedModal.bossSlain && (
+                        <div className="px-2.5 py-1.5 rounded-lg bg-[#f59e0b]/18 border border-[#f59e0b]/60 text-center font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.16em] text-[#fcd34d] shadow-[0_0_18px_rgba(245,158,11,0.28)]">
+                          [ ! BOSS SLAIN · NEXT GATE OPEN ]
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
               {/* XP Bar Fill */}
-              <div className="p-3 rounded-xl bg-[var(--surface-0)]/85 border border-[#3b6cf6]/30 space-y-2">
+              <div className="p-3 rounded-xl bg-[var(--surface-0)]/85 border border-[var(--border-accent)] space-y-2">
                 <div className="flex items-center justify-between text-xs font-mono">
-                  <span className="text-[#93c5fd] font-semibold">
+                  <span className="font-semibold" style={{ color: "var(--sys-accent)" }}>
                     Lv.{gateAfterLvl.level} · {gateAfterLvl.rank.title}
                   </span>
                   <span className="text-[#4ade80] font-bold">

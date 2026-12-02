@@ -33,10 +33,13 @@ import {
   type SplitId,
 } from "@/lib/monarch-catalog";
 import {
+  computeDungeonRaidState,
   computeStreakAndCombo,
+  computeWorkoutBossDamage,
   computeWorkoutClock,
   epley1Rm,
   getLastWorkoutEffort,
+  getTodayKey,
   useMonarchStore,
   type ActiveSetDraft,
   type LoggedExerciseDetail,
@@ -713,6 +716,8 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     const storeSnapshot = useMonarchStore.getState();
     const beforeXp = storeSnapshot.legacyXp + storeSnapshot.earnedXp;
     const comboMultiplier = computeStreakAndCombo(storeSnapshot.days).comboMultiplier;
+    const preTodayKey = getTodayKey();
+    const raidBefore = computeDungeonRaidState(storeSnapshot.days, preTodayKey);
 
     const res = completeGateWorkout({
       split: split as SplitId,
@@ -726,7 +731,25 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
       exerciseDetails,
     });
 
-    const afterXp = useMonarchStore.getState().legacyXp + useMonarchStore.getState().earnedXp;
+    const afterState = useMonarchStore.getState();
+    const afterXp = afterState.legacyXp + afterState.earnedXp;
+    const raidAfter = computeDungeonRaidState(afterState.days, res.dateKey);
+    const todayAfter = afterState.days[res.dateKey];
+    const latestWo = todayAfter?.workouts?.[todayAfter.workouts.length - 1];
+    const dayProtein = (todayAfter?.foods ?? []).reduce(
+      (sum, f) => sum + (f.proteinG || 0),
+      0
+    );
+    const armorBroken = Boolean(todayAfter?.dinnerSkipped || dayProtein >= 140);
+    const dmgInfo = latestWo
+      ? computeWorkoutBossDamage(latestWo, armorBroken)
+      : { damage: res.bossDamageDealt, isCrit: res.prsHit > 0, armorBroken };
+    const bossSlain = raidAfter.slainBosses.length > raidBefore.slainBosses.length;
+    const bossSlayGoldGain = Math.max(
+      0,
+      raidAfter.bossSlayGoldTotal - raidBefore.bossSlayGoldTotal
+    );
+    const goldEarned = bossSlayGoldGain + 50 + (res.prsHit ?? 0) * 60;
     const nextSpec = SPLITS.find((s) => s.id === res.nextSplit);
     const nextHint = nextSpec ? nextSpec.label : "";
 
@@ -749,7 +772,14 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
       tonnageKg,
       durationMin: res.durationMin,
       avgRestSec: res.avgRestSec,
-      bossDamageDealt: res.bossDamageDealt,
+      bossDamageDealt: dmgInfo.damage,
+      bossName: raidBefore.currentBoss.name,
+      isCrit: dmgInfo.isCrit,
+      bossHpBefore: raidBefore.currentBossHpRemaining,
+      bossHpAfter: bossSlain ? 0 : raidAfter.currentBossHpRemaining,
+      bossMaxHp: raidBefore.currentBoss.hpMax,
+      bossSlain,
+      goldEarned,
       xpAwarded: res.xpAwarded,
       comboMultiplier,
       prsHit: res.prsHit,

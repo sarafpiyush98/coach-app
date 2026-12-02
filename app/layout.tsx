@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistration";
 import { NativeRuntimeBridge } from "@/components/NativeRuntimeBridge";
+import { ThemeController } from "@/components/ThemeController";
 import { BottomNav } from "@/components/BottomNav";
 import { SystemFxOverlay } from "@/components/ui/system-fx";
 import { SystemToastContainer } from "@/components/ui/system-toast";
@@ -65,7 +66,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0b0c10",
+  themeColor: "#04070f",
   width: "device-width",
   initialScale: 1,
 };
@@ -78,9 +79,11 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      data-monarch-theme="monarch_cyan"
       className={`dark h-full antialiased ${inter.variable} ${jetbrainsMono.variable} ${rajdhani.variable}`}
     >
       <body className="min-h-full flex flex-col bg-background text-foreground">
+        <ThemeController />
         <ServiceWorkerRegistration />
         <NativeRuntimeBridge />
         <SystemFxOverlay />

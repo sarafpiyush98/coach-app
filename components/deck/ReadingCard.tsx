@@ -73,7 +73,7 @@ export function ReadingCard({
 
   if (isCollapsed) {
     return (
-      <section className="rounded-2xl monarch-card px-4 py-3 flex items-center justify-between gap-2">
+      <section className="rounded-2xl sys-panel px-4 py-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <BookOpen size={14} className="text-[#4ade80] shrink-0" />
           <span className="text-xs font-medium text-[var(--text-primary)] truncate">
@@ -88,7 +88,7 @@ export function ReadingCard({
         <button
           type="button"
           onClick={() => setExpandedWhenDone(true)}
-          className="shrink-0 h-7 px-2.5 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors"
+          className="shrink-0 h-7 px-2.5 rounded-lg bg-[var(--surface-0)]/80 hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors"
           aria-label="Expand reading card"
         >
           <span>Expand</span>
@@ -99,13 +99,11 @@ export function ReadingCard({
   }
 
   return (
-    <section className="rounded-2xl monarch-card p-5 space-y-3">
+    <section className="rounded-2xl sys-panel p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <BookOpen size={15} className="text-[#60a5fa]" />
-          <h2 className="font-[family-name:var(--font-rajdhani)] text-lg font-bold tracking-wide text-[var(--text-primary)]">
-            Reading
-          </h2>
+          <BookOpen size={14} style={{ color: "var(--sys-accent)" }} />
+          <h2 className="sys-eyebrow">READING · INT</h2>
           {readingStreak > 0 && (
             <span className="font-mono text-[11px] text-[var(--text-muted)]">
               · {readingStreak}d
@@ -114,17 +112,17 @@ export function ReadingCard({
         </div>
         <div className="flex items-center gap-1.5">
           <span
-            className={`px-2.5 py-1 rounded-full text-[11px] font-mono font-medium ${
+            className={`px-2.5 py-1 rounded-full text-[11px] font-mono font-medium border ${
               readingDone
-                ? "bg-[#22c55e]/15 text-[#4ade80] border border-[#22c55e]/30"
-                : "bg-[var(--surface-2)] text-[var(--text-secondary)]"
+                ? "bg-[#22c55e]/15 text-[#4ade80] border-[#22c55e]/35"
+                : "bg-[var(--surface-0)]/80 border-[var(--border-subtle)] text-[var(--text-secondary)]"
             }`}
           >
             {todayPages} / {readingMin} pages
           </span>
           <button
             onClick={() => onOpenReadingSheet(activeBook ? "update" : "add")}
-            className="px-2.5 py-1 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+            className="px-2.5 py-1 rounded-full bg-[var(--surface-0)]/80 hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
           >
             Books
           </button>
@@ -172,14 +170,14 @@ export function ReadingCard({
             <motion.button
               whileTap={{ scale: 0.95 }}
               onClick={(e) => handleQuickPages(5, { x: e.clientX, y: e.clientY })}
-              className="h-10 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-medium text-[var(--text-primary)] transition-colors"
+              className="h-10 rounded-xl bg-[var(--surface-2)]/90 hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] transition-colors"
             >
               +5 pages
             </motion.button>
             <motion.button
               whileTap={{ scale: 0.95 }}
               onClick={(e) => handleQuickPages(10, { x: e.clientX, y: e.clientY })}
-              className="h-10 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-medium text-[var(--text-primary)] transition-colors"
+              className="h-10 rounded-xl bg-[var(--surface-2)]/90 hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] transition-colors"
             >
               +10 pages
             </motion.button>
@@ -189,7 +187,8 @@ export function ReadingCard({
                 haptic("tick");
                 onOpenReadingSheet("update");
               }}
-              className="h-10 rounded-xl bg-[var(--surface-0)] hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium text-[#60a5fa] transition-colors"
+              className="h-10 rounded-xl bg-[var(--surface-0)]/85 hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium transition-colors"
+              style={{ color: "var(--sys-accent)" }}
             >
               Update page
             </motion.button>

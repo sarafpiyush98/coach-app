@@ -20,7 +20,7 @@ import {
   type MovementKind,
   type WeeklyTrainingSummary,
 } from "@/lib/monarch-store";
-import { haptic, playSystemPing } from "@/lib/sounds";
+import { playSystemPing } from "@/lib/sounds";
 
 export function formatSplitTitle(id: SplitId): string {
   if (id === "upper_a") return "Upper A";
@@ -39,15 +39,15 @@ export function formatArenaTitle(id: ArenaId): string {
   return "Hotel";
 }
 
-/** Hero Today's Gate Workout card with weekly rotation, effort selector, and quick modes. */
+/** Streamlined Tactical Loadout & Quick Strike panel beneath ActiveBossCard. */
 export function GateCard({
   today,
   weekly,
   igrisShieldedThisWeek,
   bellionUnlocked,
   workoutDoneToday,
-  activeResume,
-  onOpenCombat,
+  switchOpen: controlledSwitchOpen,
+  onToggleSwitch,
   onClear5mFloor,
   onQuickMove,
 }: {
@@ -56,14 +56,16 @@ export function GateCard({
   igrisShieldedThisWeek: boolean;
   bellionUnlocked: boolean;
   workoutDoneToday: boolean;
-  activeResume: { checkedSets: number; totalSets: number } | null;
-  onOpenCombat: () => void;
+  switchOpen?: boolean;
+  onToggleSwitch?: () => void;
   onClear5mFloor: (coords?: { x?: number; y?: number }) => void;
   onQuickMove: (kind: MovementKind, coords?: { x?: number; y?: number }) => void;
 }) {
   const store = useMonarchStore();
   const addToast = useToastStore((s) => s.add);
-  const [switchOpen, setSwitchOpen] = useState(false);
+  const [localSwitchOpen, setLocalSwitchOpen] = useState(false);
+  const switchOpen = controlledSwitchOpen ?? localSwitchOpen;
+  const toggleSwitch = onToggleSwitch ?? (() => setLocalSwitchOpen((v) => !v));
 
   const mesocycleBlock = store.mesocycleBlock ?? "block_1";
   const normGateRank = normalizeGateRankInput(store.gateRank as string);
@@ -92,17 +94,18 @@ export function GateCard({
   }
 
   return (
-    <section className="rounded-2xl monarch-hero hud-corners p-5">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
+    <section className="rounded-2xl sys-panel p-4 space-y-3">
+      <div className="flex items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="sys-eyebrow shrink-0">TACTICAL LOADOUT</span>
           <span
-            className={`text-xs font-medium ${
+            className={`text-[11px] font-mono tabular-nums truncate ${
               weekly.coreDoneCount >= 3 ? "text-[#4ade80]" : "text-[var(--text-secondary)]"
             }`}
           >
-            This week · {weekly.coreDoneCount}/3 min
+            · {weekly.coreDoneCount}/3 wk
           </span>
-          <div className="flex items-center gap-1.5" aria-label="Weekly core workout progress">
+          <div className="flex items-center gap-1 shrink-0" aria-label="Weekly core workout progress">
             {coreSplits.map((sp) => {
               const done = (weekly.completedThisWeek[sp.id] ?? 0) > 0;
               const isNext = sp.id === weekly.nextCoreSplit;
@@ -112,49 +115,60 @@ export function GateCard({
                   title={formatSplitTitle(sp.id)}
                   className={`w-2 h-2 rounded-full ${
                     done
-                      ? "bg-[#22c55e]"
+                      ? "bg-[#22c55e] shadow-[0_0_6px_rgba(34,197,94,0.6)]"
                       : isNext
-                        ? "bg-[#3b6cf6]/40 ring-1 ring-[#3b6cf6]"
+                        ? "ring-1"
                         : "bg-[var(--surface-3)]"
                   }`}
+                  style={
+                    !done && isNext
+                      ? {
+                          backgroundColor: "rgba(var(--sys-rgb), 0.35)",
+                          borderColor: "var(--sys-accent)",
+                        }
+                      : undefined
+                  }
                 />
               );
             })}
           </div>
         </div>
 
-        <button
-          onClick={() => setSwitchOpen((v) => !v)}
-          className="inline-flex items-center gap-1 text-xs font-medium text-[#60a5fa] hover:text-[#93c5fd]"
-        >
-          <span>Change</span>
-          {switchOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {workoutDoneToday ? (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#22c55e]/15 text-[#4ade80] text-[10px] font-medium">
+              <Check size={10} /> Done
+            </span>
+          ) : today.restDay ? (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--surface-2)] text-[var(--sys-accent)] text-[10px] font-medium">
+              Rest
+            </span>
+          ) : null}
+          <button
+            type="button"
+            onClick={toggleSwitch}
+            className="inline-flex items-center gap-0.5 text-xs font-medium transition-colors"
+            style={{ color: "var(--sys-accent)" }}
+          >
+            <span>Change</span>
+            {switchOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+          </button>
+        </div>
       </div>
 
-      <div className="mt-3 flex items-center justify-between gap-2">
-        <h2 className="font-[family-name:var(--font-rajdhani)] text-2xl font-bold tracking-wide text-[var(--text-primary)]">
-          {splitTitle}
-        </h2>
-        {workoutDoneToday ? (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#22c55e]/15 text-[#4ade80] text-[11px] font-medium">
-            <Check size={11} /> Done
+      <div className="flex items-center justify-between gap-2 min-w-0">
+        <p className="text-xs text-[var(--text-secondary)] truncate min-w-0">
+          <span className="font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-wide text-sm text-[var(--text-primary)] mr-1.5">
+            {splitTitle}
           </span>
-        ) : today.restDay ? (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#3b6cf6]/15 text-[#93c5fd] text-[11px] font-medium">
-            Rest day
-          </span>
-        ) : null}
+          {activeSplitSpec.focus} · {formatArenaTitle(store.arena)}
+          {store.arena === "cg_gym" ? ` (${mesocycleBlock === "block_2" ? "B2" : "B1"})` : ""} ·{" "}
+          {prescribedPreview.length} ex
+        </p>
       </div>
-
-      <p className="mt-0.5 text-xs text-[var(--text-secondary)] leading-snug">
-        {activeSplitSpec.focus} · {formatArenaTitle(store.arena)}
-        {store.arena === "cg_gym" ? ` (${mesocycleBlock === "block_2" ? "B2" : "B1"})` : ""} ·{" "}
-        {prescribedPreview.length} exercises
-      </p>
 
       {/* Active Shadow Army Aura Pills */}
-      <div className="mt-2.5 flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5">
         <span
           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono ${
             igrisShieldedThisWeek
@@ -183,7 +197,7 @@ export function GateCard({
       </div>
 
       {/* 3-Mode Training Effort Selector */}
-      <div className="mt-4 bg-[var(--surface-0)] p-1 rounded-xl grid grid-cols-3 gap-1">
+      <div className="bg-[var(--surface-0)]/85 border border-[var(--border-subtle)] p-1 rounded-xl grid grid-cols-3 gap-1">
         {(
           [
             { id: "regular", label: "Regular 3x" },
@@ -199,9 +213,9 @@ export function GateCard({
               className={`py-2 px-1 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
                 active
                   ? mode.id === "low_mana_rir2"
-                    ? "bg-[#8b5cf6]/25 text-[#c4b5fd]"
-                    : "bg-[var(--surface-2)] text-[var(--text-primary)] shadow-xs"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    ? "bg-[#8b5cf6]/25 text-[#c4b5fd] border border-[#8b5cf6]/45"
+                    : "bg-[var(--surface-2)] text-[var(--text-primary)] border border-[var(--border-accent)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent"
               }`}
             >
               {mode.label}
@@ -218,7 +232,7 @@ export function GateCard({
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
             transition={{ duration: 0.2 }}
-            className="overflow-hidden mt-4 pt-4 border-t border-[var(--border-subtle)] space-y-3"
+            className="overflow-hidden pt-3 border-t border-[var(--border-subtle)] space-y-3"
           >
             <div>
               <p className="text-[11px] font-medium text-[var(--text-muted)] mb-2">
@@ -235,7 +249,7 @@ export function GateCard({
                       onClick={() => store.setSplit(sp.id)}
                       className={`py-2 px-1.5 rounded-xl text-xs font-medium border flex flex-col items-center gap-0.5 transition-colors ${
                         isSelected
-                          ? "bg-[var(--surface-2)] border-[#3b6cf6] text-[var(--text-primary)]"
+                          ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--text-primary)]"
                           : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
                       }`}
                     >
@@ -243,7 +257,11 @@ export function GateCard({
                         {doneCount > 0 && <Check size={11} className="text-[#4ade80]" />}
                         {formatSplitTitle(sp.id)}
                       </span>
-                      {isNext && <span className="text-[10px] text-[#60a5fa]">Next</span>}
+                      {isNext && (
+                        <span className="text-[10px]" style={{ color: "var(--sys-accent)" }}>
+                          Next
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -264,7 +282,7 @@ export function GateCard({
                       onClick={() => store.setSplit(sp.id)}
                       className={`py-2 px-3 rounded-xl text-xs font-medium border flex flex-col items-center gap-0.5 transition-colors ${
                         isSelected
-                          ? "bg-[var(--surface-2)] border-[#3b6cf6] text-[var(--text-primary)]"
+                          ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--text-primary)]"
                           : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
                       }`}
                     >
@@ -295,7 +313,7 @@ export function GateCard({
                       onClick={() => store.setSplit(sp.id)}
                       className={`py-2 px-3 rounded-xl text-xs font-medium border flex items-center justify-center gap-1.5 transition-colors ${
                         isSelected
-                          ? "bg-[var(--surface-2)] border-[#3b6cf6] text-[var(--text-primary)]"
+                          ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--text-primary)]"
                           : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
                       }`}
                     >
@@ -323,7 +341,7 @@ export function GateCard({
                         onClick={() => store.setMesocycleBlock(blk.id)}
                         className={`py-2 px-2.5 rounded-xl text-xs font-medium border flex flex-col items-start gap-0.5 text-left transition-colors ${
                           isSelected
-                            ? "bg-[var(--surface-2)] border-[#3b6cf6] text-[var(--text-primary)]"
+                            ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--text-primary)]"
                             : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
                         }`}
                       >
@@ -349,7 +367,7 @@ export function GateCard({
                     onClick={() => store.setArena(ar.id)}
                     className={`py-2 px-2 rounded-xl text-xs font-medium border transition-colors ${
                       store.arena === ar.id
-                        ? "bg-[var(--surface-2)] border-[#3b6cf6] text-[var(--text-primary)]"
+                        ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--text-primary)]"
                         : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
                     }`}
                   >
@@ -362,28 +380,15 @@ export function GateCard({
         )}
       </AnimatePresence>
 
-      <motion.button
-        whileTap={{ scale: 0.98 }}
-        onClick={() => {
-          haptic("tick");
-          onOpenCombat();
-        }}
-        className="mt-4 h-12 w-full rounded-xl bg-[#3b6cf6] hover:bg-[#2a5be6] font-[family-name:var(--font-rajdhani)] uppercase tracking-wider font-bold text-sm text-white shadow-[0_0_22px_rgba(59,108,246,0.35)] transition-colors"
-      >
-        {activeResume
-          ? `Resume ${splitTitle} (${activeResume.checkedSets}/${activeResume.totalSets})`
-          : `Enter ${splitTitle} Gate`}
-      </motion.button>
-
-      {/* Quick Workout Modes: 5m No-Skip, Cardio & Rest */}
-      <div className="mt-3 grid grid-cols-5 gap-1.5">
+      {/* Quick Strike Modes: 5m Floor, Cardio & Rest */}
+      <div className="grid grid-cols-5 gap-1.5">
         <motion.button
           whileTap={{ scale: 0.94 }}
           onClick={(e) => onClear5mFloor({ x: e.clientX, y: e.clientY })}
           className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
             today.survivalFloorCleared
-              ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
-              : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              ? "bg-[#22c55e]/15 border-[#22c55e]/40 text-[#4ade80]"
+              : "bg-[var(--surface-0)]/85 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
           5m Floor
@@ -393,8 +398,8 @@ export function GateCard({
           onClick={(e) => onQuickMove("zone2_jog", { x: e.clientX, y: e.clientY })}
           className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
             today.movements.some((m) => m.kind === "zone2_jog")
-              ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
-              : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              ? "bg-[#22c55e]/15 border-[#22c55e]/40 text-[#4ade80]"
+              : "bg-[var(--surface-0)]/85 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
           Jog
@@ -404,8 +409,8 @@ export function GateCard({
           onClick={(e) => onQuickMove("brisk_walk", { x: e.clientX, y: e.clientY })}
           className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
             today.movements.some((m) => m.kind === "brisk_walk")
-              ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
-              : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              ? "bg-[#22c55e]/15 border-[#22c55e]/40 text-[#4ade80]"
+              : "bg-[var(--surface-0)]/85 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
           Walk
@@ -415,8 +420,8 @@ export function GateCard({
           onClick={(e) => onQuickMove("cg_swim", { x: e.clientX, y: e.clientY })}
           className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
             today.movements.some((m) => m.kind === "cg_swim")
-              ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
-              : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              ? "bg-[#22c55e]/15 border-[#22c55e]/40 text-[#4ade80]"
+              : "bg-[var(--surface-0)]/85 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
           Pool
@@ -426,8 +431,8 @@ export function GateCard({
           onClick={handleToggleRestDay}
           className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
             today.restDay
-              ? "bg-[#3b6cf6]/15 border-[#3b6cf6]/40 text-[#93c5fd]"
-              : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--sys-accent)]"
+              : "bg-[var(--surface-0)]/85 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
           Rest
@@ -435,7 +440,7 @@ export function GateCard({
       </div>
 
       {today.movements.length > 0 && (
-        <p className="mt-2 text-[11px] text-[var(--text-muted)] truncate">
+        <p className="text-[11px] text-[var(--text-muted)] truncate">
           Today: {today.movements.map((m) => m.label).join(" · ")}
         </p>
       )}

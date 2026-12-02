@@ -1,3 +1,4 @@
+import type { SystemThemeId } from "../boss-engine";
 import type {
   ArenaId,
   ContextId,
@@ -9,6 +10,15 @@ import type {
   WeekdayKey,
 } from "../monarch-catalog";
 import type { PlayerStats } from "../stats";
+
+export interface StorePurchaseEntry {
+  id: string;
+  itemId: string;
+  name: string;
+  category: "theme" | "pass";
+  costGold: number;
+  purchasedAtIso: string;
+}
 
 export interface FoodLogEntry {
   id: string;
@@ -68,7 +78,8 @@ export interface WorkoutLogSummary {
   benchWeightKg?: number;
   benchReps?: number;
   e1rm?: number;
-  verticalGainM: number;
+  /** @deprecated Kept optional for backwards compatibility with older IndexedDB saves. */
+  verticalGainM?: number;
   xpAwarded: number;
   durationMin?: number;
   totalRestSec?: number;
@@ -98,7 +109,8 @@ export interface MovementLogEntry {
   timeIso: string;
   kind: MovementKind;
   label: string;
-  verticalGainM: number;
+  /** @deprecated Kept optional for backwards compatibility with older IndexedDB saves. */
+  verticalGainM?: number;
   grantsFlex: boolean;
   xpAwarded: number;
 }
@@ -259,8 +271,10 @@ export interface MonarchPersistedState {
   benchBest: BenchBest;
   exerciseLogs: Record<string, ExerciseProgress>;
   exerciseNotes?: Record<string, string>;
-  kiliMeters: number;
-  kiliChecklist: Record<string, boolean>;
+  /** @deprecated Kept optional for backwards compatibility with older IndexedDB saves. */
+  kiliMeters?: number;
+  /** @deprecated Kept optional for backwards compatibility with older IndexedDB saves. */
+  kiliChecklist?: Record<string, boolean>;
   lastDeloadDate: string | null;
   lateNightsSaved: number;
   bestActiveStreak: number;
@@ -279,6 +293,11 @@ export interface MonarchPersistedState {
   statAllocations?: Partial<Record<keyof PlayerStats, number>>;
   extractedShadowIds?: string[];
   lastDebriefWeekKey?: string;
+  equippedTitleId?: string;
+  activeThemeId?: SystemThemeId;
+  unlockedThemeIds?: SystemThemeId[];
+  goldSpent?: number;
+  storePurchases?: StorePurchaseEntry[];
   days: Record<string, DayRecord>;
 }
 
@@ -356,7 +375,15 @@ export interface MonarchActions {
     xpAwarded: number;
   };
   setManualSleepHours: (hours: number | null, targetDateKey?: string) => void;
-  toggleKiliCheck: (id: string) => void;
+  /** @deprecated No-op retained for legacy callers. */
+  toggleKiliCheck?: (id: string) => void;
+  equipTitle: (titleId: string) => { ok: boolean; reason?: string };
+  setSystemTheme: (themeId: SystemThemeId) => { ok: boolean; reason?: string };
+  purchaseStoreItem: (itemId: string) => {
+    ok: boolean;
+    reason?: string;
+    goldBalance: number;
+  };
   markDeloadWeek: () => void;
   clearSurvivalFloor: () => { xpAwarded: number; alreadyCleared: boolean };
   clearPenaltyQuest: (choice: PenaltyQuestChoice) => {
@@ -384,6 +411,7 @@ export interface MonarchActions {
       isBench?: boolean;
       allSetsAtCap?: boolean;
     }>;
+    /** @deprecated Kept optional for backwards compatibility. */
     verticalGainM?: number;
     durationMin?: number;
     totalRestSec?: number;
@@ -398,10 +426,12 @@ export interface MonarchActions {
     prsHit: number;
     newE1rm?: number;
     nextSplit: SplitId;
-    verticalGainM: number;
+    /** @deprecated Kept optional for backwards compatibility with older IndexedDB saves. */
+    verticalGainM?: number;
     durationMin: number;
     totalRestSec: number;
     avgRestSec: number | null;
+    bossDamageDealt: number;
   };
   setWorkoutEffort: (
     dateKey: string,
@@ -412,7 +442,7 @@ export interface MonarchActions {
   logQuickMovement: (
     kind: MovementKind,
     targetDateKey?: string
-  ) => { xpAwarded: number; verticalGainM: number };
+  ) => { xpAwarded: number; bossDamageDealt: number; verticalGainM?: number };
   removeMovementEntry: (dateKey: string, entryId: string) => void;
   logFoodPreset: (
     presetId: string,
@@ -524,7 +554,10 @@ export interface MonarchActions {
     cm: number | null,
     targetDateKey?: string
   ) => { ok: boolean; waistCm: number | null; latestWaistCm: number | null };
-  setSamsungSteps: (steps: number, allowLower?: boolean) => { xpAwarded: number; verticalGainM: number };
+  setSamsungSteps: (
+    steps: number,
+    allowLower?: boolean
+  ) => { xpAwarded: number; verticalGainM?: number };
   setWebhookUrl: (url: string) => void;
   setLedgerSheetId: (id: string) => void;
   setSyncToken: (token: string) => void;
@@ -616,6 +649,21 @@ export interface ShadowExtractionStatus {
   newlyUnlocked: ShadowExtractionItem[];
 }
 
+export interface StatSourceItem {
+  label: string;
+  value: number;
+}
+
+export interface StatSourceBreakdown {
+  total: number;
+  sources: StatSourceItem[];
+}
+
+export interface MonarchStatBreakdown {
+  totals: PlayerStats;
+  breakdown: Record<keyof PlayerStats, StatSourceBreakdown>;
+}
+
 export interface WeeklyDebriefSummary {
   weekKey: string;
   weekStart: string;
@@ -632,8 +680,8 @@ export interface WeeklyDebriefSummary {
   avgProtein7d: number | null;
   omadSeals7d: number;
   swiggySavedRs: number;
-  kiliZone2Min: number;
-  kiliZone2TargetMin: number;
+  zone2Min7d: number;
+  zone2TargetMin: number;
   readingPages7d: number;
   shouldPromptBanner: boolean;
 }

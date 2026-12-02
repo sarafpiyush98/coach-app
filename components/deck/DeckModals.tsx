@@ -10,6 +10,7 @@ import { formatArenaTitle } from "@/components/deck/GateCard";
 import { canUseWebBluetooth, readBleScaleWeight } from "@/lib/ble-scale";
 import { CONTEXT_LIST, CONTEXTS, type ContextId } from "@/lib/monarch-catalog";
 import {
+  computeMovementBossDamage,
   computeMovementStepEquiv,
   createEmptyDay,
   EPOCH_START_DATE,
@@ -154,91 +155,28 @@ function WeightSheetBody({
 
   const [weightTargetDateKey, setWeightTargetDateKey] = useState<string>(todayKey);
   const [draftWeight, setDraftWeight] = useState<number>(store.rawWeight);
-  const [weightTouched, setWeightTouched] = useState(false);
   const [draftBf, setDraftBf] = useState<string>(
     store.bodyFatPct ? String(store.bodyFatPct) : ""
   );
   const [draftBw, setDraftBw] = useState<string>(
     store.bodyWaterPct ? String(store.bodyWaterPct) : ""
   );
-  const [draftWaist, setDraftWaist] = useState<string>(
-    store.days[todayKey]?.waistCm ? String(store.days[todayKey].waistCm) : ""
-  );
   const [bleBusy, setBleBusy] = useState(false);
   const [blePendingConfirmKg, setBlePendingConfirmKg] = useState<number | null>(null);
 
-  function parseDraftWaist(): { valid: boolean; value: number | null } {
-    const trimmed = draftWaist.trim();
-    if (!trimmed) return { valid: true, value: null };
-    const n = Number(trimmed);
-    if (!Number.isFinite(n) || n < 50 || n > 180) {
-      return { valid: false, value: null };
-    }
-    return { valid: true, value: Math.round(n * 10) / 10 };
-  }
-
   function handleSaveWeight(overrideKg?: number) {
-    const waistParsed = parseDraftWaist();
-    if (!waistParsed.valid) {
-      addToast({
-        title: "INVALID WAIST (CM)",
-        message: "Enter a waist measurement between 50 and 180 cm.",
-        variant: "warning",
-      });
-      return;
-    }
-
     const kgToSave = overrideKg ?? draftWeight;
     const bfNum = draftBf.trim() ? Number(draftBf) : null;
     const bwNum = draftBw.trim() ? Number(draftBw) : null;
     const isBackfill = weightTargetDateKey !== todayKey;
 
-    if (waistParsed.value !== null && !overrideKg && !weightTouched && kgToSave <= 0) {
-      const wRes = store.logWaistCm(waistParsed.value, weightTargetDateKey);
-      if (wRes.ok) {
-        playSystemPing();
-        onClose();
-        addToast({
-          title: `WAIST LOGGED: ${wRes.waistCm} CM${isBackfill ? ` (${weightTargetDateKey})` : ""}`,
-          message: "Bi-weekly waist measurement saved.",
-          variant: "info",
-        });
-      }
-      return;
-    }
-
     const res = store.logScaleWeight(kgToSave, bfNum, bwNum, weightTargetDateKey);
-    if (waistParsed.value !== null) {
-      store.logWaistCm(waistParsed.value, weightTargetDateKey);
-    }
     playSystemPing();
     setBlePendingConfirmKg(null);
     onClose();
     addToast({
       title: `TREND UPDATED: ${res.ema} KG${isBackfill ? ` (${weightTargetDateKey})` : ""}`,
-      message: `Raw ${res.raw} kg${bfNum ? ` · ${bfNum}% BF` : ""}${waistParsed.value ? ` · ${waistParsed.value} cm` : ""} smoothed deterministically`,
-      variant: "info",
-    });
-  }
-
-  function handleSaveWaistOnly() {
-    const waistParsed = parseDraftWaist();
-    if (!waistParsed.valid || waistParsed.value === null) {
-      addToast({
-        title: "INVALID WAIST (CM)",
-        message: "Enter a waist measurement between 50 and 180 cm.",
-        variant: "warning",
-      });
-      return;
-    }
-    const wRes = store.logWaistCm(waistParsed.value, weightTargetDateKey);
-    if (!wRes.ok) return;
-    playSystemPing();
-    onClose();
-    const isBackfill = weightTargetDateKey !== todayKey;
-    addToast({
-      title: `WAIST LOGGED: ${wRes.waistCm} CM${isBackfill ? ` (${weightTargetDateKey})` : ""}`,
-      message: "Bi-weekly waist measurement saved.",
+      message: `Raw ${res.raw} kg${bfNum ? ` · ${bfNum}% BF` : ""} smoothed deterministically`,
       variant: "info",
     });
   }
@@ -330,7 +268,6 @@ function WeightSheetBody({
         <div className="flex items-center gap-2 font-mono text-sm">
           <button
             onClick={() => {
-              setWeightTouched(true);
               setDraftWeight((w) => Math.round((w - 0.2) * 10) / 10);
             }}
             className="h-9 px-3 rounded-lg bg-[var(--surface-2)] text-[var(--text-primary)]"
@@ -342,7 +279,6 @@ function WeightSheetBody({
           </span>
           <button
             onClick={() => {
-              setWeightTouched(true);
               setDraftWeight((w) => Math.round((w + 0.2) * 10) / 10);
             }}
             className="h-9 px-3 rounded-lg bg-[var(--surface-2)] text-[var(--text-primary)]"
@@ -352,7 +288,7 @@ function WeightSheetBody({
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 gap-2">
         <input
           type="number"
           step="0.1"
@@ -369,17 +305,6 @@ function WeightSheetBody({
           onChange={(e) => setDraftBw(e.target.value)}
           className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs min-w-0"
         />
-        <input
-          type="number"
-          step="0.1"
-          min={50}
-          max={180}
-          placeholder={store.latestWaistCm ? `Waist (${store.latestWaistCm})` : "Waist (cm)"}
-          aria-label="Waist (cm)"
-          value={draftWaist}
-          onChange={(e) => setDraftWaist(e.target.value)}
-          className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs min-w-0"
-        />
       </div>
 
       <div className="flex gap-2">
@@ -387,17 +312,8 @@ function WeightSheetBody({
           onClick={() => handleSaveWeight()}
           className="flex-1 h-11 rounded-xl bg-[#3b6cf6] text-white text-sm font-semibold"
         >
-          {draftWaist.trim() ? "Save weight & waist" : "Save weight"}
+          Save weight
         </button>
-        {!weightTouched && draftWaist.trim() !== "" && (
-          <button
-            type="button"
-            onClick={handleSaveWaistOnly}
-            className="h-11 px-3.5 rounded-xl bg-[var(--surface-2)] text-[var(--text-primary)] text-xs font-medium shrink-0"
-          >
-            Waist only
-          </button>
-        )}
         {bleReady && (
           <button
             onClick={handleBleScan}
@@ -449,7 +365,7 @@ function StepsSheetBody({
       title: `SAMSUNG STEPS: ${steps.toLocaleString()}`,
       message:
         res.xpAwarded > 0
-          ? `Milestone cleared · +${res.verticalGainM}m Kili · +${res.xpAwarded} XP`
+          ? `Milestone cleared · +${res.xpAwarded} XP`
           : allowLower && steps === 0
             ? "Manual test steps cleared to 0."
             : "Step count synced cleanly.",
@@ -511,7 +427,7 @@ function StepsSheetBody({
                       {mv.label}
                     </span>
                     <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                      +{mv.verticalGainM}m · +{mv.xpAwarded} XP
+                      +{computeMovementBossDamage(mv.kind).toLocaleString()} DMG · +{mv.xpAwarded} XP
                       {eq > 0 ? ` · +${(eq / 1000).toFixed(1)}k eq` : ""}
                     </span>
                   </div>
@@ -532,11 +448,12 @@ function StepsSheetBody({
 
       <div>
         <p className="text-xs font-medium text-[var(--text-secondary)] mb-2">
-          Log activity (+Kilimanjaro vertical &amp; Zone-2 min)
+          Log activity (Boss DMG &amp; Zone-2 min)
         </p>
         <div className="grid grid-cols-2 gap-2">
           {(Object.keys(MOVEMENT_PRESETS) as MovementKind[]).map((kind) => {
             const mp = MOVEMENT_PRESETS[kind];
+            const dmg = computeMovementBossDamage(kind);
             return (
               <button
                 key={kind}
@@ -548,7 +465,7 @@ function StepsSheetBody({
               >
                 <p className="text-xs font-medium text-[var(--text-primary)]">{mp.label}</p>
                 <p className="font-mono text-[11px] text-[var(--text-muted)] mt-0.5">
-                  +{mp.verticalGainM}m · +{mp.xp} XP
+                  +{dmg.toLocaleString()} DMG · +{mp.xp} XP
                   {mp.stepEquiv > 0 ? ` · +${(mp.stepEquiv / 1000).toFixed(1)}k eq` : ""}
                 </p>
               </button>

@@ -84,8 +84,8 @@ describe("Weight EMA & Adaptive TDEE Engine", () => {
     expect(trend.fluctuationStatus).toBe("water_spike");
     expect(trend.rawVsEmaDeltaKg).toBeGreaterThanOrEqual(1.2);
 
-    const slain = syncBossSlainIds(["gatekeeper", "iron_golem"], trend.latestEmaKg);
-    expect(slain).toContain("iron_golem"); // never erased when weight bounces up
+    const slain = syncBossSlainIds(["kasaka_mass"], trend.latestEmaKg);
+    expect(slain).toContain("kasaka_mass"); // never erased when weight bounces up
   });
 
   it("handles too_fast, on_track, plateau, and uptick regimes without recommending crash diets", () => {
@@ -378,8 +378,7 @@ describe("Nov 30 Clean Reset, Warm-Ups, Hebe's Macros & Cardio Tracker", () => {
     expect(cleaned.weightEma).toBe(114.6);
     expect(cleaned.bestWeightEma).toBe(114.6);
     expect(cleaned.rawWeight).toBe(113.3);
-    expect(cleaned.slainBossIds).toEqual(["gatekeeper"]); // NOT iron_golem (110 kg)!
-    expect(cleaned.kiliMeters).toBe(105); // 25m upper_a + 45m (10k) + 35m (15k)
+    expect(cleaned.slainBossIds).toEqual([]); // 114.6 kg > 110 kg Kasaka target
     expect(cleaned.lateNightsSaved).toBe(1);
     expect(cleaned.books).toHaveLength(1);
     expect(EPOCH_START_DATE).toBe("2026-11-30");
@@ -862,40 +861,40 @@ describe("Monarch v2.6 Movement Equiv, Plates, Macros, Water, Sleep & Dec 2 Back
     const todayKey = getTodayKey();
     useMonarchStore.setState({
       earnedXp: 0,
-      kiliMeters: 0,
       days: { [todayKey]: createEmptyDay(todayKey) },
       pendingSyncDates: [],
     });
 
     const store = useMonarchStore.getState();
-    store.logQuickMovement("badminton_1h", "2026-12-02");
+    const moveRes = store.logQuickMovement("badminton_1h", "2026-12-02");
     const dec2 = useMonarchStore.getState().days["2026-12-02"];
     expect(dec2.movements).toHaveLength(1);
     expect(dec2.activeFlexKcal).toBe(220);
-    expect(useMonarchStore.getState().kiliMeters).toBe(65);
+    expect(moveRes.bossDamageDealt).toBe(3500);
     expect(useMonarchStore.getState().days[todayKey].movements).toHaveLength(0);
 
-    // Delete accidental movement tap -> recalculates flex and kiliMeters safely
+    // Delete accidental movement tap -> recalculates flex and XP safely
     useMonarchStore.getState().removeMovementEntry("2026-12-02", dec2.movements[0].id);
     const dec2After = useMonarchStore.getState().days["2026-12-02"];
     expect(dec2After.movements).toHaveLength(0);
     expect(dec2After.activeFlexKcal).toBe(0);
-    expect(useMonarchStore.getState().kiliMeters).toBe(0);
     expect(useMonarchStore.getState().earnedXp).toBe(0);
 
     // Avoid double-counting step milestone XP when both steps_10k and setSamsungSteps fire
     const r1 = useMonarchStore.getState().logQuickMovement("steps_10k");
     expect(r1.xpAwarded).toBeGreaterThan(0);
+    expect(r1.bossDamageDealt).toBe(2500);
     const xpAfter10k = useMonarchStore.getState().earnedXp;
     const r2 = useMonarchStore.getState().setSamsungSteps(10500);
     expect(r2.xpAwarded).toBe(0);
     expect(useMonarchStore.getState().earnedXp).toBe(xpAfter10k);
     const r3 = useMonarchStore.getState().logQuickMovement("steps_10k");
     expect(r3.xpAwarded).toBe(0);
+    expect(r3.bossDamageDealt).toBe(0);
 
-    // Upgrading to 15k awards only the +15 XP / +35m delta once
+    // Upgrading to 15k awards only the +15 XP / +1,500 DMG delta once
     const r4 = useMonarchStore.getState().logQuickMovement("steps_15k");
-    expect(r4.verticalGainM).toBe(35);
+    expect(r4.bossDamageDealt).toBe(1500);
     expect(r4.xpAwarded).toBeGreaterThan(0);
     const r5 = useMonarchStore.getState().setSamsungSteps(16000);
     expect(r5.xpAwarded).toBe(0);
@@ -996,7 +995,6 @@ describe("Monarch v2.6 Movement Equiv, Plates, Macros, Water, Sleep & Dec 2 Back
       ...base,
       backfilledDec2Badminton: false,
       earnedXp: 100,
-      kiliMeters: 50,
       pendingSyncDates: [],
       days: {
         [DEC2_BADMINTON_DATE]: createEmptyDay(DEC2_BADMINTON_DATE),
@@ -1012,7 +1010,6 @@ describe("Monarch v2.6 Movement Equiv, Plates, Macros, Water, Sleep & Dec 2 Back
     const migrated = applyDec2BadmintonBackfill(preDec3State, dec3Clock);
     expect(migrated.backfilledDec2Badminton).toBe(true);
     expect(migrated.earnedXp).toBe(145);
-    expect(migrated.kiliMeters).toBe(115);
     expect(migrated.days[DEC2_BADMINTON_DATE].activeFlexKcal).toBe(220);
     expect(migrated.days[DEC2_BADMINTON_DATE].movements).toHaveLength(1);
     expect(migrated.days[DEC2_BADMINTON_DATE].movements[0].kind).toBe("badminton_1h");
@@ -1274,7 +1271,7 @@ describe("Monarch v2.7 Analytics Engine & AI Coach Brief", () => {
               {
                 key: "cg_stepup",
                 name: "Controlled Step-Up",
-                muscleGroup: "Kili Knees",
+                muscleGroup: "Quads + Knee Health",
                 sets: [
                   { setNumber: 1, weightKg: 10, reps: 12 },
                   { setNumber: 2, weightKg: 10, reps: 12 },
@@ -1332,7 +1329,7 @@ describe("Monarch v2.7 Analytics Engine & AI Coach Brief", () => {
     expect(byMuscle.Biceps.sets).toBe(1.5);
     expect(byMuscle.Biceps.targetMin).toBe(6);
     expect(byMuscle.Biceps.targetMax).toBe(12);
-    // Quads: 3 (Goblet) + 3 (Leg Press) + 2 (Kili Knees) = 8 -> optimal (8-14)
+    // Quads: 3 (Goblet) + 3 (Leg Press) + 2 (Quads + Knee Health) = 8 -> optimal (8-14)
     expect(byMuscle.Quads.sets).toBe(8);
     expect(byMuscle.Quads.status).toBe("optimal");
     // Glutes: 1.5 (0.5x of 3 Leg Press)
@@ -1507,7 +1504,6 @@ describe("Monarch v2.8 Gamification Engine", () => {
       useMonarchStore.setState({
         ...prev,
         earnedXp: 0,
-        kiliMeters: 0,
         days: daysBurnedIgris,
       });
 
@@ -1519,7 +1515,6 @@ describe("Monarch v2.8 Gamification Engine", () => {
       expect(afterState.days["2026-12-05"]?.penaltyQuestCleared).toBe(true);
       expect(afterState.days["2026-12-05"]?.penaltyQuestChoice).toBe("walk_10m");
       expect(afterState.days["2026-12-05"]?.movements).toHaveLength(1);
-      expect(afterState.kiliMeters).toBe(MOVEMENT_PRESETS.brisk_walk.verticalGainM);
 
       const penaltyAfter = computePenaltyQuestStatus(afterState.days, dec5);
       expect(penaltyAfter.active).toBe(false);
@@ -1606,7 +1601,6 @@ describe("Monarch v2.8 Gamification Engine", () => {
       legacyWorkouts: 0,
       weightEma: 114.8,
       lateNightsSaved: 2,
-      kiliMeters: 400,
       benchBest: { weightKg: 50, reps: 15, e1rm: 75 },
       exerciseLogs: {},
       days: {},
@@ -1617,11 +1611,29 @@ describe("Monarch v2.8 Gamification Engine", () => {
     expect(initialEval.extractedIds).toEqual(["igris"]);
     expect(initialEval.newlyUnlocked).toEqual([]);
 
-    // Unlock Iron (weightEma <= 110), Greed (lateNightsSaved >= 7), Kaisel (kiliMeters >= 1800), Vulcan (bench >= 80)
+    // Unlock Iron (weightEma <= 110), Greed (lateNightsSaved >= 7), Kaisel (8+ cardio/sport sessions), Vulcan (bench >= 80)
+    const cardioDays: Record<string, DayRecord> = {};
+    for (let i = 0; i < 8; i++) {
+      const dt = `2026-12-${String(10 + i).padStart(2, "0")}`;
+      cardioDays[dt] = {
+        ...createEmptyDay(dt),
+        movements: [
+          {
+            id: `mv_c_${i}`,
+            timeIso: `${dt}T19:00:00+05:30`,
+            kind: "badminton_1h",
+            label: "1h Badminton",
+            grantsFlex: true,
+            xpAwarded: 45,
+          },
+        ],
+      };
+    }
+
     useMonarchStore.setState({
       weightEma: 109.8,
       lateNightsSaved: 7,
-      kiliMeters: 1850,
+      days: cardioDays,
       benchBest: { weightKg: 70, reps: 6, e1rm: 84 },
     });
 
@@ -1783,8 +1795,8 @@ describe("Monarch v2.8 Gamification Engine", () => {
     expect(sunDebrief.avgProtein7d).toBe(170);
     expect(sunDebrief.omadSeals7d).toBe(2);
     expect(sunDebrief.swiggySavedRs).toBe(900);
-    expect(sunDebrief.kiliZone2Min).toBe(45);
-    expect(sunDebrief.kiliZone2TargetMin).toBe(150);
+    expect(sunDebrief.zone2Min7d).toBe(45);
+    expect(sunDebrief.zone2TargetMin).toBe(150);
     expect(sunDebrief.readingPages7d).toBe(12);
     expect(sunDebrief.weightDelta7dKg).toBeLessThan(0);
     expect(sunDebrief.shouldPromptBanner).toBe(true);

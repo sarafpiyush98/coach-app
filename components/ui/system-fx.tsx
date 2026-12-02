@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
 import { AnimatePresence, motion } from "framer-motion";
-import { Award, Check, Crown, Flame, Mountain, Sparkles, Swords, Trophy } from "lucide-react";
+import { Award, Check, Crown, Flame, Sparkles, Swords, Trophy } from "lucide-react";
 import {
   evaluateShadowExtractions,
   levelFromMonarchXp,
@@ -50,7 +50,7 @@ export interface GateClearedPayload {
   tonnageKg: number;
   durationMin: number;
   avgRestSec: number | null;
-  verticalGainM: number;
+  bossDamageDealt: number;
   xpAwarded: number;
   comboMultiplier: number;
   prsHit: number;
@@ -382,10 +382,10 @@ export function SystemFxOverlay() {
                 </div>
                 <div className="p-2.5 rounded-xl bg-[var(--surface-0)]/80 border border-[var(--border-subtle)]">
                   <div className="text-[10px] text-[var(--text-muted)] flex items-center gap-1">
-                    <Mountain size={11} className="text-[#22c55e]" /> KILI ASCENT
+                    <Swords size={11} className="text-[#22c55e]" /> BOSS DAMAGE
                   </div>
                   <div className="text-sm font-bold text-[#4ade80] mt-0.5">
-                    +{gateClearedModal.verticalGainM}m
+                    {gateClearedModal.bossDamageDealt.toLocaleString()} DMG
                   </div>
                 </div>
               </div>

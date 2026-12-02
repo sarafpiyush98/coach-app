@@ -352,7 +352,7 @@ export default function CommandDeckPage() {
     const res = store.logQuickMovement(kind, targetDateKey);
     playQuestComplete();
     spawnFloat({
-      text: `+${res.verticalGainM}m · +${res.xpAwarded} XP`,
+      text: `+${res.bossDamageDealt.toLocaleString()} DMG · +${res.xpAwarded} XP`,
       tone: "green",
       x: coords?.x,
       y: coords?.y,
@@ -360,7 +360,7 @@ export default function CommandDeckPage() {
     const isBackfill = Boolean(targetDateKey && targetDateKey !== todayKey);
     addToast({
       title: `${MOVEMENT_PRESETS[kind].label.toUpperCase()} LOGGED${isBackfill ? ` (${targetDateKey})` : ""}`,
-      message: `+${res.verticalGainM}m Kili ascent · +${res.xpAwarded} XP`,
+      message: `${res.bossDamageDealt.toLocaleString()} Boss DMG dealt · +${res.xpAwarded} XP`,
       variant: "success",
     });
   }

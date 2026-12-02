@@ -3,12 +3,12 @@
 import { useEffect, useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  Activity,
   Award,
   BookOpen,
   Copy,
   Dumbbell,
   Flame,
-  Mountain,
   Scale,
   ShieldCheck,
   Sparkles,
@@ -240,15 +240,15 @@ export function WeeklyDebriefModal({
               </div>
             </div>
 
-            {/* 4. Kili Zone-2 & Reading */}
+            {/* 4. Zone-2 Cardio & Reading */}
             <div className="grid grid-cols-2 gap-2 font-mono tabular-nums">
               <div className="p-2.5 rounded-xl bg-[var(--surface-0)]/85 border border-[var(--border-subtle)] min-w-0">
                 <div className="text-[10px] text-[var(--text-muted)] flex items-center justify-between gap-1">
-                  <span>KILI ZONE-2</span>
-                  <Mountain size={11} className="text-[#22c55e] shrink-0" />
+                  <span>ZONE-2 CARDIO</span>
+                  <Activity size={11} className="text-[#22c55e] shrink-0" />
                 </div>
                 <div className="text-sm font-bold text-[#4ade80] mt-0.5">
-                  {debrief.kiliZone2Min}/{debrief.kiliZone2TargetMin}m
+                  {debrief.zone2Min7d}/{debrief.zone2TargetMin}m
                 </div>
               </div>
 

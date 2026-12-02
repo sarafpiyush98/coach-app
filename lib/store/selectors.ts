@@ -1,12 +1,12 @@
 import {
   CORE_SPLIT_ORDER,
   normalizeGateRankInput,
-  WEIGHT_RAID_BOSSES,
+  VESSEL_BOSSES,
   type GateRankId,
   type SplitId,
 } from "../monarch-catalog";
 import { getHunterRank, type HunterRank } from "../ranks";
-import { calculateStats, getDistributablePoints, type PlayerStats } from "../stats";
+import { getDistributablePoints, type PlayerStats } from "../stats";
 import {
   DEFAULT_EMA_ALPHA,
   localDateKey,
@@ -21,12 +21,15 @@ import type {
   DayRecord,
   FrequentFoodItem,
   MonarchPersistedState,
+  MonarchStatBreakdown,
   MovementKind,
   PenaltyQuestStatus,
   SessionEffort,
   ShadowExtractionItem,
   ShadowExtractionRule,
   ShadowExtractionStatus,
+  StatSourceBreakdown,
+  StatSourceItem,
   WeeklyDebriefSummary,
   WeeklyTrainingSummary,
   WorkoutLogSummary,
@@ -44,22 +47,21 @@ export const MOVEMENT_PRESETS: Record<
   MovementKind,
   {
     label: string;
-    verticalGainM: number;
     grantsFlex: boolean;
     xp: number;
     zone2Min: number;
     stepEquiv: number;
   }
 > = {
-  steps_10k: { label: "10k Steps Walk", verticalGainM: 45, grantsFlex: false, xp: 30, zone2Min: 0, stepEquiv: 0 },
-  steps_15k: { label: "15k Zone-2 Reset", verticalGainM: 80, grantsFlex: false, xp: 45, zone2Min: 30, stepEquiv: 0 },
-  zone2_jog: { label: "20-30m Zone-2 Jog", verticalGainM: 70, grantsFlex: true, xp: 45, zone2Min: 25, stepEquiv: 4500 },
-  brisk_walk: { label: "20-30m Brisk Walk", verticalGainM: 35, grantsFlex: false, xp: 25, zone2Min: 25, stepEquiv: 3000 },
-  pack_incline: { label: "45m Loaded Pack Incline", verticalGainM: 110, grantsFlex: true, xp: 55, zone2Min: 45, stepEquiv: 6500 },
-  cg_swim: { label: "30m CG Pool (Post-Lift)", verticalGainM: 75, grantsFlex: true, xp: 45, zone2Min: 30, stepEquiv: 4500 },
-  badminton_1h: { label: "1h Badminton", verticalGainM: 65, grantsFlex: true, xp: 45, zone2Min: 45, stepEquiv: 6000 },
-  badminton_2h: { label: "Sun 2h Badminton", verticalGainM: 120, grantsFlex: true, xp: 60, zone2Min: 90, stepEquiv: 12000 },
-  sunrise_trek: { label: "Sunrise Hill Trek", verticalGainM: 185, grantsFlex: true, xp: 75, zone2Min: 90, stepEquiv: 12000 },
+  steps_10k: { label: "10k Steps Walk", grantsFlex: false, xp: 30, zone2Min: 0, stepEquiv: 0 },
+  steps_15k: { label: "15k Zone-2 Reset", grantsFlex: false, xp: 45, zone2Min: 30, stepEquiv: 0 },
+  zone2_jog: { label: "20-30m Zone-2 Jog", grantsFlex: true, xp: 45, zone2Min: 25, stepEquiv: 4500 },
+  brisk_walk: { label: "20-30m Brisk Walk", grantsFlex: false, xp: 25, zone2Min: 25, stepEquiv: 3000 },
+  pack_incline: { label: "45m Loaded Pack Incline", grantsFlex: true, xp: 55, zone2Min: 45, stepEquiv: 6500 },
+  cg_swim: { label: "30m CG Pool (Post-Lift)", grantsFlex: true, xp: 45, zone2Min: 30, stepEquiv: 4500 },
+  badminton_1h: { label: "1h Badminton", grantsFlex: true, xp: 45, zone2Min: 45, stepEquiv: 6000 },
+  badminton_2h: { label: "Sun 2h Badminton", grantsFlex: true, xp: 60, zone2Min: 90, stepEquiv: 12000 },
+  sunrise_trek: { label: "Sunrise Hill Trek", grantsFlex: true, xp: 75, zone2Min: 90, stepEquiv: 12000 },
 };
 
 export function computeWorkoutClock(
@@ -188,7 +190,7 @@ export function normalizeGateRankId(raw: string | undefined): GateRankId {
 
 export function syncBossSlainIds(existingIds: string[], weightEma: number): string[] {
   const set = new Set(existingIds);
-  for (const boss of WEIGHT_RAID_BOSSES) {
+  for (const boss of VESSEL_BOSSES) {
     if (weightEma <= boss.targetKg) {
       set.add(boss.id);
     }
@@ -798,7 +800,7 @@ export function getFrequentFoodKeys(
     .slice(0, limit);
 }
 
-export function computeWeeklyKiliStats(
+export function computeWeeklyZone2Stats(
   days: Record<string, DayRecord>,
   today: Date = new Date()
 ): {
@@ -894,49 +896,188 @@ export function getAvailableStatPoints(
   return getDistributablePoints(level, allocated);
 }
 
-export function computeMonarchStats(state: MonarchPersistedState): PlayerStats {
-  const allDays = Object.values(state.days);
+function buildStatBreakdownEntry(items: StatSourceItem[]): StatSourceBreakdown {
+  const sources = items
+    .map((it) => ({
+      label: it.label,
+      value: Math.max(0, Math.floor(it.value)),
+    }))
+    .filter((it) => it.value > 0);
+  const total = sources.reduce((sum, it) => sum + it.value, 0);
+  return { total, sources };
+}
+
+export function computeMonarchStatBreakdown(
+  state: MonarchPersistedState
+): MonarchStatBreakdown {
+  const dayEntries = Object.entries(state.days ?? {});
+  const allDays = dayEntries.map(([, d]) => d).filter(Boolean);
+  const epochDays = dayEntries
+    .filter(([dt]) => dt >= EPOCH_START_DATE)
+    .map(([, d]) => d)
+    .filter(Boolean);
+
+  const alloc = {
+    STR: Math.max(0, Math.floor(state.statAllocations?.STR ?? 0)),
+    AGI: Math.max(0, Math.floor(state.statAllocations?.AGI ?? 0)),
+    VIT: Math.max(0, Math.floor(state.statAllocations?.VIT ?? 0)),
+    INT: Math.max(0, Math.floor(state.statAllocations?.INT ?? 0)),
+    DSC: Math.max(0, Math.floor(state.statAllocations?.DSC ?? 0)),
+  };
+
+  // STR
   const totalWorkouts =
-    state.legacyWorkouts +
-    allDays.reduce((s, d) => s + d.workouts.length + (d.survivalFloorCleared ? 1 : 0), 0);
-  const totalMealsLogged = allDays.reduce((s, d) => s + d.foods.length, 0);
-  const totalCheckins = allDays.reduce(
+    (state.legacyWorkouts ?? 0) +
+    allDays.reduce(
+      (s, d) => s + (d.workouts?.length ?? 0) + (d.survivalFloorCleared ? 1 : 0),
+      0
+    );
+  const totalTonnageKg = epochDays.reduce(
     (s, d) =>
       s +
-      d.movements.length +
-      (d.dinnerSkipped ? 1 : 0) +
-      (getDailyReadingPages(d) >= (state.readingMinPages || 5) ? 1 : 0),
+      (d.workouts ?? []).reduce(
+        (ws, wo) => ws + (wo.tonnageKg ?? (wo.setsCompleted ?? 0) * 350),
+        0
+      ),
     0
   );
-  const { activeStreak, fastingStreak, comboDay } = computeStreakAndCombo(state.days);
-  const lvl = levelFromMonarchXp(state.legacyXp + state.earnedXp).level;
-  const goodWeeks = computeConsecutiveGoodWeeks(state.days);
-  const allocations = state.statAllocations
-    ? {
-        STR: Math.max(0, Math.floor(state.statAllocations.STR ?? 0)),
-        AGI: Math.max(0, Math.floor(state.statAllocations.AGI ?? 0)),
-        VIT: Math.max(0, Math.floor(state.statAllocations.VIT ?? 0)),
-        INT: Math.max(0, Math.floor(state.statAllocations.INT ?? 0)),
-        DSC: Math.max(0, Math.floor(state.statAllocations.DSC ?? 0)),
-      }
-    : undefined;
+  const benchHeavyE1rm = Math.max(
+    state.benchBest?.e1rm ?? 0,
+    state.exerciseLogs?.cg_bench_heavy?.bestE1rm ?? 0
+  );
+  const prsAndBench =
+    (state.totalPrs ?? 0) * 3 + Math.max(0, Math.floor((benchHeavyE1rm - 75) / 2.5));
 
-  return calculateStats({
-    totalWorkouts,
-    totalPrs: state.totalPrs,
-    totalCheckins,
-    totalMealsLogged,
-    bestExerciseStreak: Math.max(state.bestActiveStreak ?? 0, activeStreak),
-    bestLoggingStreak: activeStreak,
-    bestNoLateEatingStreak: Math.max(
-      state.bestFastingStreak ?? 0,
-      state.lateNightsSaved + fastingStreak
-    ),
-    bestCombo: Math.max(state.bestCombo ?? 0, comboDay),
-    consecutiveGoodWeeks: goodWeeks,
-    level: lvl,
-    allocations,
-  });
+  const strBreakdown = buildStatBreakdownEntry([
+    { label: "Lifts", value: totalWorkouts * 1 },
+    { label: "Tonnage", value: Math.floor(totalTonnageKg / 10000) },
+    { label: "PRs & Bench", value: prsAndBench },
+    { label: "Allocated", value: alloc.STR },
+  ]);
+
+  // AGI
+  const sportSessions = allDays.reduce(
+    (s, d) =>
+      s +
+      (d.movements?.length ?? 0) +
+      (d.workouts ?? []).filter(
+        (wo) => normalizeSplitId(wo.split as unknown as string) === "cardio_pool"
+      ).length,
+    0
+  );
+  const totalEffectiveSteps = allDays.reduce(
+    (s, d) => s + computeMovementStepEquiv(d).effectiveSteps,
+    0
+  );
+  const weightLostPts = Math.max(
+    0,
+    Math.floor((EPOCH_BASELINE_KG - (state.weightEma ?? EPOCH_BASELINE_KG)) * 2)
+  );
+
+  const agiBreakdown = buildStatBreakdownEntry([
+    { label: "Badminton & Cardio", value: sportSessions * 2 },
+    { label: "Steps", value: Math.floor(totalEffectiveSteps / 25000) },
+    { label: "Weight Lost", value: weightLostPts },
+    { label: "Allocated", value: alloc.AGI },
+  ]);
+
+  // VIT
+  const omadSeals =
+    (state.lateNightsSaved ?? 0) +
+    allDays.filter((d) => Boolean(d.dinnerSkipped)).length;
+  let proteinDays = 0;
+  let recoverySignals = 0;
+  let macroPrecisionDays = 0;
+  const kcalTarget = state.kcalTarget || 1800;
+
+  for (const d of allDays) {
+    const dailyProtein = (d.foods ?? []).reduce((sum, f) => sum + (f.proteinG || 0), 0);
+    const dailyKcal = (d.foods ?? []).reduce((sum, f) => sum + (f.kcal || 0), 0);
+    if (dailyProtein >= 140) {
+      proteinDays += 1;
+    }
+    if (dailyProtein >= 140 && dailyKcal > 0 && dailyKcal <= kcalTarget + 150) {
+      macroPrecisionDays += 1;
+    }
+    if (d.waterDone) recoverySignals += 1;
+    if (d.electrolytesDone) recoverySignals += 1;
+    if (d.creatineDone) recoverySignals += 1;
+    if ((d.sleepHours ?? 0) >= 6.5) recoverySignals += 1;
+  }
+
+  const vitBreakdown = buildStatBreakdownEntry([
+    { label: "OMAD Seals", value: omadSeals },
+    { label: "Protein Days", value: proteinDays },
+    { label: "Recovery", value: Math.floor(recoverySignals * 0.5) },
+    { label: "Allocated", value: alloc.VIT },
+  ]);
+
+  // INT
+  const totalPagesRead = allDays.reduce(
+    (s, d) => s + getDailyReadingPages(d),
+    0
+  );
+  const finishedBooksCount = (state.books ?? []).filter(
+    (b) => b.status === "finished"
+  ).length;
+  const consecutiveGoodWeeks = computeConsecutiveGoodWeeks(state.days ?? {});
+
+  const intBreakdown = buildStatBreakdownEntry([
+    { label: "Reading", value: Math.floor(totalPagesRead / 15) + finishedBooksCount * 5 },
+    { label: "Macro Precision", value: macroPrecisionDays },
+    { label: "Good Weeks", value: consecutiveGoodWeeks * 2 },
+    { label: "Allocated", value: alloc.INT },
+  ]);
+
+  // DSC
+  const { activeStreak } = computeStreakAndCombo(state.days ?? {});
+  const bestStreak = Math.max(state.bestActiveStreak ?? 0, activeStreak);
+  const sweepsAndComebacks =
+    allDays.reduce(
+      (s, d) =>
+        s +
+        (d.dailyQuestSweepXpAwarded ? 1 : 0) +
+        (d.penaltyQuestCleared ? 1 : 0),
+      0
+    ) * 3;
+  const totalCoreWorkouts =
+    (state.legacyWorkouts ?? 0) +
+    allDays.reduce(
+      (s, d) =>
+        s +
+        (d.workouts ?? []).filter(
+          (wo) => normalizeSplitId(wo.split as unknown as string) !== "cardio_pool"
+        ).length,
+      0
+    );
+
+  const dscBreakdown = buildStatBreakdownEntry([
+    { label: "Streak", value: bestStreak },
+    { label: "Sweeps & Comebacks", value: sweepsAndComebacks },
+    { label: "Core Consistency", value: totalCoreWorkouts },
+    { label: "Allocated", value: alloc.DSC },
+  ]);
+
+  return {
+    totals: {
+      STR: strBreakdown.total,
+      AGI: agiBreakdown.total,
+      VIT: vitBreakdown.total,
+      INT: intBreakdown.total,
+      DSC: dscBreakdown.total,
+    },
+    breakdown: {
+      STR: strBreakdown,
+      AGI: agiBreakdown,
+      VIT: vitBreakdown,
+      INT: intBreakdown,
+      DSC: dscBreakdown,
+    },
+  };
+}
+
+export function computeMonarchStats(state: MonarchPersistedState): PlayerStats {
+  return computeMonarchStatBreakdown(state).totals;
 }
 
 export const SHADOW_EXTRACTION_RULES: ShadowExtractionRule[] = [
@@ -955,8 +1096,8 @@ export const SHADOW_EXTRACTION_RULES: ShadowExtractionRule[] = [
   {
     id: "kaisel",
     name: "Kaisel",
-    title: "Sky-Ascent Wyvern",
-    reason: "1,800m+ Kilimanjaro vertical ascent",
+    title: "Sky-Shadow Wyvern",
+    reason: "8+ cardio/sport sessions or 80,000+ cumulative effective steps",
   },
   {
     id: "vulcan",
@@ -980,7 +1121,6 @@ export function evaluateShadowExtractions(
     | "legacyWorkouts"
     | "weightEma"
     | "lateNightsSaved"
-    | "kiliMeters"
     | "benchBest"
     | "exerciseLogs"
     | "days"
@@ -1004,11 +1144,24 @@ export function evaluateShadowExtractions(
     state.benchBest?.e1rm ?? 0,
     state.exerciseLogs?.cg_bench_heavy?.bestE1rm ?? 0
   );
+  const cardioSportSessions = allDays.reduce((sum, d) => {
+    const mvCount = (d.movements ?? []).filter(
+      (m) => m.kind !== "steps_10k" && m.kind !== "steps_15k"
+    ).length;
+    const cardioWoCount = (d.workouts ?? []).filter(
+      (w) => normalizeSplitId(w.split as unknown as string) === "cardio_pool"
+    ).length;
+    return sum + mvCount + cardioWoCount;
+  }, 0);
+  const cumulativeEffectiveSteps = allDays.reduce(
+    (sum, d) => sum + computeMovementStepEquiv(d).effectiveSteps,
+    0
+  );
 
   const conditions: Record<ShadowExtractionRule["id"], boolean> = {
     iron: state.weightEma <= 110 || totalWorkouts >= 10,
     greed: (state.lateNightsSaved ?? 0) >= 7,
-    kaisel: (state.kiliMeters ?? 0) >= 1800,
+    kaisel: cardioSportSessions >= 8 || cumulativeEffectiveSteps >= 80000,
     vulcan: benchHeavyE1rm >= 80,
     bellion: isBellionUnlocked(state),
   };
@@ -1072,7 +1225,7 @@ export function computeWeeklyDebrief(
   let proteinSum = 0;
   let loggedFoodDays = 0;
   let omadSeals7d = 0;
-  let kiliZone2Min = 0;
+  let zone2Min7d = 0;
   let readingPages7d = 0;
 
   const prevWeekStart = shiftDateKey(weekStart, -7);
@@ -1103,18 +1256,18 @@ export function computeWeeklyDebrief(
         completedCore[sp] = true;
       }
       if (sp === "cardio_pool") {
-        kiliZone2Min += 30;
+        zone2Min7d += 30;
       }
     }
 
     for (const mv of rec.movements ?? []) {
-      kiliZone2Min += MOVEMENT_PRESETS[mv.kind]?.zone2Min ?? 0;
+      zone2Min7d += MOVEMENT_PRESETS[mv.kind]?.zone2Min ?? 0;
     }
     if (
       (rec.swimSportMin ?? 0) > 0 &&
       !(rec.movements ?? []).some((m) => m.kind === "cg_swim")
     ) {
-      kiliZone2Min += rec.swimSportMin ?? 0;
+      zone2Min7d += rec.swimSportMin ?? 0;
     }
 
     const dayKcal = (rec.foods ?? []).reduce((s, f) => s + (f.kcal || 0), 0);
@@ -1215,8 +1368,8 @@ export function computeWeeklyDebrief(
     avgProtein7d: loggedFoodDays > 0 ? Math.round(proteinSum / loggedFoodDays) : null,
     omadSeals7d,
     swiggySavedRs: omadSeals7d * 450,
-    kiliZone2Min,
-    kiliZone2TargetMin: 150,
+    zone2Min7d,
+    zone2TargetMin: 150,
     readingPages7d,
     shouldPromptBanner,
   };

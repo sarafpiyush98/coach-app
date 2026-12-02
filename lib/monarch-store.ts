@@ -3,6 +3,13 @@
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import {
+  SYSTEM_STORE_ITEMS,
+  computeMovementBossDamage,
+  computePlayerIdentity,
+  computeWorkoutBossDamage,
+  type SystemThemeId,
+} from "./boss-engine";
+import {
   autoDetectContext,
   CONTEXTS,
   DEFAULT_WEEKLY_MEAL_PLAN,
@@ -30,6 +37,7 @@ import type {
   MovementLogEntry,
   ReadingLogEntry,
   SavedFoodItem,
+  StorePurchaseEntry,
   WorkoutLogSummary,
 } from "./store/types";
 import {
@@ -59,6 +67,7 @@ import {
 
 export * from "./store/types";
 export * from "./store/selectors";
+export * from "./boss-engine";
 
 // ============================================================
 // IndexedDB Storage with Graceful localStorage Fallback
@@ -230,8 +239,6 @@ const INITIAL_PERSISTED_STATE: MonarchPersistedState = {
   benchBest: { weightKg: 50, reps: 15, e1rm: 75, updatedAt: EPOCH_START_DATE },
   exerciseLogs: {},
   exerciseNotes: {},
-  kiliMeters: 0,
-  kiliChecklist: {},
   lastDeloadDate: null,
   lateNightsSaved: 0,
   bestActiveStreak: 0,
@@ -250,6 +257,11 @@ const INITIAL_PERSISTED_STATE: MonarchPersistedState = {
   statAllocations: {},
   extractedShadowIds: ["igris"],
   lastDebriefWeekKey: undefined,
+  equippedTitleId: "awakened_hunter",
+  activeThemeId: "monarch_cyan",
+  unlockedThemeIds: ["monarch_cyan"],
+  goldSpent: 0,
+  storePurchases: [],
   days: {},
 };
 
@@ -266,7 +278,6 @@ export function applyNov30CleanStart(state: MonarchPersistedState): MonarchPersi
   }
 
   let earnedXp = 0;
-  let kiliMeters = 0;
   let lateNightsSaved = 0;
   let totalPrs = 0;
 
@@ -274,28 +285,23 @@ export function applyNov30CleanStart(state: MonarchPersistedState): MonarchPersi
     const d = keptDays[dt];
     for (const wo of d.workouts ?? []) {
       earnedXp += wo.xpAwarded ?? 0;
-      kiliMeters += wo.split === "cardio_pool" ? 60 : 25;
       if (wo.e1rm && wo.e1rm > 75) {
         totalPrs += 1;
       }
     }
     if ((d.workouts?.length ?? 0) === 0 && d.survivalFloorCleared) {
       earnedXp += 35;
-      kiliMeters += 25;
     }
     for (const mv of d.movements ?? []) {
       earnedXp += mv.xpAwarded ?? 0;
-      kiliMeters += mv.verticalGainM ?? 0;
     }
     const hasMv10 = (d.movements ?? []).some((m) => m.kind === "steps_10k");
     const hasMv15 = (d.movements ?? []).some((m) => m.kind === "steps_15k");
     if ((d.steps10kAwarded || (d.samsungSteps ?? 0) >= 10000) && !hasMv10) {
       earnedXp += 30;
-      kiliMeters += 45;
     }
     if ((d.steps15kAwarded || (d.samsungSteps ?? 0) >= 15000) && !hasMv15) {
       earnedXp += 15;
-      kiliMeters += 35;
     }
     if ((d.foods?.length ?? 0) > 0) {
       earnedXp += d.foods.length * 20 + (d.gluttonyRaidAwarded ? 75 : 0);
@@ -346,7 +352,6 @@ export function applyNov30CleanStart(state: MonarchPersistedState): MonarchPersi
     legacyWorkouts: 0,
     earnedXp,
     totalPrs,
-    kiliMeters,
     lateNightsSaved,
     weightEma,
     rawWeight,
@@ -478,7 +483,6 @@ export function applyDec2BadmintonBackfill(
     timeIso: "2026-12-02T20:30:00+05:30",
     kind: "badminton_1h",
     label: spec.label,
-    verticalGainM: spec.verticalGainM,
     grantsFlex: spec.grantsFlex,
     xpAwarded: spec.xp,
   };
@@ -497,7 +501,6 @@ export function applyDec2BadmintonBackfill(
     ...state,
     backfilledDec2Badminton: true,
     earnedXp: (state.earnedXp ?? 0) + spec.xp,
-    kiliMeters: (state.kiliMeters ?? 0) + spec.verticalGainM,
     bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
     bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
     pendingSyncDates: enqueuePending(state.pendingSyncDates ?? [], DEC2_BADMINTON_DATE),
@@ -1254,13 +1257,100 @@ export const useMonarchStore = create<MonarchStore>()(
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
       },
 
-      toggleKiliCheck: (id) =>
-        set((s) => ({
-          kiliChecklist: {
-            ...(s.kiliChecklist ?? {}),
-            [id]: !s.kiliChecklist?.[id],
-          },
-        })),
+      toggleKiliCheck: (id) => {
+        void id;
+      },
+
+      equipTitle: (titleId) => {
+        const state = get();
+        const identity = computePlayerIdentity(state);
+        if (!identity.unlockedTitleIds.includes(titleId)) {
+          return { ok: false, reason: "Title not unlocked yet." };
+        }
+        set({ equippedTitleId: titleId });
+        fireBackupIfConfigured(state.webhookUrl, get().backupSnapshotToLedger);
+        return { ok: true };
+      },
+
+      setSystemTheme: (themeId: SystemThemeId) => {
+        const state = get();
+        const unlocked = new Set<SystemThemeId>([
+          "monarch_cyan",
+          ...(state.unlockedThemeIds ?? []),
+        ]);
+        if (!unlocked.has(themeId)) {
+          return { ok: false, reason: "Theme is locked. Unlock it in the System Store." };
+        }
+        set({ activeThemeId: themeId });
+        fireBackupIfConfigured(state.webhookUrl, get().backupSnapshotToLedger);
+        return { ok: true };
+      },
+
+      purchaseStoreItem: (itemId) => {
+        const state = get();
+        const identity = computePlayerIdentity(state);
+        const item = SYSTEM_STORE_ITEMS.find((it) => it.id === itemId);
+        if (!item) {
+          return {
+            ok: false,
+            reason: "Store item not found.",
+            goldBalance: identity.goldBalance,
+          };
+        }
+
+        const existingThemes = new Set<SystemThemeId>([
+          "monarch_cyan",
+          ...(state.unlockedThemeIds ?? []),
+        ]);
+        if (item.category === "theme" && item.themeId && existingThemes.has(item.themeId)) {
+          return {
+            ok: false,
+            reason: "Theme already unlocked.",
+            goldBalance: identity.goldBalance,
+          };
+        }
+
+        if (identity.goldBalance < item.costGold) {
+          return {
+            ok: false,
+            reason: `Need ${(item.costGold - identity.goldBalance).toLocaleString()} more Gold.`,
+            goldBalance: identity.goldBalance,
+          };
+        }
+
+        const purchase: StorePurchaseEntry = {
+          id: makeId("pur"),
+          itemId: item.id,
+          name: item.name,
+          category: item.category,
+          costGold: item.costGold,
+          purchasedAtIso: new Date().toISOString(),
+        };
+
+        const nextGoldSpent = (state.goldSpent ?? 0) + item.costGold;
+        const nextPurchases = [...(state.storePurchases ?? []), purchase];
+
+        if (item.category === "theme" && item.themeId) {
+          existingThemes.add(item.themeId);
+          set({
+            goldSpent: nextGoldSpent,
+            storePurchases: nextPurchases,
+            unlockedThemeIds: Array.from(existingThemes),
+            activeThemeId: item.themeId,
+          });
+        } else {
+          set({
+            goldSpent: nextGoldSpent,
+            storePurchases: nextPurchases,
+          });
+        }
+
+        fireBackupIfConfigured(state.webhookUrl, get().backupSnapshotToLedger);
+        return {
+          ok: true,
+          goldBalance: Math.max(0, identity.goldBalance - item.costGold),
+        };
+      },
 
       markDeloadWeek: () =>
         set({
@@ -1284,7 +1374,6 @@ export const useMonarchStore = create<MonarchStore>()(
         const streak = computeStreakAndCombo(updatedDays);
         set({
           earnedXp: state.earnedXp + xpAwarded,
-          kiliMeters: state.kiliMeters + 25,
           bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
           bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
           pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
@@ -1303,7 +1392,6 @@ export const useMonarchStore = create<MonarchStore>()(
         }
 
         const xpAwarded = applyMonarchXpBonus(40, state);
-        let kiliGain = 0;
         const nextDay: DayRecord = {
           ...existing,
           penaltyQuestCleared: true,
@@ -1312,18 +1400,15 @@ export const useMonarchStore = create<MonarchStore>()(
         };
 
         if (choice === "walk_10m") {
-          const spec = MOVEMENT_PRESETS.brisk_walk;
           const entry: MovementLogEntry = {
             id: makeId("mv"),
             timeIso: makeTimeIsoForDate(key),
             kind: "brisk_walk",
             label: "Penalty Quest: 10m+ Walk",
-            verticalGainM: spec.verticalGainM,
             grantsFlex: false,
             xpAwarded: 0,
           };
           nextDay.movements = [...(existing.movements ?? []), entry];
-          kiliGain = spec.verticalGainM;
         } else if (choice === "pushups_20") {
           nextDay.survivalFloorCleared = true;
         } else if (choice === "hydration_4l") {
@@ -1338,7 +1423,6 @@ export const useMonarchStore = create<MonarchStore>()(
         const streak = computeStreakAndCombo(updatedDays);
         set({
           earnedXp: state.earnedXp + xpAwarded,
-          kiliMeters: state.kiliMeters + kiliGain,
           bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
           bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
           pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
@@ -1398,7 +1482,6 @@ export const useMonarchStore = create<MonarchStore>()(
         benchWeightKg,
         benchReps,
         loggedExercises,
-        verticalGainM,
         durationMin,
         totalRestSec,
         avgRestSec,
@@ -1543,16 +1626,6 @@ export const useMonarchStore = create<MonarchStore>()(
           };
         }
 
-        const gainM =
-          verticalGainM ??
-          (isCombo
-            ? 75
-            : split === "cardio_pool"
-              ? 65
-              : normRank === "regular"
-                ? 45
-                : 30);
-
         const xpAwarded = applyMonarchXpBonus(rawXp, state, { isPr: isPr || prsHit > 0 });
 
         const clock =
@@ -1574,7 +1647,6 @@ export const useMonarchStore = create<MonarchStore>()(
           benchWeightKg: effBenchWeight,
           benchReps: effBenchReps,
           e1rm: newE1rm,
-          verticalGainM: gainM,
           xpAwarded,
           durationMin: resolvedDurationMin > 0 ? resolvedDurationMin : undefined,
           totalRestSec: resolvedTotalRestSec > 0 ? resolvedTotalRestSec : undefined,
@@ -1583,6 +1655,13 @@ export const useMonarchStore = create<MonarchStore>()(
           exercises: mergedDetails.length > 0 ? mergedDetails : undefined,
           prsHit: prsHit > 0 ? prsHit : undefined,
         };
+
+        const dayProtein = (existing.foods ?? []).reduce(
+          (sum, f) => sum + (f.proteinG || 0),
+          0
+        );
+        const armorBroken = Boolean(existing.dinnerSkipped || dayProtein >= 140);
+        const bossDamageDealt = computeWorkoutBossDamage(summary, armorBroken).damage;
 
         const updatedDays = {
           ...state.days,
@@ -1603,7 +1682,6 @@ export const useMonarchStore = create<MonarchStore>()(
           totalPrs: nextTotalPrs,
           benchBest: nextBench,
           exerciseLogs: nextExerciseLogs,
-          kiliMeters: state.kiliMeters + gainM,
           bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
           bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
           activeSession: null,
@@ -1622,10 +1700,10 @@ export const useMonarchStore = create<MonarchStore>()(
           prsHit,
           newE1rm,
           nextSplit,
-          verticalGainM: gainM,
           durationMin: resolvedDurationMin,
           totalRestSec: resolvedTotalRestSec,
           avgRestSec: resolvedAvgRestSec,
+          bossDamageDealt,
         };
       },
 
@@ -1667,13 +1745,13 @@ export const useMonarchStore = create<MonarchStore>()(
         let steps15kAwarded = existing.steps15kAwarded ?? false;
 
         let rawXp = spec.xp;
-        let gainM = spec.verticalGainM;
+        let bossDamageDealt = computeMovementBossDamage(kind);
 
         if (kind === "steps_10k") {
           nextSteps = Math.max(curSteps, 10000);
           if (steps10kAwarded) {
             rawXp = 0;
-            gainM = 0;
+            bossDamageDealt = 0;
           } else {
             steps10kAwarded = true;
           }
@@ -1681,10 +1759,12 @@ export const useMonarchStore = create<MonarchStore>()(
           nextSteps = Math.max(curSteps, 15000);
           if (steps15kAwarded) {
             rawXp = 0;
-            gainM = 0;
+            bossDamageDealt = 0;
           } else if (steps10kAwarded) {
             rawXp = 15;
-            gainM = 35;
+            bossDamageDealt =
+              computeMovementBossDamage("steps_15k") -
+              computeMovementBossDamage("steps_10k");
             steps15kAwarded = true;
           } else {
             steps10kAwarded = true;
@@ -1699,7 +1779,6 @@ export const useMonarchStore = create<MonarchStore>()(
           timeIso: makeTimeIsoForDate(key),
           kind,
           label: spec.label,
-          verticalGainM: gainM,
           grantsFlex: spec.grantsFlex,
           xpAwarded,
         };
@@ -1723,7 +1802,6 @@ export const useMonarchStore = create<MonarchStore>()(
 
         set({
           earnedXp: state.earnedXp + xpAwarded,
-          kiliMeters: state.kiliMeters + gainM,
           bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
           bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
           pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
@@ -1732,7 +1810,7 @@ export const useMonarchStore = create<MonarchStore>()(
 
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
 
-        return { xpAwarded, verticalGainM: gainM };
+        return { xpAwarded, bossDamageDealt };
       },
 
       removeMovementEntry: (dateKey, entryId) => {
@@ -1749,7 +1827,6 @@ export const useMonarchStore = create<MonarchStore>()(
 
         set({
           earnedXp: Math.max(0, state.earnedXp - (target.xpAwarded ?? 0)),
-          kiliMeters: Math.max(0, state.kiliMeters - (target.verticalGainM ?? 0)),
           pendingSyncDates: enqueuePending(state.pendingSyncDates, dateKey),
           days: {
             ...state.days,
@@ -2530,25 +2607,21 @@ export const useMonarchStore = create<MonarchStore>()(
           : Math.max(existing.samsungSteps ?? 0, Math.round(steps));
 
         let rawXp = 0;
-        let verticalGainM = 0;
         let steps10kAwarded = existing.steps10kAwarded ?? false;
         let steps15kAwarded = existing.steps15kAwarded ?? false;
 
         if (nextSteps >= 10000 && !steps10kAwarded) {
           steps10kAwarded = true;
           rawXp += 30;
-          verticalGainM += 45;
         }
         if (nextSteps >= 15000 && !steps15kAwarded) {
           steps15kAwarded = true;
           rawXp += 15;
-          verticalGainM += 35;
         }
 
         const xpAwarded = rawXp > 0 ? applyMonarchXpBonus(rawXp, state) : 0;
         set({
           earnedXp: state.earnedXp + xpAwarded,
-          kiliMeters: state.kiliMeters + verticalGainM,
           pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
           days: {
             ...state.days,
@@ -2564,7 +2637,7 @@ export const useMonarchStore = create<MonarchStore>()(
 
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
 
-        return { xpAwarded, verticalGainM };
+        return { xpAwarded };
       },
 
       setWebhookUrl: (webhookUrl) => set({ webhookUrl }),
@@ -2624,7 +2697,6 @@ export const useMonarchStore = create<MonarchStore>()(
               dinnerSkipped: day.dinnerSkipped,
               workoutsCount: day.workouts.length + (day.survivalFloorCleared ? 1 : 0),
               benchBestE1rmKg: state.benchBest.e1rm,
-              kiliTotalM: state.kiliMeters,
               readingPages: getDailyReadingPages(day),
             };
           });
@@ -2759,7 +2831,6 @@ export const useMonarchStore = create<MonarchStore>()(
             const latest = get();
             const mergedDays = { ...latest.days };
             let bonusXp = 0;
-            let bonusKili = 0;
             let nextBf = latest.bodyFatPct;
             let nextBw = latest.bodyWaterPct;
 
@@ -2781,12 +2852,10 @@ export const useMonarchStore = create<MonarchStore>()(
               if (steps >= 10000 && !s10) {
                 s10 = true;
                 bonusXp += 30;
-                bonusKili += 45;
               }
               if (steps >= 15000 && !s15) {
                 s15 = true;
                 bonusXp += 15;
-                bonusKili += 35;
               }
 
               const rawKg = m.rawWeightKg ?? cur.scaleWeightKg ?? null;
@@ -2841,7 +2910,6 @@ export const useMonarchStore = create<MonarchStore>()(
               days: mergedDays,
               ...reconciled,
               earnedXp: latest.earnedXp + bonusXp,
-              kiliMeters: latest.kiliMeters + bonusKili,
               bodyFatPct: nextBf,
               bodyWaterPct: nextBw,
               coachBanner,
@@ -2979,8 +3047,6 @@ export const useMonarchStore = create<MonarchStore>()(
           benchBest: s.benchBest,
           exerciseLogs: s.exerciseLogs,
           exerciseNotes: s.exerciseNotes ?? {},
-          kiliMeters: s.kiliMeters,
-          kiliChecklist: s.kiliChecklist ?? {},
           lastDeloadDate: s.lastDeloadDate ?? null,
           lateNightsSaved: s.lateNightsSaved,
           bestActiveStreak: s.bestActiveStreak,
@@ -2999,6 +3065,14 @@ export const useMonarchStore = create<MonarchStore>()(
           statAllocations: s.statAllocations ?? {},
           extractedShadowIds: s.extractedShadowIds ?? ["igris"],
           lastDebriefWeekKey: s.lastDebriefWeekKey,
+          equippedTitleId: s.equippedTitleId ?? "awakened_hunter",
+          activeThemeId: s.activeThemeId ?? "monarch_cyan",
+          unlockedThemeIds:
+            Array.isArray(s.unlockedThemeIds) && s.unlockedThemeIds.length > 0
+              ? Array.from(new Set<SystemThemeId>(["monarch_cyan", ...s.unlockedThemeIds]))
+              : ["monarch_cyan"],
+          goldSpent: Math.max(0, Math.round(s.goldSpent ?? 0)),
+          storePurchases: Array.isArray(s.storePurchases) ? s.storePurchases : [],
           days: s.days,
         };
         return JSON.stringify(snapshot, null, 2);
@@ -3058,6 +3132,28 @@ export const useMonarchStore = create<MonarchStore>()(
               typeof parsed.lastDebriefWeekKey === "string"
                 ? parsed.lastDebriefWeekKey
                 : undefined,
+            equippedTitleId:
+              typeof parsed.equippedTitleId === "string"
+                ? parsed.equippedTitleId
+                : "awakened_hunter",
+            activeThemeId:
+              parsed.activeThemeId === "blood_igris" ||
+              parsed.activeThemeId === "shadow_violet" ||
+              parsed.activeThemeId === "white_flame" ||
+              parsed.activeThemeId === "monarch_cyan"
+                ? parsed.activeThemeId
+                : "monarch_cyan",
+            unlockedThemeIds:
+              Array.isArray(parsed.unlockedThemeIds) && parsed.unlockedThemeIds.length > 0
+                ? Array.from(new Set<SystemThemeId>(["monarch_cyan", ...parsed.unlockedThemeIds]))
+                : ["monarch_cyan"],
+            goldSpent:
+              typeof parsed.goldSpent === "number" && Number.isFinite(parsed.goldSpent) && parsed.goldSpent >= 0
+                ? Math.round(parsed.goldSpent)
+                : 0,
+            storePurchases: Array.isArray(parsed.storePurchases)
+              ? parsed.storePurchases
+              : [],
             kcalTarget:
               typeof parsed.kcalTarget === "number" && parsed.kcalTarget >= 1450
                 ? parsed.kcalTarget
@@ -3162,8 +3258,6 @@ export const useMonarchStore = create<MonarchStore>()(
         benchBest: state.benchBest,
         exerciseLogs: state.exerciseLogs,
         exerciseNotes: state.exerciseNotes ?? {},
-        kiliMeters: state.kiliMeters,
-        kiliChecklist: state.kiliChecklist ?? {},
         lastDeloadDate: state.lastDeloadDate ?? null,
         lateNightsSaved: state.lateNightsSaved,
         bestActiveStreak: state.bestActiveStreak ?? 0,
@@ -3182,6 +3276,14 @@ export const useMonarchStore = create<MonarchStore>()(
         statAllocations: state.statAllocations ?? {},
         extractedShadowIds: state.extractedShadowIds ?? ["igris"],
         lastDebriefWeekKey: state.lastDebriefWeekKey,
+        equippedTitleId: state.equippedTitleId ?? "awakened_hunter",
+        activeThemeId: state.activeThemeId ?? "monarch_cyan",
+        unlockedThemeIds:
+          Array.isArray(state.unlockedThemeIds) && state.unlockedThemeIds.length > 0
+            ? Array.from(new Set<SystemThemeId>(["monarch_cyan", ...state.unlockedThemeIds]))
+            : ["monarch_cyan"],
+        goldSpent: Math.max(0, Math.round(state.goldSpent ?? 0)),
+        storePurchases: Array.isArray(state.storePurchases) ? state.storePurchases : [],
         days: state.days,
       }),
     }

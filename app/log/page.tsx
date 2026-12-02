@@ -31,6 +31,7 @@ import {
   type ExerciseHistoryPoint,
 } from "@/lib/analytics-engine";
 import {
+  computeMovementBossDamage,
   computeMovementStepEquiv,
   createEmptyDay,
   EPOCH_BASELINE_KG,
@@ -915,7 +916,7 @@ export default function ChronicleLogPage() {
                         {mv.label}
                       </p>
                       <p className="font-mono tabular-nums text-[10px] text-[var(--text-muted)]">
-                        +{mv.verticalGainM}m · +{mv.xpAwarded} XP
+                        +{computeMovementBossDamage(mv.kind).toLocaleString()} DMG · +{mv.xpAwarded} XP
                       </p>
                     </div>
                     <button

@@ -749,7 +749,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
       tonnageKg,
       durationMin: res.durationMin,
       avgRestSec: res.avgRestSec,
-      verticalGainM: res.verticalGainM,
+      bossDamageDealt: res.bossDamageDealt,
       xpAwarded: res.xpAwarded,
       comboMultiplier,
       prsHit: res.prsHit,

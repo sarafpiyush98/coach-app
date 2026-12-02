@@ -23,12 +23,14 @@ import { buildAiCoachBrief } from "@/lib/analytics-engine";
 import { SHADOW_PASSIVES } from "@/lib/monarch-catalog";
 import {
   computeMonarchStats,
+  computeMovementStepEquiv,
   computeStreakAndCombo,
   evaluateShadowExtractions,
   getAllocatedStatPointsTotal,
   getAvailableStatPoints,
   isBellionUnlocked,
   levelFromMonarchXp,
+  normalizeSplitId,
   SHADOW_EXTRACTION_RULES,
   useMonarchStore,
 } from "@/lib/monarch-store";
@@ -190,6 +192,19 @@ export default function HunterStatusPage() {
             : 0),
       0
     );
+  const cardioSportSessions = Object.values(store.days ?? {}).reduce((sum, d) => {
+    const mvCount = (d.movements ?? []).filter(
+      (m) => m.kind !== "steps_10k" && m.kind !== "steps_15k"
+    ).length;
+    const cardioWoCount = (d.workouts ?? []).filter(
+      (w) => normalizeSplitId(w.split as unknown as string) === "cardio_pool"
+    ).length;
+    return sum + mvCount + cardioWoCount;
+  }, 0);
+  const cumulativeEffectiveSteps = Object.values(store.days ?? {}).reduce(
+    (sum, d) => sum + computeMovementStepEquiv(d).effectiveSteps,
+    0
+  );
   const benchHeavyE1rm = Math.max(
     store.benchBest?.e1rm ?? 0,
     store.exerciseLogs?.cg_bench_heavy?.bestE1rm ?? 0
@@ -420,7 +435,7 @@ export default function HunterStatusPage() {
                 : sh.id === "greed"
                   ? `${store.lateNightsSaved ?? 0}/7 OMAD nights saved`
                   : sh.id === "kaisel"
-                    ? `${store.kiliMeters ?? 0}/1,800m Kili ascent`
+                    ? `${cardioSportSessions}/8 cardio or ${Math.round(cumulativeEffectiveSteps / 1000)}k/80k steps`
                     : sh.id === "vulcan"
                       ? `${benchHeavyE1rm}/80 kg Bench e1RM`
                       : sh.id === "bellion"

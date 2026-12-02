@@ -3,24 +3,24 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
+  Activity,
   Award,
-  Check,
   CheckCircle2,
   FileText,
   Flame,
-  Mountain,
   Shield,
   Skull,
   Sparkles,
+  Swords,
 } from "lucide-react";
 import { WeeklyDebriefModal } from "@/components/weekly-debrief-modal";
 import { WeightTrendChart } from "@/components/weight-trend-chart";
 import { useToastStore } from "@/components/ui/system-toast";
-import { KILI_CHECKLIST_ITEMS, WEIGHT_RAID_BOSSES } from "@/lib/monarch-catalog";
+import { VESSEL_BOSSES } from "@/lib/monarch-catalog";
 import {
+  computeDungeonRaidState,
   computeStreakAndCombo,
-  computeWaistTrend,
-  computeWeeklyKiliStats,
+  computeWeeklyZone2Stats,
   EPOCH_BASELINE_KG,
   isDayActive,
   useMonarchStore,
@@ -64,14 +64,14 @@ export default function RaidsPage() {
     [store.days, store.kcalTarget, weightTrend, todayKey]
   );
 
-  const kiliStats = useMemo(
-    () => computeWeeklyKiliStats(store.days),
+  const zone2Stats = useMemo(
+    () => computeWeeklyZone2Stats(store.days),
     [store.days]
   );
 
-  const waistTrend = useMemo(
-    () => computeWaistTrend(store.days),
-    [store.days]
+  const dungeonRaid = useMemo(
+    () => computeDungeonRaidState(store.days, todayKey),
+    [store.days, todayKey]
   );
 
   const last28Days = useMemo(() => {
@@ -96,13 +96,13 @@ export default function RaidsPage() {
     return cells;
   }, [store.days, todayKey]);
 
-  const activeWeightBossIdx = WEIGHT_RAID_BOSSES.findIndex(
+  const activeWeightBossIdx = VESSEL_BOSSES.findIndex(
     (b) => store.weightEma > b.targetKg
   );
   const currentWeightBoss =
     activeWeightBossIdx >= 0
-      ? WEIGHT_RAID_BOSSES[activeWeightBossIdx]
-      : WEIGHT_RAID_BOSSES[WEIGHT_RAID_BOSSES.length - 1];
+      ? VESSEL_BOSSES[activeWeightBossIdx]
+      : VESSEL_BOSSES[VESSEL_BOSSES.length - 1];
   const weightRange = Math.max(currentWeightBoss.floorKg - currentWeightBoss.targetKg, 1);
   const weightProgress = Math.max(
     0,
@@ -131,19 +131,9 @@ export default function RaidsPage() {
   const remainingBossKg = Math.max(0, Math.round((store.weightEma - currentWeightBoss.targetKg) * 10) / 10);
   const bossHpRemainingPct = Math.max(0, 100 - weightProgress);
 
-  const kiliGoal = 5895;
-  const kiliPct = Math.min(100, Math.round((store.kiliMeters / kiliGoal) * 100));
-  const kiliCamps = [
-    { name: "Machame", meters: 1800, short: "1.8k" },
-    { name: "Shira", meters: 3840, short: "3.8k" },
-    { name: "Barranco", meters: 3960, short: "4.0k" },
-    { name: "Barafu", meters: 4673, short: "4.7k" },
-    { name: "Uhuru", meters: 5895, short: "5.9k" },
-  ];
-  const nextKiliCamp = kiliCamps.find((c) => store.kiliMeters < c.meters) ?? null;
   const zone2Pct = Math.min(
     100,
-    Math.round((kiliStats.zone2MinutesThisWeek / kiliStats.zone2TargetMin) * 100)
+    Math.round((zone2Stats.zone2MinutesThisWeek / zone2Stats.zone2TargetMin) * 100)
   );
 
   const estKcalAvoided = store.lateNightsSaved * 750;
@@ -157,7 +147,7 @@ export default function RaidsPage() {
             Simultaneous Raid Dungeons
           </h1>
           <p className="text-xs text-[var(--text-secondary)] truncate">
-            Trend weight, 100 kg Bench &amp; Kilimanjaro readiness
+            Demon Castle Raids, Vessel Cut &amp; Iron Trials
           </p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
@@ -230,31 +220,6 @@ export default function RaidsPage() {
           <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
             {weightTrend.fluctuationNote}
           </p>
-          {waistTrend.latestCm !== null && (
-            <div className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px] font-mono">
-              <span className="text-[var(--text-secondary)]">
-                Waist:{" "}
-                <span className="font-semibold text-[var(--text-primary)]">
-                  {waistTrend.latestCm.toFixed(1)} cm
-                </span>
-                {waistTrend.deltaCm !== null && (
-                  <span
-                    className={
-                      waistTrend.deltaCm <= 0 ? "text-[#4ade80]" : "text-[#fbbf24]"
-                    }
-                  >
-                    {" "}
-                    ({waistTrend.deltaCm > 0 ? `+${waistTrend.deltaCm.toFixed(1)}` : waistTrend.deltaCm.toFixed(1)} cm since start)
-                  </span>
-                )}
-              </span>
-              {waistTrend.latestDate && (
-                <span className="text-[10px] text-[var(--text-muted)] shrink-0">
-                  {waistTrend.latestDate.slice(5)}
-                </span>
-              )}
-            </div>
-          )}
         </div>
 
         {/* Adaptive TDEE Check-In */}
@@ -287,7 +252,7 @@ export default function RaidsPage() {
 
         {/* Persistent Boss Milestones */}
         <div className="grid grid-cols-2 gap-1.5">
-          {WEIGHT_RAID_BOSSES.map((boss) => {
+          {VESSEL_BOSSES.map((boss) => {
             const currentlySlain = store.weightEma <= boss.targetKg;
             const previouslySlain = (store.slainBossIds ?? []).includes(boss.id);
             const badgeText = currentlySlain
@@ -372,7 +337,7 @@ export default function RaidsPage() {
         )}
       </section>
 
-      {/* RAID III: UHURU PEAK (5,895m KILIMANJARO + READINESS CHECKLIST) */}
+      {/* RAID III: DEMON CASTLE DUNGEON & ZONE-2 ENGINE */}
       <section
         style={{ "--hud-corner-color": "rgba(34, 197, 94, 0.65)" } as React.CSSProperties}
         className="rounded-2xl monarch-card hud-corners p-5 space-y-3.5"
@@ -380,18 +345,18 @@ export default function RaidsPage() {
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.15em] text-[#22c55e]">
-              RAID III · UHURU PEAK EXPEDITION
+              RAID III · DEMON CASTLE FLOOR {dungeonRaid.demonCastleFloor}F
             </p>
             <h2 className="font-[family-name:var(--font-rajdhani)] text-lg font-bold uppercase mt-0.5 flex items-center gap-1.5 text-[var(--text-primary)]">
-              <Mountain size={15} className="text-[#22c55e]" /> Mount Kilimanjaro (5,895m)
+              <Swords size={15} className="text-[#22c55e]" /> {dungeonRaid.currentBoss.name}
             </h2>
           </div>
           <div className="text-right font-mono tabular-nums shrink-0">
             <div className="text-sm font-bold text-[#4ade80] whitespace-nowrap">
-              {store.kiliMeters} / {kiliGoal}m
+              {dungeonRaid.currentBossHpRemaining.toLocaleString()} HP
             </div>
             <div className="text-[10px] text-[var(--text-muted)]">
-              {kiliPct}% Ascent{nextKiliCamp ? ` · ${nextKiliCamp.meters - store.kiliMeters}m to ${nextKiliCamp.name}` : ""}
+              {dungeonRaid.slainBosses.length}/9 Slain · {dungeonRaid.totalDamageDealt.toLocaleString()} DMG
             </div>
           </div>
         </div>
@@ -399,39 +364,18 @@ export default function RaidsPage() {
         <div className="h-2 rounded-full bg-[var(--surface-0)] overflow-hidden">
           <div
             className="h-full progress-green mana-bar-fill transition-all duration-300"
-            style={{ width: `${kiliPct}%` }}
+            style={{ width: `${dungeonRaid.currentBossHpPct}%` }}
           />
-        </div>
-
-        {/* 5-Camp Altitude Track */}
-        <div className="grid grid-cols-5 gap-1 font-mono text-[9px]">
-          {kiliCamps.map((camp) => {
-            const reached = store.kiliMeters >= camp.meters;
-            const isNext = nextKiliCamp?.name === camp.name;
-            return (
-              <div
-                key={camp.name}
-                className={`py-1.5 px-1 rounded-lg border text-center ${
-                  reached
-                    ? "bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80] font-semibold"
-                    : isNext
-                      ? "bg-[#3b6cf6]/12 border-[#3b6cf6]/40 text-[#93c5fd]"
-                      : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-muted)]"
-                }`}
-              >
-                <div className="truncate">{camp.name}</div>
-                <div className="opacity-80">{camp.short}</div>
-              </div>
-            );
-          })}
         </div>
 
         <div className="grid grid-cols-2 gap-2">
           <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)]">
             <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-              <span>Weekly Zone-2</span>
+              <span className="inline-flex items-center gap-1">
+                <Activity size={11} className="text-[#22c55e]" /> Weekly Zone-2
+              </span>
               <span className="font-mono text-[#4ade80]">
-                {kiliStats.zone2MinutesThisWeek}/{kiliStats.zone2TargetMin}m
+                {zone2Stats.zone2MinutesThisWeek}/{zone2Stats.zone2TargetMin}m
               </span>
             </div>
             <div className="mt-1.5 h-1 rounded-full bg-[var(--surface-2)] overflow-hidden">
@@ -443,56 +387,15 @@ export default function RaidsPage() {
           </div>
           <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)]">
             <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-              <span>Pack Inclines (wk)</span>
+              <span>Today Boss DMG</span>
               <span className="font-mono text-[#60a5fa]">
-                {kiliStats.packInclineCountThisWeek}x
+                {dungeonRaid.todayDamageDealt.toLocaleString()}
               </span>
             </div>
             <p className="text-[10px] text-[var(--text-muted)] mt-1 leading-tight">
-              10-15% grade w/ 6-8 kg pack
+              Weakness: {dungeonRaid.currentBoss.weakness}
             </p>
           </div>
-        </div>
-
-        <div className="space-y-1.5 pt-1">
-          <p className="text-[11px] font-medium text-[var(--text-secondary)]">
-            Expedition &amp; Foracort Readiness Gates
-          </p>
-          {KILI_CHECKLIST_ITEMS.map((item) => {
-            const done = Boolean(store.kiliChecklist?.[item.id]);
-            return (
-              <button
-                key={item.id}
-                onClick={() => {
-                  store.toggleKiliCheck(item.id);
-                  playSystemPing();
-                }}
-                className={`w-full p-2.5 rounded-xl border flex items-start gap-2.5 text-left transition-colors ${
-                  done
-                    ? "bg-[#22c55e]/10 border-[#22c55e]/30"
-                    : "bg-[var(--surface-0)] border-[var(--border-subtle)] hover:border-[var(--border-accent)]"
-                }`}
-              >
-                <span
-                  className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
-                    done
-                      ? "bg-[#22c55e] border-[#22c55e] text-[#051b0e]"
-                      : "border-[var(--text-muted)]"
-                  }`}
-                >
-                  {done && <Check size={11} strokeWidth={3} />}
-                </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-[var(--text-primary)]">
-                    {item.title}
-                  </p>
-                  <p className="text-[10px] text-[var(--text-muted)] leading-snug">
-                    {item.detail}
-                  </p>
-                </div>
-              </button>
-            );
-          })}
         </div>
       </section>
 

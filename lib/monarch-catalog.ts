@@ -507,7 +507,7 @@ const WORKOUT_MATRIX: Record<
         defaultWeightKg: 42,
         stepKg: 6,
         maxRepsRegular: 15,
-        cue: "2s pause in deep bottom stretch for Kilimanjaro ankles",
+        cue: "2s pause in deep bottom stretch for ankle resilience",
         swap: {
           name: "Single-Leg BW Calf Raise",
           sets: 3,
@@ -822,7 +822,7 @@ const WORKOUT_MATRIX: Record<
       {
         id: "cg_stepup",
         name: "Controlled Step-Up (3s Step-Down)",
-        muscleGroup: "Kili Knees",
+        muscleGroup: "Quads + Knee Health",
         sets: 3,
         reps: "10-15/leg",
         load: "10-15 kg DBs",
@@ -831,7 +831,7 @@ const WORKOUT_MATRIX: Record<
         defaultWeightKg: 10,
         stepKg: 2.5,
         maxRepsRegular: 15,
-        cue: "NO Reverse Lunges - slow 3s step-down bulletproofs knees for Kilimanjaro descents",
+        cue: "NO Reverse Lunges - slow 3s step-down bulletproofs knees & patellar tendons",
         swap: {
           name: "Single-Leg Extension",
           sets: 3,
@@ -880,7 +880,7 @@ const WORKOUT_MATRIX: Record<
         defaultWeightKg: 18,
         stepKg: 6,
         maxRepsRegular: 15,
-        cue: "Press straight out & hold 2s/rep; builds trunk stability for Badminton & Kili pack",
+        cue: "Press straight out & hold 2s/rep; builds trunk stability for Badminton & heavy carries",
         pairHint: "Long-rest pair: optional between Calf breaks",
         swap: {
           name: "Heavy Farmer Walk (Straps)",
@@ -1247,7 +1247,7 @@ const WORKOUT_MATRIX: Record<
         defaultWeightKg: 25,
         stepKg: 2.5,
         timeBased: true,
-        cue: "Braced Kili pack posture + carries; zero lumbar shear",
+        cue: "Braced upright posture + carries; zero lumbar shear",
         swap: {
           name: "Kneeling Cable Crunch",
           sets: 3,
@@ -1552,7 +1552,7 @@ const WORKOUT_MATRIX: Record<
       {
         id: "hm_step_up",
         name: "Staircase / Box Step-Ups (3s Down)",
-        muscleGroup: "Kili Knees",
+        muscleGroup: "Quads + Knee Health",
         sets: 3,
         reps: "10-15/leg",
         load: "BW / 3 kg DBs",
@@ -1561,7 +1561,7 @@ const WORKOUT_MATRIX: Record<
         bodyweightOnly: true,
         defaultWeightKg: 0,
         maxRepsRegular: 15,
-        cue: "Slow 3s step-down builds Kili descent knees (NO reverse lunges)",
+        cue: "Slow 3s step-down builds knee & patellar resilience (NO reverse lunges)",
         swap: {
           name: "Spanish Squat (Towel/Band)",
           sets: 3,
@@ -2092,7 +2092,7 @@ const WORKOUT_MATRIX: Record<
         id: "hm_step_up",
         blockSection: "lower",
         name: "Staircase / Box Step-Ups (3s Down)",
-        muscleGroup: "Kili Knees + Quads",
+        muscleGroup: "Quads + Knee Health",
         sets: 3,
         reps: "10-15/leg",
         load: "BW / 3 kg DBs",
@@ -2175,7 +2175,7 @@ const WORKOUT_MATRIX: Record<
         load: "15-20 kg bag",
         restSec: 60,
         timeBased: true,
-        cue: "Builds posture & Kili quad stamina",
+        cue: "Builds posture & endurance quad stamina",
         swap: { name: "Side Plank", sets: 3, reps: "35s/side", load: "BW", cue: "Clean core hold" },
       },
     ],
@@ -2200,7 +2200,7 @@ const WORKOUT_MATRIX: Record<
       },
       {
         id: "hm_mob_drill",
-        name: "Kili Ankle + Hip Flexor Mobility",
+        name: "Ankle + Hip Flexor Mobility",
         muscleGroup: "Mobility",
         sets: 1,
         reps: "10-15 min",
@@ -2431,7 +2431,7 @@ const WORKOUT_MATRIX: Record<
       {
         id: "nm_step_b",
         name: "Hotel Stair / Low-Chair Step-Ups",
-        muscleGroup: "Quads + Kili Knees",
+        muscleGroup: "Quads + Knee Health",
         sets: 3,
         reps: "12/leg",
         load: "Bodyweight",
@@ -2658,7 +2658,7 @@ const WORKOUT_MATRIX: Record<
         id: "nm_step_b",
         blockSection: "lower",
         name: "Hotel Stair / Low-Chair Step-Ups",
-        muscleGroup: "Quads + Kili Knees",
+        muscleGroup: "Quads + Knee Health",
         sets: 3,
         reps: "12/leg",
         load: "Bodyweight",
@@ -3043,7 +3043,7 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
       defaultWeightKg: 42,
       stepKg: 6,
       maxRepsRegular: 15,
-      cue: "2s bottom stretch for Kilimanjaro ankles",
+      cue: "2s bottom stretch for ankle resilience",
       swap: {
         name: "Single-Leg BW Calf Raise",
         sets: 3,
@@ -3355,7 +3355,7 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
       id: "cg_b2_stepup",
       progressKey: "cg_stepup",
       name: "Controlled Step-Up (3s Step-Down)",
-      muscleGroup: "Kili Knees",
+      muscleGroup: "Quads + Knee Health",
       sets: 3,
       reps: "10-15/leg",
       load: "10-15 kg DBs",
@@ -3364,7 +3364,7 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
       defaultWeightKg: 10,
       stepKg: 2.5,
       maxRepsRegular: 15,
-      cue: "NO Reverse Lunges - slow 3s step-down bulletproofs knees for Kilimanjaro",
+      cue: "NO Reverse Lunges - slow 3s step-down bulletproofs knees & patellar tendons",
       swap: {
         name: "Single-Leg Extension",
         sets: 3,
@@ -3388,7 +3388,7 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
       defaultWeightKg: 25,
       stepKg: 2.5,
       timeBased: true,
-      cue: "Covers traps, grip & Kili pack bracing without pinching palm calluses",
+      cue: "Covers traps, grip & core bracing without pinching palm calluses",
       swap: {
         name: "Standing Calf Raise",
         sets: 3,
@@ -3412,7 +3412,7 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
       defaultWeightKg: 18,
       stepKg: 6,
       maxRepsRegular: 15,
-      cue: "Press straight out & hold 2s/rep; trunk stability for Badminton & Kili pack",
+      cue: "Press straight out & hold 2s/rep; trunk stability for Badminton & heavy carries",
       swap: {
         name: "Kneeling Cable Crunch",
         sets: 3,
@@ -5067,45 +5067,6 @@ export function computeNutritionCoachAdvice(params: {
   };
 }
 
-export interface KiliChecklistItem {
-  id: string;
-  title: string;
-  detail: string;
-}
-
-export const KILI_CHECKLIST_ITEMS: KiliChecklistItem[] = [
-  {
-    id: "foracort_pulmo",
-    title: "Pulmonologist consult (Foracort G + Diamox)",
-    detail: "Pre-altitude PFT clearance, asthma action plan & acetazolamide protocol for 5,895m.",
-  },
-  {
-    id: "zone2_base",
-    title: "4+ weeks @ >=150 min/wk Zone-2",
-    detail: "Consistent nasal-pace incline treadmill, CG swim, jog, or badminton endurance.",
-  },
-  {
-    id: "pack_incline_3x",
-    title: "3x 45-60m loaded incline walks (6-8 kg pack)",
-    detail: "10-15% grade treadmill or hill climbs mimicking summit-day gear load.",
-  },
-  {
-    id: "back_to_back_hikes",
-    title: "2x back-to-back weekend sunrise hikes",
-    detail: "Tests multi-day leg recovery and 3s eccentric step-down knee resilience.",
-  },
-  {
-    id: "boots_broken_in",
-    title: "Trekking boots + merino socks broken in",
-    detail: "Zero blisters across 15k step walks and steep descent drills.",
-  },
-  {
-    id: "hydration_electrolytes",
-    title: "4L/day hydration + altitude electrolyte kit",
-    detail: "Oral rehydration salts + insulated bladder tested in cold early mornings.",
-  },
-];
-
 export interface RaidBossDef {
   id: string;
   name: string;
@@ -5114,12 +5075,18 @@ export interface RaidBossDef {
   statusNote: string;
 }
 
-export const WEIGHT_RAID_BOSSES: RaidBossDef[] = [
-  { id: "gatekeeper", name: "The Gatekeeper", targetKg: 120, floorKg: 128, statusNote: "SLAIN (128 kg start)" },
-  { id: "iron_golem", name: "Iron Golem of the Plateau", targetKg: 110, floorKg: 120, statusNote: "Active Cut Target" },
-  { id: "igris_boss", name: "Blood-Red Commander Igris", targetKg: 100, floorKg: 110, statusNote: "Two-Digit Breakthrough" },
-  { id: "architect", name: "The Architect", targetKg: 95, floorKg: 100, statusNote: "Final Monarch Vessel" },
+export type VesselBossDef = RaidBossDef;
+
+export const VESSEL_BOSSES: VesselBossDef[] = [
+  { id: "kasaka_mass", name: "Blue Fang Kasaka", targetKg: 110, floorKg: 114.8, statusNote: "110 kg First Vessel Break" },
+  { id: "cerberus_mass", name: "Hellhound Cerberus", targetKg: 105, floorKg: 110, statusNote: "Demon Gate Cut" },
+  { id: "igris_mass", name: "Blood-Red Igris", targetKg: 100, floorKg: 105, statusNote: "Two-Digit Breakthrough" },
+  { id: "baruka_mass", name: "Ice Elf Baruka", targetKg: 96, floorKg: 100, statusNote: "Sub-100 Red Gate" },
+  { id: "baran_mass", name: "Demon King Baran", targetKg: 92, floorKg: 96, statusNote: "Demon Castle 100F" },
+  { id: "beru_mass", name: "Ant King Beru", targetKg: 88, floorKg: 92, statusNote: "Final Monarch Vessel" },
 ];
+
+export const WEIGHT_RAID_BOSSES: RaidBossDef[] = VESSEL_BOSSES;
 
 export interface ShadowPassiveDef {
   id: string;
@@ -5133,9 +5100,9 @@ export const SHADOW_PASSIVES: ShadowPassiveDef[] = [
   { id: "iron", name: "Iron", role: "Instant Safe Swap", trigger: "Busy machine or joint tweak inside Combat Sheet with full load tracking" },
   { id: "tank", name: "Tank", role: "Context Food Radar", trigger: "Auto-filters CG / HSR / Raid / Travel spots by time & clock" },
   { id: "beru", name: "Beru", role: "Low Mana Guard", trigger: "<5.5h sleep switches to 2 sets @ RIR 2-3 + 5m Survival Floor" },
-  { id: "greed", name: "Greed", role: "OMAD Fast Guardian", trigger: "Alerts on <50g P & crash-diet floors while banking Swiggy Rs saved" },
+  { id: "greed", name: "Greed", role: "OMAD Boss Poison", trigger: "Deals 2,000 shadow DMG/seal & banks Swiggy Rs" },
   { id: "tusk", name: "Tusk", role: "36h De-Bloat Mode", trigger: "4L water + electrolytes + potassium after salt/travel swings" },
-  { id: "kaisel", name: "Kaisel", role: "Kili 5,895m Engine", trigger: "Tracks Zone-2 weekly minutes, pack inclines & vertical ascent" },
+  { id: "kaisel", name: "Kaisel", role: "Cardio & Sport Engine", trigger: "Tracks Zone-2 cardio, badminton & endurance strikes" },
   { id: "bellion", name: "Bellion", role: "1.5x-2x PR Crit Aura", trigger: "Unlocks at S-Rank or <100 kg; boosts PR & combo XP live" },
 ];
 

@@ -357,7 +357,7 @@ function mapSegmentToBuckets(
   if (t === "legs") return ["Quads", "Hamstrings"];
   if (t.includes("chest")) return ["Chest"];
   if (t.includes("back") || t.includes("lat")) return ["Back"];
-  if (t.includes("quad") || t.includes("kili knee")) return ["Quads"];
+  if (t.includes("quad") || t.includes("knee")) return ["Quads"];
   if (t.includes("hamstring")) return ["Hamstrings"];
   if (t.includes("glute")) return ["Glutes"];
   if (t.includes("shoulder") || t.includes("delt")) return ["Shoulders"];

@@ -36,7 +36,7 @@ export const metadata: Metadata = {
     process.env.NEXT_PUBLIC_SITE_URL || "https://coach-app-bice.vercel.app"
   ),
   title: "THE SYSTEM · MONARCH",
-  description: "Solo Leveling strength, OMAD cut & Kilimanjaro readiness tracker.",
+  description: "Solo Leveling strength, OMAD cut & dungeon boss raid tracker.",
   manifest: "/manifest.json",
   icons: {
     icon: [
@@ -48,13 +48,13 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: "THE SYSTEM · MONARCH",
-    description: "Solo Leveling strength, OMAD cut & Kilimanjaro readiness tracker.",
+    description: "Solo Leveling strength, OMAD cut & dungeon boss raid tracker.",
     images: [{ url: "/og-image.png", width: 1200, height: 630, alt: "Monarch System Crest" }],
   },
   twitter: {
     card: "summary_large_image",
     title: "THE SYSTEM · MONARCH",
-    description: "Solo Leveling strength, OMAD cut & Kilimanjaro readiness tracker.",
+    description: "Solo Leveling strength, OMAD cut & dungeon boss raid tracker.",
     images: ["/og-image.png"],
   },
   appleWebApp: {

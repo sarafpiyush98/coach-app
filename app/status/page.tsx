@@ -11,11 +11,13 @@ import {
   RefreshCw,
   Sliders,
   Smartphone,
+  Sparkles,
   Upload,
 } from "lucide-react";
 import { RadarChart } from "@/components/ui/radar-chart";
 import { XPRing } from "@/components/ui/xp-ring";
 import { useToastStore } from "@/components/ui/system-toast";
+import { buildAiCoachBrief } from "@/lib/analytics-engine";
 import { SHADOW_PASSIVES } from "@/lib/monarch-catalog";
 import {
   computeMonarchStats,
@@ -25,6 +27,8 @@ import {
   useMonarchStore,
 } from "@/lib/monarch-store";
 import { STAT_COLORS } from "@/lib/stats";
+import { useTodayKey } from "@/lib/use-today-key";
+import { playSystemPing } from "@/lib/sounds";
 
 const S25_INTENTS = [
   { label: "5m No-Skip Floor", url: "/?quick=noskip" },
@@ -37,6 +41,7 @@ const S25_INTENTS = [
 export default function HunterStatusPage() {
   const store = useMonarchStore();
   const addToast = useToastStore((s) => s.add);
+  const todayKey = useTodayKey();
   const [importText, setImportText] = useState("");
   const [importOpen, setImportOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -137,6 +142,17 @@ export default function HunterStatusPage() {
     try {
       await navigator.clipboard.writeText(store.exportJson());
       addToast({ title: "JSON COPIED TO CLIPBOARD", variant: "info" });
+    } catch {
+      addToast({ title: "CLIPBOARD BLOCKED", variant: "danger" });
+    }
+  }
+
+  async function handleCopyAiBrief() {
+    try {
+      const brief = buildAiCoachBrief(store, todayKey);
+      await navigator.clipboard.writeText(brief);
+      playSystemPing();
+      addToast({ title: "14-DAY AI BRIEF COPIED", variant: "info" });
     } catch {
       addToast({ title: "CLIPBOARD BLOCKED", variant: "danger" });
     }
@@ -390,7 +406,7 @@ export default function HunterStatusPage() {
         <div className="p-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[11px] space-y-1 text-[var(--text-secondary)]">
           <p>
             <strong className="text-[var(--text-primary)]">1.</strong> Paste{" "}
-            <code className="text-[#60a5fa]">MONARCH_APPS_SCRIPT.gs</code> (v7) into{" "}
+            <code className="text-[#60a5fa]">MONARCH_APPS_SCRIPT.gs</code> (v8) into{" "}
             <code className="text-[#60a5fa]">MONARCH_LEDGER</code> -&gt; Deploy Web App.
           </p>
           <p>
@@ -459,6 +475,14 @@ export default function HunterStatusPage() {
             </div>
           </div>
         </div>
+
+        <button
+          type="button"
+          onClick={handleCopyAiBrief}
+          className="w-full h-9 rounded-xl bg-[#3b6cf6]/15 border border-[#3b6cf6]/40 text-[#93c5fd] text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[#3b6cf6]/25 transition-colors"
+        >
+          <Sparkles size={13} /> Copy 14-Day AI Coach Brief
+        </button>
 
         {/* Full State Cloud Backup & Restore (lifts, books, saved foods, meal plan) */}
         <div className="grid grid-cols-2 gap-2 pt-1">

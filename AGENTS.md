@@ -18,9 +18,10 @@ This project uses Next.js 16 (`next: 16.2.1`, React 19.2, Tailwind v4) with brea
 ### Pages & Navigation
 - `app/layout.tsx` & `app/globals.css` - Root layout, local font variables, `ServiceWorkerRegistration`, `SystemFxOverlay`, `SystemToastContainer`, `BottomNav`, and CSS tokens.
 - `app/page.tsx` - Slim Command Deck orchestrator: state wiring, memoized derived values, live 1s/60s clocks, auto-quest briefing & 5/5 sweep XP triggers, ledger focus/online sync, Android/Samsung URL shortcut handler (`?quick=`, `?context=`, `?sheet=`), actionable system banners (WFH Stasis, System Note, Beru Sleep/Fatigue Guards, Deload, Active Resume, Ambient Shadow directive), and deck/sheet composition.
+- `app/log/page.tsx` - Hunter's Chronicle: 14-day adherence strip, interactive 28-day calendar + inline day inspector (workouts/sets, movements, meals with delete controls), SVG strength e1RM progression curves, weekly muscle-group working-set volume bars, and 1-tap 14-day AI Coach Brief exporter.
 - `app/raids/page.tsx` - Boss Raids (weight milestone bosses), adaptive TDEE check-in, 14d weight trend chart, and Kilimanjaro ascent / checklist progress.
-- `app/status/page.tsx` - Hunter Status: 5-stat radar chart (`STR/AGI/VIT/INT/DSC`), XP ring, shadow soldier passives, daily targets editor, Android S25 intent links, JSON backup/restore, and Google Sheet 2-way sync controls.
-- `components/BottomNav.tsx` - Fixed 3-tab mobile navigation (`/` Today, `/raids` Raids, `/status` Status).
+- `app/status/page.tsx` - Hunter Status: 5-stat radar chart (`STR/AGI/VIT/INT/DSC`), XP ring, shadow soldier passives, daily targets editor, Android S25 intent links, JSON backup/restore, 14-day AI Coach Brief exporter, and Google Sheet 2-way sync controls.
+- `components/BottomNav.tsx` - Fixed 4-tab mobile navigation (`/` Today, `/log` Log, `/raids` Raids, `/status` Status).
 
 ### Command Deck Modules (`components/deck/`)
 - `components/deck/VitalsStrip.tsx` - Top 3 Vitals cards (Steps/Movement w/ sport-equivalent sub-label & live HC indicator, Protein, Calories) + 4-item Rituals strip (Water 0-4L pip stepper, Salt/ORS, Creatine, Sleep pill + Sleep picker `SheetModal`).
@@ -45,6 +46,7 @@ This project uses Next.js 16 (`next: 16.2.1`, React 19.2, Tailwind v4) with brea
 - `lib/monarch-store.ts` - Zustand store with IndexedDB persistence, migrations, workout/fuel/reading/ritual/weight actions, and 2-way Apps Script sync; re-exports `./store/types` and `./store/selectors`.
 - `lib/monarch-catalog.ts` - Static training splits, mesocycle blocks, arenas, exercise prescriptions & swaps, contexts, food presets, viability evaluator, nutrition coach advice, weekly meal plan defaults, Kilimanjaro checklist, and weight raid bosses.
 - `lib/weight-engine.ts` - Deterministic EMA (`alpha = 0.14`) weight smoothing, 14-day series builder, fluctuation detection, and adaptive TDEE check-in math.
+- `lib/analytics-engine.ts` - Pure deterministic selectors for Hunter's Chronicle: exercise e1RM history (`extractExerciseHistory`, `listTrackedExercises`), Mon-Sun 10-bucket muscle volume (`computeWeeklyMuscleVolume`), 14-day compliance metrics (`compute14DayAdherence`), and 14-day Markdown+JSON AI Coach Brief (`buildAiCoachBrief`).
 - `lib/stats.ts` & `lib/ranks.ts` - 5-stat (`STR/AGI/VIT/INT/DSC`) calculation and Hunter Rank ladder (`E-Rank` to `Shadow Monarch`).
 - `lib/sounds.ts` - Web Audio API synth cues & navigator vibration haptics (`haptic`, `playQuestComplete`, `playShadowArise`, `playLevelUp`, etc.).
 - `lib/ble-scale.ts` - Web Bluetooth (`navigator.bluetooth`) smart scale reader (`canUseWebBluetooth`, `readBleScaleWeight`).

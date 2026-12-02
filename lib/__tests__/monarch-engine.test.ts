@@ -39,6 +39,13 @@ import {
   type DayRecord,
 } from "../monarch-store";
 import {
+  buildAiCoachBrief,
+  compute14DayAdherence,
+  computeWeeklyMuscleVolume,
+  extractExerciseHistory,
+  listTrackedExercises,
+} from "../analytics-engine";
+import {
   computeAdaptiveTdeeCheckin,
   DEFAULT_EMA_ALPHA,
   recomputeWeightTrend,
@@ -1007,5 +1014,451 @@ describe("Monarch v2.6 Movement Equiv, Plates, Macros, Water, Sleep & Dec 2 Back
     // Strictly idempotent on second call
     const secondPass = applyDec2BadmintonBackfill(migrated, dec3Clock);
     expect(secondPass).toBe(migrated);
+  });
+});
+
+describe("Monarch v2.7 Analytics Engine & AI Coach Brief", () => {
+  it("extracts chronological exercise history with legacy bench fallback and lists tracked exercises", () => {
+    const days: Record<string, DayRecord> = {
+      // Pre-epoch workout should be excluded
+      "2026-11-28": {
+        ...createEmptyDay("2026-11-28"),
+        workouts: [
+          {
+            id: "wo_pre",
+            timeIso: "2026-11-28T10:00:00+05:30",
+            split: "upper_a",
+            arena: "cg_gym",
+            gateRank: "regular",
+            setsCompleted: 18,
+            benchWeightKg: 55,
+            benchReps: 8,
+            e1rm: 69.7,
+            verticalGainM: 45,
+            xpAwarded: 100,
+          },
+        ],
+      },
+      // Legacy workout on Dec 1 (benchWeightKg/benchReps only, no exercises[])
+      "2026-12-01": {
+        ...createEmptyDay("2026-12-01"),
+        workouts: [
+          {
+            id: "wo_dec1",
+            timeIso: "2026-12-01T11:00:00+05:30",
+            split: "upper_a",
+            arena: "cg_gym",
+            gateRank: "regular",
+            setsCompleted: 21,
+            benchWeightKg: 60,
+            benchReps: 8,
+            e1rm: 76,
+            verticalGainM: 45,
+            xpAwarded: 120,
+            effort: "solid",
+          },
+        ],
+      },
+      // Full structured workout on Dec 4
+      "2026-12-04": {
+        ...createEmptyDay("2026-12-04"),
+        workouts: [
+          {
+            id: "wo_dec4",
+            timeIso: "2026-12-04T11:30:00+05:30",
+            split: "upper_a",
+            arena: "cg_gym",
+            gateRank: "regular",
+            setsCompleted: 15,
+            durationMin: 58,
+            tonnageKg: 4250,
+            effort: "grinder",
+            verticalGainM: 45,
+            xpAwarded: 140,
+            exercises: [
+              {
+                key: "cg_bench_heavy",
+                name: "Flat Barbell Bench Press (Strength)",
+                muscleGroup: "Chest",
+                sets: [
+                  { setNumber: 1, weightKg: 65, reps: 6, restAfterSec: 180 },
+                  { setNumber: 2, weightKg: 65, reps: 6, restAfterSec: 180 },
+                  { setNumber: 3, weightKg: 65, reps: 5 },
+                ],
+                bestE1rm: 78,
+                tonnageKg: 1105,
+              },
+              {
+                key: "cg_cable_row",
+                name: "Seated Cable Row (Neutral, Straps)",
+                muscleGroup: "Mid-Back",
+                sets: [
+                  { setNumber: 1, weightKg: 48, reps: 10 },
+                  { setNumber: 2, weightKg: 48, reps: 10 },
+                  { setNumber: 3, weightKg: 48, reps: 10 },
+                ],
+                bestE1rm: 64,
+                tonnageKg: 1440,
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const benchHistory = extractExerciseHistory(days, "cg_bench_heavy");
+    expect(benchHistory).toHaveLength(2);
+    expect(benchHistory[0].date).toBe("2026-12-01");
+    expect(benchHistory[0].topWeightKg).toBe(60);
+    expect(benchHistory[0].topReps).toBe(8);
+    expect(benchHistory[0].bestE1rm).toBe(76);
+    expect(benchHistory[0].topSetLabel).toBe("60 kg x 8");
+    expect(benchHistory[1].date).toBe("2026-12-04");
+    expect(benchHistory[1].bestE1rm).toBe(78);
+    expect(benchHistory[1].totalSets).toBe(3);
+    expect(benchHistory[1].tonnageKg).toBe(1105);
+    expect(benchHistory[1].effort).toBe("grinder");
+
+    const tracked = listTrackedExercises(days);
+    expect(tracked[0].key).toBe("cg_bench_heavy");
+    expect(tracked[0].sessions).toBe(2);
+    expect(tracked[0].bestE1rm).toBe(78);
+    expect(tracked[0].latestDate).toBe("2026-12-04");
+    expect(tracked[1].key).toBe("cg_cable_row");
+    expect(tracked[1].sessions).toBe(1);
+  });
+
+  it("computes Mon-Sun weekly muscle volume with fractional secondary credits and lagging buckets", () => {
+    // Wednesday Dec 9, 2026 (Mon=Dec 7 .. Sun=Dec 13)
+    const wed = new Date(2026, 11, 9, 14, 0, 0);
+    const days: Record<string, DayRecord> = {
+      // Previous week Sunday (Dec 6) -> must NOT count toward Dec 7-13 week
+      "2026-12-06": {
+        ...createEmptyDay("2026-12-06"),
+        workouts: [
+          {
+            id: "wo_prev_wk",
+            timeIso: "2026-12-06T10:00:00+05:30",
+            split: "upper_a",
+            arena: "cg_gym",
+            gateRank: "regular",
+            setsCompleted: 3,
+            verticalGainM: 45,
+            xpAwarded: 100,
+            exercises: [
+              {
+                key: "cg_bench_heavy",
+                name: "Bench",
+                muscleGroup: "Chest",
+                sets: [
+                  { setNumber: 1, weightKg: 65, reps: 6 },
+                  { setNumber: 2, weightKg: 65, reps: 6 },
+                  { setNumber: 3, weightKg: 65, reps: 6 },
+                ],
+                bestE1rm: 78,
+                tonnageKg: 1170,
+              },
+            ],
+          },
+        ],
+      },
+      // Current week Mon Dec 7 (Upper A) + Tue Dec 8 (Lower A) + Wed Dec 9 (Upper B)
+      "2026-12-07": {
+        ...createEmptyDay("2026-12-07"),
+        workouts: [
+          {
+            id: "wo_u_a",
+            timeIso: "2026-12-07T10:00:00+05:30",
+            split: "upper_a",
+            arena: "cg_gym",
+            gateRank: "regular",
+            setsCompleted: 12,
+            verticalGainM: 45,
+            xpAwarded: 100,
+            exercises: [
+              {
+                key: "cg_bench_heavy",
+                name: "Flat Bench",
+                muscleGroup: "Chest",
+                sets: [
+                  { setNumber: 1, weightKg: 65, reps: 6 },
+                  { setNumber: 2, weightKg: 65, reps: 6 },
+                  { setNumber: 3, weightKg: 65, reps: 6 },
+                ],
+                bestE1rm: 78,
+                tonnageKg: 1170,
+              },
+              {
+                key: "cg_inc_db",
+                name: "Incline DB",
+                muscleGroup: "Upper Chest",
+                sets: [
+                  { setNumber: 1, weightKg: 20, reps: 10 },
+                  { setNumber: 2, weightKg: 20, reps: 10 },
+                  { setNumber: 3, weightKg: 20, reps: 10 },
+                ],
+                bestE1rm: 26.7,
+                tonnageKg: 600,
+              },
+              {
+                key: "cg_lat_pd_close",
+                name: "Close-Grip Lat PD",
+                muscleGroup: "Lats + Biceps",
+                sets: [
+                  { setNumber: 1, weightKg: 48, reps: 10 },
+                  { setNumber: 2, weightKg: 48, reps: 10 },
+                  { setNumber: 3, weightKg: 48, reps: 10 },
+                ],
+                bestE1rm: 64,
+                tonnageKg: 1440,
+              },
+              {
+                key: "cg_bench_dips",
+                name: "Bench Dips",
+                muscleGroup: "Triceps + Lower Chest",
+                sets: [
+                  { setNumber: 1, weightKg: 0, reps: 12 },
+                  { setNumber: 2, weightKg: 0, reps: 12 },
+                ],
+                bestE1rm: 12,
+                tonnageKg: 0,
+              },
+            ],
+          },
+        ],
+      },
+      "2026-12-08": {
+        ...createEmptyDay("2026-12-08"),
+        workouts: [
+          {
+            id: "wo_l_a",
+            timeIso: "2026-12-08T10:00:00+05:30",
+            split: "lower_a",
+            arena: "cg_gym",
+            gateRank: "regular",
+            setsCompleted: 9,
+            verticalGainM: 45,
+            xpAwarded: 100,
+            exercises: [
+              {
+                key: "cg_goblet_squat",
+                name: "Goblet Squat",
+                muscleGroup: "Quads + Adductors + Core",
+                sets: [
+                  { setNumber: 1, weightKg: 22.5, reps: 12 },
+                  { setNumber: 2, weightKg: 22.5, reps: 12 },
+                  { setNumber: 3, weightKg: 22.5, reps: 12 },
+                ],
+                bestE1rm: 31.5,
+                tonnageKg: 810,
+              },
+              {
+                key: "cg_leg_press",
+                name: "Leg Press",
+                muscleGroup: "Quads + Glutes",
+                sets: [
+                  { setNumber: 1, weightKg: 96, reps: 10 },
+                  { setNumber: 2, weightKg: 96, reps: 10 },
+                  { setNumber: 3, weightKg: 96, reps: 10 },
+                ],
+                bestE1rm: 128,
+                tonnageKg: 2880,
+              },
+              {
+                key: "cg_stepup",
+                name: "Controlled Step-Up",
+                muscleGroup: "Kili Knees",
+                sets: [
+                  { setNumber: 1, weightKg: 10, reps: 12 },
+                  { setNumber: 2, weightKg: 10, reps: 12 },
+                ],
+                bestE1rm: 14,
+                tonnageKg: 240,
+              },
+            ],
+          },
+        ],
+      },
+      "2026-12-09": {
+        ...createEmptyDay("2026-12-09"),
+        workouts: [
+          {
+            id: "wo_u_b",
+            timeIso: "2026-12-09T10:00:00+05:30",
+            split: "upper_b",
+            arena: "cg_gym",
+            gateRank: "regular",
+            setsCompleted: 3,
+            verticalGainM: 45,
+            xpAwarded: 100,
+            exercises: [
+              {
+                key: "cg_pushups_deficit",
+                name: "Deficit Push-Ups",
+                muscleGroup: "Chest + Core Bracing",
+                sets: [
+                  { setNumber: 1, weightKg: 0, reps: 12 },
+                  { setNumber: 2, weightKg: 0, reps: 12 },
+                  { setNumber: 3, weightKg: 0, reps: 12 },
+                ],
+                bestE1rm: 12,
+                tonnageKg: 0,
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const vol = computeWeeklyMuscleVolume(days, wed);
+    expect(vol.weekStart).toBe("2026-12-07");
+    expect(vol.weekEnd).toBe("2026-12-13");
+    const byMuscle = Object.fromEntries(vol.buckets.map((b) => [b.muscle, b]));
+
+    // Chest: 3 (Flat Bench) + 3 (Incline DB) + 1 (0.5x of 2 Bench Dips) + 3 (Deficit Push-Ups) = 10 -> optimal (8-14)
+    expect(byMuscle.Chest.sets).toBe(10);
+    expect(byMuscle.Chest.status).toBe("optimal");
+    // Back: 3 (Lats + Biceps) -> under (8-14)
+    expect(byMuscle.Back.sets).toBe(3);
+    expect(byMuscle.Back.status).toBe("under");
+    // Biceps: 1.5 (0.5x of 3 Lats + Biceps) -> under (6-12)
+    expect(byMuscle.Biceps.sets).toBe(1.5);
+    expect(byMuscle.Biceps.targetMin).toBe(6);
+    expect(byMuscle.Biceps.targetMax).toBe(12);
+    // Quads: 3 (Goblet) + 3 (Leg Press) + 2 (Kili Knees) = 8 -> optimal (8-14)
+    expect(byMuscle.Quads.sets).toBe(8);
+    expect(byMuscle.Quads.status).toBe("optimal");
+    // Glutes: 1.5 (0.5x of 3 Leg Press)
+    expect(byMuscle.Glutes.sets).toBe(1.5);
+    expect(vol.laggingMuscles).toContain("Back");
+    expect(vol.laggingMuscles).not.toContain("Chest");
+    expect(vol.laggingMuscles).not.toContain("Quads");
+  });
+
+  it("computes 14-day adherence clamped at EPOCH_START_DATE and builds zero-bloat AI Coach Brief", () => {
+    const dec3 = new Date(2026, 11, 3, 18, 0, 0);
+    const baseState = useMonarchStore.getState();
+    const days: Record<string, DayRecord> = {
+      "2026-11-30": {
+        ...createEmptyDay("2026-11-30"),
+        scaleWeightKg: 114.8,
+        bodyFatPct: 31.2,
+        samsungSteps: 10500,
+        sleepHours: 7.0,
+        dinnerSkipped: true,
+        foods: [
+          { id: "f1", timeIso: "2026-11-30T14:00:00+05:30", label: "Chicken Bowl", kcal: 1650, proteinG: 165, carbsG: 90, fatG: 50, multiplier: 1 },
+        ],
+        readingLogs: [
+          { id: "r1", timeIso: "2026-11-30T22:00:00+05:30", bookId: "b1", bookTitle: "Test", fromPage: 0, toPage: 8, pagesDelta: 8 },
+        ],
+        workouts: [
+          {
+            id: "w1",
+            timeIso: "2026-11-30T11:00:00+05:30",
+            split: "upper_a",
+            arena: "cg_gym",
+            gateRank: "regular",
+            setsCompleted: 18,
+            durationMin: 60,
+            tonnageKg: 3500,
+            effort: "solid",
+            verticalGainM: 45,
+            xpAwarded: 120,
+            exercises: [
+              {
+                key: "cg_bench_heavy",
+                name: "Flat Barbell Bench Press (Strength)",
+                muscleGroup: "Chest",
+                sets: [{ setNumber: 1, weightKg: 60, reps: 8 }],
+                bestE1rm: 76,
+                tonnageKg: 480,
+              },
+            ],
+          },
+        ],
+      },
+      "2026-12-01": {
+        ...createEmptyDay("2026-12-01"),
+        scaleWeightKg: 113.3,
+        samsungSteps: 6420,
+        sleepHours: 6.5,
+        dinnerSkipped: false,
+        foods: [
+          { id: "f2", timeIso: "2026-12-01T19:00:00+05:30", label: "BBQ Nation", kcal: 2200, proteinG: 180, carbsG: 120, fatG: 80, multiplier: 1 },
+        ],
+      },
+      "2026-12-02": {
+        ...createEmptyDay("2026-12-02"),
+        scaleWeightKg: 113.8,
+        samsungSteps: 7200,
+        sleepHours: 7.5,
+        dinnerSkipped: true,
+        movements: [
+          { id: "m1", timeIso: "2026-12-02T20:00:00+05:30", kind: "badminton_1h", label: "1h Badminton", verticalGainM: 65, grantsFlex: true, xpAwarded: 45 },
+        ],
+        foods: [
+          { id: "f3", timeIso: "2026-12-02T14:00:00+05:30", label: "OMAD", kcal: 1750, proteinG: 155, carbsG: 85, fatG: 55, multiplier: 1 },
+        ],
+        readingLogs: [
+          { id: "r2", timeIso: "2026-12-02T22:00:00+05:30", bookId: "b1", bookTitle: "Test", fromPage: 8, toPage: 15, pagesDelta: 7 },
+        ],
+      },
+      "2026-12-03": {
+        ...createEmptyDay("2026-12-03"),
+        scaleWeightKg: 113.0,
+        samsungSteps: 9000,
+        sleepHours: 7.0,
+        dinnerSkipped: true,
+        foods: [
+          { id: "f4", timeIso: "2026-12-03T14:00:00+05:30", label: "Hebe's", kcal: 1600, proteinG: 170, carbsG: 70, fatG: 45, multiplier: 1 },
+        ],
+      },
+    };
+
+    // Clamped to Nov 30 .. Dec 3 = 4 days
+    const adh = compute14DayAdherence(days, 1800, 165, 12000, dec3);
+    expect(adh.windowDays).toBe(4);
+    expect(adh.workoutsCount).toBe(1);
+    expect(adh.proteinHitDays).toBe(4); // 165, 180, 155, 170 all >= 150 floor
+    expect(adh.proteinHitRatePct).toBe(100);
+    expect(adh.omadSealedDays).toBe(3);
+    expect(adh.omadSealRatePct).toBe(75);
+    expect(adh.avgKcalLogged).toBe(1800);
+    expect(adh.avgRawSteps).toBe(8280);
+    expect(adh.avgEffectiveSteps).toBe(9780); // +6000 badminton across 4 days = +1500/day
+    expect(adh.avgSleepHours).toBe(7);
+    expect(adh.readingHitDays).toBe(2);
+
+    const testState = {
+      ...baseState,
+      legacyXp: 0,
+      earnedXp: 650,
+      rawWeight: 113.0,
+      weightEma: 114.2,
+      bodyFatPct: 31.2,
+      kcalTarget: 1800,
+      proteinTargetG: 165,
+      stepTarget: 12000,
+      days,
+    };
+
+    const brief = buildAiCoachBrief(testState, "2026-12-03");
+    expect(brief).toContain("# MONARCH AI COACH BRIEF (2026-12-03)");
+    expect(brief).toContain("Adaptive TDEE Verdict");
+    expect(brief).toContain("BF: 31.2%");
+    expect(brief).toContain("Weekly Muscle Volume");
+    expect(brief).toContain("Flat Barbell Bench Press (Strength): 60 kg x 8");
+    expect(brief).toContain("2026-12-02 | 1750 | 155/85/55 | Sealed | 7200 (+6000)");
+    // Guardrail: zero Unicode em-dashes or arrows
+    expect(brief).not.toMatch(/[\u2014\u2192\u2190]/);
+
+    // Trailing JSON digest must parse cleanly
+    const jsonMatch = brief.match(/```json\n([\s\S]*?)\n```/);
+    expect(jsonMatch).toBeTruthy();
+    const parsed = JSON.parse(jsonMatch![1]);
+    expect(parsed.date).toBe("2026-12-03");
+    expect(parsed.adherence14d.windowDays).toBe(4);
+    expect(parsed.weight.bodyFatPct).toBe(31.2);
   });
 });

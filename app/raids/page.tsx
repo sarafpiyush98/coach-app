@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo } from "react";
 import {
   Award,
@@ -487,10 +488,11 @@ export default function RaidsPage() {
         </div>
         <div className="grid grid-cols-7 gap-1.5">
           {last28Days.map((cell) => (
-            <div
+            <Link
               key={cell.key}
-              title={cell.key}
-              className={`h-7 rounded-lg border flex items-center justify-center font-mono text-[9px] ${
+              href={`/log?date=${cell.key}`}
+              title={`Inspect ${cell.key} in Hunter's Chronicle`}
+              className={`h-7 rounded-lg border flex items-center justify-center font-mono text-[9px] transition-colors hover:border-[#3b6cf6]/75 ${
                 cell.workout && cell.seal
                   ? "bg-[#22c55e]/20 border-[#22c55e]/50 text-[#4ade80]"
                   : cell.active
@@ -499,7 +501,7 @@ export default function RaidsPage() {
               }`}
             >
               {cell.key.slice(8)}
-            </div>
+            </Link>
           ))}
         </div>
       </section>

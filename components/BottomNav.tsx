@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
-import { Shield, Skull, Swords } from "lucide-react";
+import { ScrollText, Shield, Skull, Swords } from "lucide-react";
 import { haptic } from "@/lib/sounds";
 
 const NAV_ITEMS = [
   { href: "/", label: "Today", icon: Swords },
+  { href: "/log", label: "Log", icon: ScrollText },
   { href: "/raids", label: "Raids", icon: Skull },
   { href: "/status", label: "Status", icon: Shield },
 ] as const;
@@ -27,7 +28,7 @@ export function BottomNav() {
               key={href}
               href={href}
               onClick={() => haptic("tick")}
-              className={`relative flex flex-col items-center gap-1 px-7 py-2 transition-colors duration-150 ${
+              className={`relative flex flex-col items-center gap-1 px-4 sm:px-6 py-2 transition-colors duration-150 ${
                 isActive
                   ? "text-[#93c5fd]"
                   : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"

@@ -13,6 +13,7 @@ import {
 import {
   applyDec1BbqBackfill,
   applyNov30CleanStart,
+  applyShadowStateReset,
   computeStreakAndCombo,
   computeWeeklyTraining,
   computeWorkoutClock,
@@ -588,5 +589,46 @@ describe("Dec 1 BBQ Nation Backfill, Past-Date Logging & 2-Block CG Regimen", ()
     expect(b2UpperA.some((e) => e.id === "cg_b2_preacher")).toBe(true);
     expect(b2LowerA.some((e) => e.id === "cg_b2_bss")).toBe(true);
     expect(b2LowerB.some((e) => e.id === "cg_b2_farmer")).toBe(true);
+  });
+
+  it("never burns Igris Shield on pre-epoch Nov 29 or trailing empty days, and resets stale shadow toggles idempotently", () => {
+    const dec2Days: Record<string, DayRecord> = {
+      "2026-11-30": { ...createEmptyDay("2026-11-30"), survivalFloorCleared: true, dinnerSkipped: true },
+      "2026-12-01": { ...createEmptyDay("2026-12-01"), survivalFloorCleared: true },
+      "2026-12-02": { ...createEmptyDay("2026-12-02"), survivalFloorCleared: true },
+    };
+    const dec2Streak = computeStreakAndCombo(dec2Days, new Date(2026, 11, 2, 14, 0, 0));
+    expect(dec2Streak.activeStreak).toBe(3);
+    expect(dec2Streak.igrisShieldedThisWeek).toBe(false);
+
+    const dec12Days: Record<string, DayRecord> = {
+      "2026-12-10": { ...createEmptyDay("2026-12-10"), survivalFloorCleared: true },
+      "2026-12-11": { ...createEmptyDay("2026-12-11"), survivalFloorCleared: true },
+      "2026-12-12": { ...createEmptyDay("2026-12-12"), survivalFloorCleared: true },
+    };
+    const dec12Streak = computeStreakAndCombo(dec12Days, new Date(2026, 11, 12, 14, 0, 0));
+    expect(dec12Streak.activeStreak).toBe(3);
+    expect(dec12Streak.igrisShieldedThisWeek).toBe(false);
+
+    const dirty = {
+      ...useMonarchStore.getState(),
+      shadowStateResetV1: false,
+      lowMana: true,
+      gateRank: "low_mana_rir2" as const,
+      debloatMode: true,
+      swappedExercises: { cg_bench: true },
+      lastDeloadDate: "2026-09-15",
+      days: dec2Days,
+    };
+    const reset = applyShadowStateReset(dirty);
+    expect(reset.shadowStateResetV1).toBe(true);
+    expect(reset.lowMana).toBe(false);
+    expect(reset.gateRank).toBe("regular");
+    expect(reset.debloatMode).toBe(false);
+    expect(reset.swappedExercises).toEqual({});
+    expect(reset.lastDeloadDate).toBeNull();
+    expect(reset.days).toBe(dec2Days);
+
+    expect(applyShadowStateReset(reset)).toBe(reset);
   });
 });

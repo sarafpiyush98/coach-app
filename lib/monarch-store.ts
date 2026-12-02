@@ -284,6 +284,7 @@ export interface ActiveWorkoutSession {
 export interface MonarchPersistedState {
   epochResetVersion?: string;
   backfilledDec1BbqNation?: boolean;
+  shadowStateResetV1?: boolean;
   context: ContextId;
   split: SplitId;
   arena: ArenaId;
@@ -885,6 +886,9 @@ export function computeStreakAndCombo(
 
   for (let i = startOffset; i < 90; i++) {
     const key = shiftDateKey(todayKey, -i);
+    if (todayKey >= EPOCH_START_DATE && key < EPOCH_START_DATE) {
+      break;
+    }
     const rec = days[key];
     if (isRealActivityDay(rec)) {
       activeStreak++;
@@ -895,10 +899,14 @@ export function computeStreakAndCombo(
     } else if (rec?.restDay) {
       break;
     } else if (i < 7 && shieldAvailable) {
-      // Peek ahead 1 day so Igris Shield works in the morning before today is logged
+      // Only consume Igris Shield when it actually bridges a missed day before an earlier active/rest day
       const nextBackKey = shiftDateKey(todayKey, -(i + 1));
       const nextBackRec = days[nextBackKey];
-      if (activeStreak > 0 || isRealActivityDay(nextBackRec)) {
+      const nextDayCounts =
+        (todayKey < EPOCH_START_DATE || nextBackKey >= EPOCH_START_DATE) &&
+        (isRealActivityDay(nextBackRec) ||
+          Boolean(nextBackRec?.restDay && consecutiveRestOnly < 2));
+      if (nextDayCounts) {
         shieldAvailable = false;
         igrisShieldedThisWeek = true;
         consecutiveRestOnly = 0;
@@ -1242,6 +1250,7 @@ export const MOVEMENT_PRESETS: Record<
 const INITIAL_PERSISTED_STATE: MonarchPersistedState = {
   epochResetVersion: EPOCH_RESET_VERSION,
   backfilledDec1BbqNation: false,
+  shadowStateResetV1: false,
   context: "cg_home",
   split: "upper_a",
   arena: "cg_gym",
@@ -1483,6 +1492,26 @@ export function applyDec1BbqBackfill(state: MonarchPersistedState): MonarchPersi
   };
 }
 
+export function applyShadowStateReset(state: MonarchPersistedState): MonarchPersistedState {
+  if (state.shadowStateResetV1) {
+    return state;
+  }
+
+  const streak = computeStreakAndCombo(state.days ?? {});
+  return {
+    ...state,
+    shadowStateResetV1: true,
+    lowMana: false,
+    gateRank: state.gateRank === "low_mana_rir2" ? "regular" : state.gateRank,
+    debloatMode: false,
+    swappedExercises: {},
+    lastDeloadDate: null,
+    bestActiveStreak: streak.activeStreak,
+    bestFastingStreak: streak.fastingStreak,
+    bestCombo: streak.comboDay,
+  };
+}
+
 function reconcileWeightAndRecords(
   state: Pick<MonarchPersistedState, "days" | "bestWeightEma" | "slainBossIds" | "bestActiveStreak" | "bestFastingStreak" | "bestCombo" | "rawWeight" | "weightEma">
 ) {
@@ -1607,7 +1636,7 @@ export const useMonarchStore = create<MonarchStore>()(
         set((s) => applyNov30CleanStart(s)),
 
       applyMigrationsIfNeeded: () =>
-        set((s) => applyDec1BbqBackfill(applyNov30CleanStart(s))),
+        set((s) => applyShadowStateReset(applyDec1BbqBackfill(applyNov30CleanStart(s)))),
 
       dismissCoachBanner: () =>
         set((s) => ({
@@ -3177,6 +3206,7 @@ export const useMonarchStore = create<MonarchStore>()(
         const snapshot: MonarchPersistedState = {
           epochResetVersion: s.epochResetVersion ?? EPOCH_RESET_VERSION,
           backfilledDec1BbqNation: Boolean(s.backfilledDec1BbqNation),
+          shadowStateResetV1: Boolean(s.shadowStateResetV1),
           context: s.context,
           split: s.split,
           arena: s.arena,
@@ -3270,7 +3300,7 @@ export const useMonarchStore = create<MonarchStore>()(
                 ? parsed.proteinTargetG
                 : 165,
           };
-          const cleaned = applyDec1BbqBackfill(applyNov30CleanStart(combined));
+          const cleaned = applyShadowStateReset(applyDec1BbqBackfill(applyNov30CleanStart(combined)));
           const reconciled = reconcileWeightAndRecords(cleaned);
           set({
             ...cleaned,
@@ -3330,6 +3360,7 @@ export const useMonarchStore = create<MonarchStore>()(
       partialize: (state): MonarchPersistedState => ({
         epochResetVersion: state.epochResetVersion ?? EPOCH_RESET_VERSION,
         backfilledDec1BbqNation: Boolean(state.backfilledDec1BbqNation),
+        shadowStateResetV1: Boolean(state.shadowStateResetV1),
         context: state.context,
         split: state.split,
         arena: state.arena,

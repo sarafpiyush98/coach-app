@@ -13,57 +13,57 @@
       "short_name": "5m Floor",
       "description": "Log minimum viable session cleanly (+35 XP)",
       "url": "/?quick=noskip",
-      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "/icon-192.png?v=2", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "Salsa Egg + Chicken",
       "short_name": "Salsa+Chick",
       "description": "Hebe's Salsa Egg + Grilled Chicken (680 kcal / 65g P)",
       "url": "/?quick=salsa-stack",
-      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "/icon-192.png?v=2", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "5 PM Seal & Close OMAD",
       "short_name": "Seal OMAD",
       "description": "Log 2x Whey + Skyr & close OMAD fasting window",
       "url": "/?quick=seal-fast",
-      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "/icon-192.png?v=2", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "AB's Proteinmaxx Raid",
       "short_name": "AB's Raid",
       "description": "Log Weekly AB's Lunch OMAD (1,550 kcal / 160g P)",
       "url": "/?quick=abs-raid",
-      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "/icon-192.png?v=2", "sizes": "192x192", "type": "image/png" }]
     }
   ],
   "icons": [
     {
-      "src": "/icon-192.png",
+      "src": "/icon-192.png?v=2",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icon-512.png",
+      "src": "/icon-512.png?v=2",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icon-maskable-192.png",
+      "src": "/icon-maskable-192.png?v=2",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "/icon-maskable-512.png",
+      "src": "/icon-maskable-512.png?v=2",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "/icon.svg",
+      "src": "/icon.svg?v=2",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"

@@ -13,8 +13,8 @@ android {
         applicationId = "com.piyush.monarch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 300
-        versionName = "3.0.0"
+        versionCode = 330
+        versionName = "3.3.0"
     }
 
     buildFeatures {

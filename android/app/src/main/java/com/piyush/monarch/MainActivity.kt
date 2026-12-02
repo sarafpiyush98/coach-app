@@ -45,7 +45,7 @@ class MainActivity : AppCompatActivity() {
         RestTimerReceiver.ensureChannel(this)
         requestNotificationPermissionIfNeeded()
 
-        val bgColor = Color.parseColor("#0B0C10")
+        val bgColor = Color.parseColor("#04070F")
         window.decorView.setBackgroundColor(bgColor)
 
         webView = WebView(this).apply {

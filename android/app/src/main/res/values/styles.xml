@@ -5,10 +5,10 @@
         <item name="colorOnPrimary">#FFFFFF</item>
         <item name="colorSurface">#11131A</item>
         <item name="colorOnSurface">#F8FAFC</item>
-        <item name="android:colorBackground">#0B0C10</item>
-        <item name="android:windowBackground">#0B0C10</item>
-        <item name="android:statusBarColor">#0B0C10</item>
-        <item name="android:navigationBarColor">#0B0C10</item>
+        <item name="android:colorBackground">#04070F</item>
+        <item name="android:windowBackground">#04070F</item>
+        <item name="android:statusBarColor">#04070F</item>
+        <item name="android:navigationBarColor">#04070F</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

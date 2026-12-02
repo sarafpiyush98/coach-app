@@ -2,10 +2,15 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { useToastStore } from "@/components/ui/system-toast";
+import { useMonarchStore } from "@/lib/monarch-store";
 import {
   checkNativeOtaUpdate,
   getNativeAppInfo,
+  getNativeHealthConnectStatus,
   isNativeApk,
+  syncNativeHealthConnect,
+  type NativeHealthConnectPayload,
+  type NativeHealthConnectStatus,
 } from "@/lib/native-bridge";
 
 interface OtaStatusEventDetail {
@@ -13,6 +18,9 @@ interface OtaStatusEventDetail {
   message?: string;
   notify?: boolean;
 }
+
+const HC_AUTO_SYNC_COOLDOWN_MS = 5 * 60 * 1000;
+let lastAutoHcSyncMs = 0;
 
 const emptySubscribe = () => () => {};
 
@@ -24,6 +32,7 @@ function getNeedsTopShieldClient(): boolean {
 
 export function NativeRuntimeBridge() {
   const addToast = useToastStore((s) => s.add);
+  const hasHydrated = useMonarchStore((s) => s.hasHydrated);
   const needsTopShield = useSyncExternalStore(
     emptySubscribe,
     getNeedsTopShieldClient,
@@ -84,6 +93,82 @@ export function NativeRuntimeBridge() {
       window.removeEventListener("monarch:ota-status", handleOtaStatus);
     };
   }, [addToast]);
+
+  useEffect(() => {
+    if (!isNativeApk() || !hasHydrated) return;
+
+    let retryTimer: number | null = null;
+
+    const processHcData = (detail: NativeHealthConnectPayload | undefined, attempt = 0) => {
+      if (!detail) return;
+      const store = useMonarchStore.getState();
+      if (!store.hasHydrated && attempt < 10) {
+        retryTimer = window.setTimeout(() => processHcData(detail, attempt + 1), 150);
+        return;
+      }
+      const res = store.applyHealthConnectSync(detail);
+      if (res.ok && res.sportsAdded > 0) {
+        addToast({
+          title: "WATCH WORKOUT SYNCED",
+          message: res.message,
+          variant: "success",
+          duration: 3200,
+        });
+      }
+    };
+
+    const handleHcData = (ev: Event) => {
+      const detail = (ev as CustomEvent<NativeHealthConnectPayload>).detail;
+      processHcData(detail);
+    };
+
+    const handleHcPermissions = (ev: Event) => {
+      const detail = (ev as CustomEvent<Partial<NativeHealthConnectStatus>>).detail;
+      if (detail && typeof detail.grantedCount === "number" && detail.grantedCount > 0) {
+        lastAutoHcSyncMs = Date.now();
+        addToast({
+          title: detail.allGranted
+            ? "HEALTH CONNECT CONNECTED"
+            : "HEALTH CONNECT UPDATED",
+          message: `${detail.grantedCount}/${detail.requiredCount ?? 5} datasets granted. Syncing 14 days...`,
+          variant: "success",
+          duration: 2800,
+        });
+      }
+    };
+
+    const maybeAutoSyncHc = () => {
+      const now = Date.now();
+      if (now - lastAutoHcSyncMs < HC_AUTO_SYNC_COOLDOWN_MS) return;
+      if (getNativeHealthConnectStatus().grantedCount <= 0) return;
+      lastAutoHcSyncMs = now;
+      syncNativeHealthConnect(14);
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        maybeAutoSyncHc();
+      }
+    };
+
+    window.addEventListener("monarch:hc-data", handleHcData);
+    window.addEventListener("monarch:hc-permissions", handleHcPermissions);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    const startupTimer = window.setTimeout(() => {
+      maybeAutoSyncHc();
+    }, 350);
+
+    return () => {
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
+      window.clearTimeout(startupTimer);
+      window.removeEventListener("monarch:hc-data", handleHcData);
+      window.removeEventListener("monarch:hc-permissions", handleHcPermissions);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [addToast, hasHydrated]);
 
   if (!needsTopShield) return null;
 

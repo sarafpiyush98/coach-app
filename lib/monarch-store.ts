@@ -21,6 +21,7 @@ import {
   recomputeWeightTrend,
   shiftDateKey,
 } from "./weight-engine";
+import { isNativeApk } from "./native-bridge";
 import type {
   ActiveSetDraft,
   ActiveWorkoutSession,
@@ -322,12 +323,20 @@ function enqueuePending(existing: string[], dateKey: string): string[] {
 let syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let inFlightSync: Promise<{ ok: boolean; message: string }> | null = null;
 let backupDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let lastAutoBackupMs = 0;
 
 function fireWebhookIfConfigured(
   webhookUrl: string,
   triggerSync?: () => Promise<unknown>
 ) {
-  if (!webhookUrl.trim() || typeof window === "undefined" || !triggerSync) return;
+  if (!webhookUrl.trim() || typeof window === "undefined") return;
+  if (isNativeApk()) {
+    fireBackupIfConfigured(webhookUrl, () =>
+      useMonarchStore.getState().backupSnapshotToLedger()
+    );
+    return;
+  }
+  if (!triggerSync) return;
   if (syncDebounceTimer) {
     clearTimeout(syncDebounceTimer);
   }
@@ -386,6 +395,9 @@ const INITIAL_PERSISTED_STATE: MonarchPersistedState = {
   ledgerSheetId: DEFAULT_LEDGER_SHEET_ID,
   syncToken: "",
   lastSyncedAt: null,
+  lastHcSyncAt: null,
+  lastHcSyncSummary: null,
+  lastCloudBackupAt: null,
   lastAutoContextDate: null,
   pendingSyncDates: [],
   benchBest: { weightKg: 50, reps: 15, e1rm: 75, updatedAt: EPOCH_START_DATE },
@@ -3215,6 +3227,280 @@ export const useMonarchStore = create<MonarchStore>()(
         return inFlightSync;
       },
 
+      applyHealthConnectSync: (payload) => {
+        if (!payload || !payload.ok) {
+          const msg = payload?.error || "Health Connect sync failed.";
+          set({ lastHcSyncSummary: msg });
+          return { ok: false, daysUpdated: 0, sportsAdded: 0, message: msg };
+        }
+
+        const latest = get();
+        const todayKey = getTodayKey();
+        const mergedDays: Record<string, DayRecord> = { ...latest.days };
+        let daysUpdated = 0;
+        let sportsAdded = 0;
+        let addedXp = 0;
+        let weightAddedOrUpdated = false;
+        let nextBodyFatPct = latest.bodyFatPct;
+        let latestBfDate = "";
+
+        for (const [dt, rec] of Object.entries(mergedDays)) {
+          if (
+            rec?.bodyFatPct !== null &&
+            rec?.bodyFatPct !== undefined &&
+            dt >= latestBfDate
+          ) {
+            latestBfDate = dt;
+          }
+        }
+
+        const incomingDays = [...(payload.days ?? [])].sort((a, b) =>
+          String(a?.date ?? "").localeCompare(String(b?.date ?? ""))
+        );
+
+        for (const dayData of incomingDays) {
+          if (!dayData || !dayData.date || dayData.date < EPOCH_START_DATE) {
+            continue;
+          }
+
+          const cur = mergedDays[dayData.date];
+          const hasValidSteps =
+            typeof dayData.steps === "number" &&
+            Number.isFinite(dayData.steps) &&
+            dayData.steps >= 0;
+          const incomingSteps = hasValidSteps
+            ? Math.round(dayData.steps as number)
+            : null;
+          const validWeightKg =
+            typeof dayData.weightKg === "number" &&
+            Number.isFinite(dayData.weightKg) &&
+            dayData.weightKg >= 40 &&
+            dayData.weightKg <= 250
+              ? Math.round(dayData.weightKg * 10) / 10
+              : null;
+          const validBodyFat =
+            typeof dayData.bodyFatPct === "number" &&
+            Number.isFinite(dayData.bodyFatPct) &&
+            dayData.bodyFatPct > 0 &&
+            dayData.bodyFatPct <= 100
+              ? Math.round(dayData.bodyFatPct * 10) / 10
+              : null;
+          const validSleepHours =
+            typeof dayData.sleepHours === "number" &&
+            Number.isFinite(dayData.sleepHours) &&
+            dayData.sleepHours > 0 &&
+            dayData.sleepHours <= 24
+              ? Math.round(dayData.sleepHours * 10) / 10
+              : null;
+          const validSwimMin =
+            typeof dayData.swimSportMin === "number" &&
+            Number.isFinite(dayData.swimSportMin) &&
+            dayData.swimSportMin > 0
+              ? Math.round(dayData.swimSportMin)
+              : 0;
+          const incomingSports = Array.isArray(dayData.sports)
+            ? dayData.sports
+            : [];
+
+          const hasUsefulData =
+            (incomingSteps !== null && incomingSteps > 0) ||
+            validWeightKg !== null ||
+            validBodyFat !== null ||
+            validSleepHours !== null ||
+            validSwimMin > 0 ||
+            incomingSports.length > 0;
+
+          if (!cur && !hasUsefulData) continue;
+
+          const base = cur ?? createEmptyDay(dayData.date);
+          let changed = false;
+
+          let nextSteps = base.samsungSteps ?? 0;
+          let nextHcStepsLive = base.hcStepsLive;
+          let nextPendingStepReset = base.pendingStepReset;
+          let s10 = base.steps10kAwarded ?? false;
+          let s15 = base.steps15kAwarded ?? false;
+
+          if (incomingSteps !== null) {
+            const computedSteps = base.pendingStepReset
+              ? incomingSteps
+              : Math.max(base.samsungSteps ?? 0, incomingSteps);
+            if (computedSteps !== nextSteps) {
+              nextSteps = computedSteps;
+              changed = true;
+            }
+            if (!base.hcStepsLive && incomingSteps > 0) {
+              nextHcStepsLive = true;
+              changed = true;
+            }
+            if (base.pendingStepReset) {
+              nextPendingStepReset = false;
+              changed = true;
+            }
+
+            let stepRawXp = 0;
+            if (nextSteps >= 10000 && !s10) {
+              s10 = true;
+              stepRawXp += 30;
+            }
+            if (nextSteps >= 15000 && !s15) {
+              s15 = true;
+              stepRawXp += 15;
+            }
+            if (stepRawXp > 0) {
+              addedXp += applyMonarchXpBonus(stepRawXp, {
+                ...latest,
+                days: mergedDays,
+                earnedXp: latest.earnedXp + addedXp,
+              });
+              changed = true;
+            }
+          }
+
+          let nextWeightKg = base.scaleWeightKg;
+          if (validWeightKg !== null && base.scaleWeightKg === null) {
+            nextWeightKg = validWeightKg;
+            addedXp += 15;
+            weightAddedOrUpdated = true;
+            changed = true;
+          }
+
+          let nextBf = base.bodyFatPct;
+          if (validBodyFat !== null && base.bodyFatPct !== validBodyFat) {
+            nextBf = validBodyFat;
+            changed = true;
+          }
+          if (
+            nextBf !== null &&
+            (dayData.date === todayKey || dayData.date >= latestBfDate)
+          ) {
+            latestBfDate = dayData.date;
+            nextBodyFatPct = nextBf;
+          }
+
+          let nextSleep = base.sleepHours ?? null;
+          if (validSleepHours !== null && base.sleepHours !== validSleepHours) {
+            nextSleep = validSleepHours;
+            changed = true;
+          }
+
+          let nextSwimMin = base.swimSportMin;
+          if (validSwimMin > 0 && validSwimMin > (base.swimSportMin ?? 0)) {
+            nextSwimMin = validSwimMin;
+            changed = true;
+          }
+
+          const existingMovements = [...(base.movements ?? [])];
+          const existingIds = new Set(existingMovements.map((m) => m.id));
+          let nextFlex = base.activeFlexKcal;
+          let daySportsAdded = 0;
+
+          for (const sp of incomingSports) {
+            if (!sp || typeof sp.id !== "string" || !sp.id.trim()) continue;
+            if (existingIds.has(sp.id)) continue;
+            if (!(sp.kind in MOVEMENT_PRESETS)) continue;
+            existingIds.add(sp.id);
+
+            const spec = MOVEMENT_PRESETS[sp.kind];
+            const sportXp =
+              spec.xp > 0
+                ? applyMonarchXpBonus(spec.xp, {
+                    ...latest,
+                    days: mergedDays,
+                    earnedXp: latest.earnedXp + addedXp,
+                  })
+                : 0;
+            const entry: MovementLogEntry = {
+              id: sp.id,
+              timeIso:
+                typeof sp.startIso === "string" && sp.startIso.trim()
+                  ? sp.startIso
+                  : makeTimeIsoForDate(dayData.date),
+              kind: sp.kind,
+              label:
+                typeof sp.label === "string" && sp.label.trim()
+                  ? sp.label.trim()
+                  : spec.label,
+              grantsFlex: spec.grantsFlex,
+              xpAwarded: sportXp,
+            };
+            existingMovements.push(entry);
+            addedXp += sportXp;
+            if (spec.grantsFlex) {
+              nextFlex = Math.max(nextFlex, 220);
+            }
+            sportsAdded += 1;
+            daySportsAdded += 1;
+            changed = true;
+          }
+
+          if (changed) {
+            daysUpdated += 1;
+            mergedDays[dayData.date] = {
+              ...base,
+              samsungSteps: nextSteps,
+              hcStepsLive: nextHcStepsLive,
+              pendingStepReset: nextPendingStepReset,
+              steps10kAwarded: s10,
+              steps15kAwarded: s15,
+              scaleWeightKg: nextWeightKg,
+              bodyFatPct: nextBf,
+              sleepHours: nextSleep,
+              swimSportMin: nextSwimMin,
+              activeFlexKcal: nextFlex,
+              movements: daySportsAdded > 0 ? existingMovements : base.movements,
+            };
+          }
+        }
+
+        const reconciled = reconcileWeightAndRecords({
+          ...latest,
+          days: mergedDays,
+        });
+        const nextEarnedXp = Math.max(
+          latest.earnedXp + addedXp,
+          computeMinimumEarnedXpFromDays(mergedDays)
+        );
+        const syncedAt = payload.syncedAt || new Date().toISOString();
+        const message =
+          daysUpdated > 0 || sportsAdded > 0
+            ? `Synced ${daysUpdated} day(s)${
+                sportsAdded > 0
+                  ? `, +${sportsAdded} sport${sportsAdded === 1 ? "" : "s"}`
+                  : ""
+              }.`
+            : "Health Connect up to date.";
+
+        set({
+          days: mergedDays,
+          ...reconciled,
+          earnedXp: nextEarnedXp,
+          bodyFatPct: nextBodyFatPct,
+          lastHcSyncAt: syncedAt,
+          lastHcSyncSummary: message,
+          lastSyncedAt: syncedAt,
+        });
+
+        const nowMs = Date.now();
+        const elapsedSinceBackupMs = nowMs - lastAutoBackupMs;
+        const hasMeaningfulChange = sportsAdded > 0 || weightAddedOrUpdated;
+        const shouldBackup = hasMeaningfulChange
+          ? elapsedSinceBackupMs > 60_000
+          : daysUpdated > 0 && elapsedSinceBackupMs > 15 * 60 * 1000;
+
+        if (
+          shouldBackup &&
+          typeof window !== "undefined" &&
+          latest.webhookUrl.trim() &&
+          (typeof navigator === "undefined" || navigator.onLine)
+        ) {
+          lastAutoBackupMs = nowMs;
+          fireBackupIfConfigured(latest.webhookUrl, get().backupSnapshotToLedger);
+        }
+
+        return { ok: true, daysUpdated, sportsAdded, message };
+      },
+
       backupSnapshotToLedger: async () => {
         if (inFlightSync) {
           await inFlightSync.catch(() => {});
@@ -3238,6 +3524,8 @@ export const useMonarchStore = create<MonarchStore>()(
           if (!res.ok) return { ok: false, message: `HTTP ${res.status}` };
           const json = (await res.json()) as { ok?: boolean; error?: string; chunks?: number };
           if (!json.ok) return { ok: false, message: json.error || "Cloud backup failed." };
+          lastAutoBackupMs = Date.now();
+          set({ lastCloudBackupAt: new Date().toISOString() });
           return {
             ok: true,
             message: `Full state backed up to MONARCH_LEDGER (${json.chunks || 1} chunk).`,
@@ -3325,6 +3613,9 @@ export const useMonarchStore = create<MonarchStore>()(
           ledgerSheetId: s.ledgerSheetId,
           syncToken: s.syncToken,
           lastSyncedAt: s.lastSyncedAt,
+          lastHcSyncAt: s.lastHcSyncAt ?? null,
+          lastHcSyncSummary: s.lastHcSyncSummary ?? null,
+          lastCloudBackupAt: s.lastCloudBackupAt ?? null,
           lastAutoContextDate: s.lastAutoContextDate,
           pendingSyncDates: s.pendingSyncDates,
           benchBest: s.benchBest,
@@ -3539,6 +3830,9 @@ export const useMonarchStore = create<MonarchStore>()(
         ledgerSheetId: state.ledgerSheetId,
         syncToken: state.syncToken ?? "",
         lastSyncedAt: state.lastSyncedAt,
+        lastHcSyncAt: state.lastHcSyncAt ?? null,
+        lastHcSyncSummary: state.lastHcSyncSummary ?? null,
+        lastCloudBackupAt: state.lastCloudBackupAt ?? null,
         lastAutoContextDate: state.lastAutoContextDate ?? null,
         pendingSyncDates: state.pendingSyncDates,
         benchBest: state.benchBest,

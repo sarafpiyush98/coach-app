@@ -27,6 +27,11 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.FileInputStream
@@ -41,6 +46,24 @@ class MainActivity : AppCompatActivity() {
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+
+    private val healthConnectPermissionLauncher =
+        registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
+            val grantedCount = HealthConnectBridge.REQUIRED_PERMISSIONS.count { it in granted }
+            val requiredCount = HealthConnectBridge.REQUIRED_PERMISSIONS.size
+            val allGranted = grantedCount >= requiredCount
+            dispatchJsEvent(
+                "monarch:hc-permissions",
+                JSONObject().apply {
+                    put("grantedCount", grantedCount)
+                    put("requiredCount", requiredCount)
+                    put("allGranted", allGranted)
+                }
+            )
+            if (granted.isNotEmpty()) {
+                syncHealthConnectInternal(14)
+            }
+        }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -151,6 +174,41 @@ class MainActivity : AppCompatActivity() {
             if (!isFinishing && !isDestroyed) {
                 webView.evaluateJavascript(script, null)
             }
+        }
+    }
+
+    private fun syncHealthConnectInternal(daysBack: Int) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val result = HealthConnectBridge.syncRecentDays(this@MainActivity, daysBack)
+            dispatchJsEvent("monarch:hc-data", result)
+        }
+    }
+
+    private fun openHealthConnectPlayStore() {
+        val providerPackage = "com.google.android.apps.healthdata"
+        val marketIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("market://details?id=$providerPackage&url=healthconnect%3A%2F%2Fonboarding")
+        ).apply {
+            setPackage("com.android.vending")
+            putExtra("overlay", true)
+            putExtra("callerId", packageName)
+        }
+        try {
+            startActivity(marketIntent)
+            return
+        } catch (_: Exception) {
+            // Fall back to Play Store HTTPS link
+        }
+        try {
+            startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://play.google.com/store/apps/details?id=$providerPackage")
+                )
+            )
+        } catch (_: Exception) {
+            // No browser or Play Store installed
         }
     }
 
@@ -268,6 +326,41 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
             }
+        }
+
+        @JavascriptInterface
+        fun getHealthConnectStatus(): String {
+            return HealthConnectBridge.getStatus(this@MainActivity).toString()
+        }
+
+        @JavascriptInterface
+        fun requestHealthConnectPermissions() {
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                when (HealthConnectClient.getSdkStatus(this@MainActivity)) {
+                    HealthConnectClient.SDK_AVAILABLE -> {
+                        healthConnectPermissionLauncher.launch(HealthConnectBridge.REQUIRED_PERMISSIONS)
+                    }
+                    HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED -> {
+                        openHealthConnectPlayStore()
+                        dispatchJsEvent(
+                            "monarch:hc-permissions",
+                            HealthConnectBridge.getStatus(this@MainActivity)
+                        )
+                    }
+                    else -> {
+                        dispatchJsEvent(
+                            "monarch:hc-permissions",
+                            HealthConnectBridge.getStatus(this@MainActivity)
+                        )
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun syncHealthConnect(daysBack: Int) {
+            syncHealthConnectInternal(daysBack)
         }
     }
 

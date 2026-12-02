@@ -9,6 +9,7 @@ import type {
   SplitId,
   WeekdayKey,
 } from "../monarch-catalog";
+import type { NativeHealthConnectPayload } from "../native-bridge";
 import type { PlayerStats } from "../stats";
 
 export interface StorePurchaseEntry {
@@ -267,6 +268,9 @@ export interface MonarchPersistedState {
   ledgerSheetId: string;
   syncToken: string;
   lastSyncedAt: string | null;
+  lastHcSyncAt?: string | null;
+  lastHcSyncSummary?: string | null;
+  lastCloudBackupAt?: string | null;
   lastAutoContextDate: string | null;
   pendingSyncDates: string[];
   benchBest: BenchBest;
@@ -570,6 +574,12 @@ export interface MonarchActions {
     readingMinPages?: number;
   }) => void;
   syncWithLedger: () => Promise<{ ok: boolean; message: string }>;
+  applyHealthConnectSync: (payload: NativeHealthConnectPayload) => {
+    ok: boolean;
+    daysUpdated: number;
+    sportsAdded: number;
+    message: string;
+  };
   backupSnapshotToLedger: () => Promise<{ ok: boolean; message: string }>;
   restoreSnapshotFromLedger: () => Promise<{ ok: boolean; message: string }>;
   exportJson: () => string;

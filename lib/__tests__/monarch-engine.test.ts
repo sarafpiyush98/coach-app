@@ -2341,4 +2341,122 @@ describe("Monarch v3.5 Store Integrity, Streaks, Stat Math & Combat Regressions 
     const raid = computeDungeonRaidState(spamDays, "2026-12-05");
     expect(raid.todayDamageDealt).toBe(3500);
   });
+
+  it("applyHealthConnectSync merges vitals/sports idempotently without double-counting XP or Flex", () => {
+    const baseState = useMonarchStore.getState();
+    useMonarchStore.setState({
+      days: {
+        "2026-12-03": {
+          ...createEmptyDay("2026-12-03"),
+          scaleWeightKg: 112.0, // existing manual weigh-in should not be overwritten
+        },
+      },
+      earnedXp: 100,
+      rawWeight: 112.0,
+      weightEma: 112.0,
+      bodyFatPct: null,
+      lastHcSyncAt: null,
+      lastHcSyncSummary: null,
+    });
+
+    const errRes = useMonarchStore.getState().applyHealthConnectSync({
+      ok: false,
+      error: "Health Connect permission denied",
+    });
+    expect(errRes.ok).toBe(false);
+    expect(useMonarchStore.getState().earnedXp).toBe(100);
+
+    const payload = {
+      ok: true,
+      syncedAt: "2026-12-04T08:00:00Z",
+      days: [
+        {
+          date: "2026-11-29", // before epoch, ignored
+          steps: 9000,
+          weightKg: 115.0,
+          bodyFatPct: 30,
+          sleepHours: 7,
+          swimSportMin: 0,
+          sports: [],
+        },
+        {
+          date: "2026-12-03",
+          steps: 11200,
+          weightKg: 113.5, // should preserve existing 112.0
+          bodyFatPct: 28.4,
+          sleepHours: 7.2,
+          swimSportMin: 0,
+          sports: [
+            {
+              id: "hc_badminton_01",
+              kind: "badminton_1h" as const,
+              label: "1h Badminton",
+              durationMin: 60,
+              startIso: "2026-12-03T18:00:00+05:30",
+            },
+          ],
+        },
+        {
+          date: "2026-12-04",
+          steps: 5400,
+          weightKg: 35.0, // invalid (<40), ignored
+          bodyFatPct: null,
+          sleepHours: 6.5,
+          swimSportMin: 30,
+          sports: [],
+        },
+        {
+          date: "2026-12-05",
+          steps: 4200,
+          weightKg: 111.6,
+          bodyFatPct: 28.1,
+          sleepHours: 7.8,
+          swimSportMin: 0,
+          sports: [],
+        },
+      ],
+    };
+
+    const first = useMonarchStore.getState().applyHealthConnectSync(payload);
+    expect(first.ok).toBe(true);
+    expect(first.sportsAdded).toBe(1);
+    expect(first.daysUpdated).toBe(3);
+
+    const afterFirst = useMonarchStore.getState();
+    expect(afterFirst.days["2026-11-29"]).toBeUndefined();
+    expect(afterFirst.days["2026-12-03"].samsungSteps).toBe(11200);
+    expect(afterFirst.days["2026-12-03"].steps10kAwarded).toBe(true);
+    expect(afterFirst.days["2026-12-03"].scaleWeightKg).toBe(112.0);
+    expect(afterFirst.days["2026-12-03"].bodyFatPct).toBe(28.4);
+    expect(afterFirst.days["2026-12-03"].sleepHours).toBe(7.2);
+    expect(afterFirst.days["2026-12-03"].activeFlexKcal).toBeGreaterThanOrEqual(220);
+    expect(afterFirst.days["2026-12-03"].movements).toHaveLength(1);
+    expect(afterFirst.days["2026-12-03"].movements[0].id).toBe("hc_badminton_01");
+    expect(afterFirst.days["2026-12-04"].scaleWeightKg).toBeNull();
+    expect(afterFirst.days["2026-12-04"].swimSportMin).toBe(30);
+    expect(afterFirst.days["2026-12-05"].scaleWeightKg).toBe(111.6);
+    expect(afterFirst.rawWeight).toBe(111.6);
+    expect(afterFirst.bodyFatPct).toBe(28.1);
+
+    const xpAfterFirst = afterFirst.earnedXp;
+    expect(xpAfterFirst).toBeGreaterThan(100);
+
+    // Second sync with the exact same payload must NOT double-count sports or XP
+    const second = useMonarchStore.getState().applyHealthConnectSync(payload);
+    expect(second.ok).toBe(true);
+    expect(second.sportsAdded).toBe(0);
+    expect(second.daysUpdated).toBe(0);
+
+    const afterSecond = useMonarchStore.getState();
+    expect(afterSecond.days["2026-12-03"].movements).toHaveLength(1);
+    expect(afterSecond.earnedXp).toBe(xpAfterFirst);
+
+    useMonarchStore.setState({
+      days: baseState.days,
+      earnedXp: baseState.earnedXp,
+      rawWeight: baseState.rawWeight,
+      weightEma: baseState.weightEma,
+      bodyFatPct: baseState.bodyFatPct,
+    });
+  });
 });

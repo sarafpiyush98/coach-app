@@ -4,12 +4,16 @@ import {
   cancelNativeRestNotification,
   checkNativeOtaUpdate,
   getNativeAppInfo,
+  getNativeHealthConnectStatus,
   isNativeApk,
   nativeHaptic,
   parseNativeAppInfo,
+  parseNativeHealthConnectStatus,
+  requestNativeHealthConnectPermissions,
   scheduleNativeRestNotification,
   setNativeKeepScreenOn,
   setNativeOpenModalCount,
+  syncNativeHealthConnect,
   type MonarchNativeBridge,
 } from "@/lib/native-bridge";
 
@@ -28,14 +32,23 @@ describe("native-bridge", () => {
     expect(() => checkNativeOtaUpdate()).not.toThrow();
     expect(() => applyNativeOtaUpdate()).not.toThrow();
     expect(() => setNativeOpenModalCount(2)).not.toThrow();
+    expect(getNativeHealthConnectStatus()).toEqual({
+      sdkStatus: "unavailable",
+      available: false,
+      allGranted: false,
+      grantedCount: 0,
+      requiredCount: 5,
+    });
+    expect(() => requestNativeHealthConnectPermissions()).not.toThrow();
+    expect(() => syncNativeHealthConnect(14)).not.toThrow();
   });
 
   it("parses valid native app info JSON and falls back cleanly on malformed JSON", () => {
     expect(parseNativeAppInfo("")).toBeNull();
     expect(parseNativeAppInfo("{bad-json")).toBeNull();
     expect(parseNativeAppInfo("{}")).toEqual({
-      versionName: "3.5.2",
-      versionCode: 30502,
+      versionName: "3.6.0",
+      versionCode: 30600,
       activeOtaVersion: null,
       pendingOtaVersion: null,
     });
@@ -60,10 +73,10 @@ describe("native-bridge", () => {
     const mockBridge: MonarchNativeBridge = {
       getAppInfo: vi.fn(() =>
         JSON.stringify({
-          versionName: "3.0.0",
-          versionCode: 300,
-          activeOtaVersion: "3.0.0-abc1234",
-          pendingOtaVersion: "3.0.0-def5678",
+          versionName: "3.6.0",
+          versionCode: 30600,
+          activeOtaVersion: "3.6.0-abc1234",
+          pendingOtaVersion: "3.6.0-def5678",
         })
       ),
       haptic: vi.fn(),
@@ -73,15 +86,26 @@ describe("native-bridge", () => {
       checkOtaUpdate: vi.fn(),
       applyOtaUpdate: vi.fn(),
       setOpenModalCount: vi.fn(),
+      getHealthConnectStatus: vi.fn(() =>
+        JSON.stringify({
+          sdkStatus: "available",
+          available: true,
+          allGranted: false,
+          grantedCount: 3,
+          requiredCount: 5,
+        })
+      ),
+      requestHealthConnectPermissions: vi.fn(),
+      syncHealthConnect: vi.fn(),
     };
     vi.stubGlobal("window", { MonarchNative: mockBridge });
 
     expect(isNativeApk()).toBe(true);
     expect(getNativeAppInfo()).toEqual({
-      versionName: "3.0.0",
-      versionCode: 300,
-      activeOtaVersion: "3.0.0-abc1234",
-      pendingOtaVersion: "3.0.0-def5678",
+      versionName: "3.6.0",
+      versionCode: 30600,
+      activeOtaVersion: "3.6.0-abc1234",
+      pendingOtaVersion: "3.6.0-def5678",
     });
     expect(nativeHaptic("levelup")).toBe(true);
     expect(mockBridge.haptic).toHaveBeenCalledWith("levelup");
@@ -109,5 +133,28 @@ describe("native-bridge", () => {
     setNativeOpenModalCount(2.4);
     expect(mockBridge.setOpenModalCount).toHaveBeenNthCalledWith(1, 0);
     expect(mockBridge.setOpenModalCount).toHaveBeenNthCalledWith(2, 2);
+
+    expect(getNativeHealthConnectStatus()).toEqual({
+      sdkStatus: "available",
+      available: true,
+      allGranted: false,
+      grantedCount: 3,
+      requiredCount: 5,
+    });
+    expect(parseNativeHealthConnectStatus("{bad")).toEqual({
+      sdkStatus: "unavailable",
+      available: false,
+      allGranted: false,
+      grantedCount: 0,
+      requiredCount: 5,
+    });
+
+    requestNativeHealthConnectPermissions();
+    expect(mockBridge.requestHealthConnectPermissions).toHaveBeenCalledTimes(1);
+
+    syncNativeHealthConnect();
+    syncNativeHealthConnect(99);
+    expect(mockBridge.syncHealthConnect).toHaveBeenNthCalledWith(1, 14);
+    expect(mockBridge.syncHealthConnect).toHaveBeenNthCalledWith(2, 30);
   });
 });

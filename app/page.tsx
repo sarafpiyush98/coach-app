@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { motion } from "framer-motion";
 import { ChevronDown, ChevronRight, Scale, X } from "lucide-react";
 import { DailyQuestModal, PenaltyQuestCard } from "@/components/daily-quest-modal";
@@ -82,8 +82,16 @@ import {
   playShadowArise,
   playSystemPing,
 } from "@/lib/sounds";
+import {
+  getNativeHealthConnectStatus,
+  isNativeApk,
+  requestNativeHealthConnectPermissions,
+  syncNativeHealthConnect,
+} from "@/lib/native-bridge";
 import { useTodayKey } from "@/lib/use-today-key";
 import { DEFAULT_EMA_ALPHA, recomputeWeightTrend, shiftDateKey } from "@/lib/weight-engine";
+
+const noopSubscribe = () => () => {};
 
 function nowEpochMs(): number {
   return Date.now();
@@ -133,6 +141,11 @@ export default function CommandDeckPage() {
   const handledUrlRef = useRef(false);
   const autoOpenedQuestDayRef = useRef<string | null>(null);
   const autoClaimedSweepDayRef = useRef<string | null>(null);
+  const nativeApk = useSyncExternalStore(
+    noopSubscribe,
+    () => isNativeApk(),
+    () => false
+  );
 
   const todayKey = useTodayKey();
   const refDate = useMemo(() => dateKeyToLocalNoon(todayKey), [todayKey]);
@@ -393,9 +406,9 @@ export default function CommandDeckPage() {
     maybeAutoDetectContext();
   }, [hasHydrated, maybeAutoDetectContext]);
 
-  // Silent 2-way Google Sheet Ledger sync on mount, return from background, and reconnect
+  // Silent 2-way Google Sheet Ledger sync on mount, return from background, and reconnect (web only; APK uses direct Health Connect + silent cloud backup)
   useEffect(() => {
-    if (!hasHydrated || !webhookUrl.trim()) return;
+    if (!hasHydrated || !webhookUrl.trim() || isNativeApk()) return;
     syncWithLedger().catch(() => {});
     const onFocusOrOnline = () => {
       if (document.visibilityState === "visible" && navigator.onLine) {
@@ -644,6 +657,32 @@ export default function CommandDeckPage() {
     if (syncingLedger) return;
     setSyncingLedger(true);
     try {
+      if (isNativeApk()) {
+        const hcStatus = getNativeHealthConnectStatus();
+        if (hcStatus.grantedCount > 0) {
+          syncNativeHealthConnect(14);
+          const backupRes = await useMonarchStore.getState().backupSnapshotToLedger();
+          playSystemPing();
+          addToast({
+            title: "HEALTH CONNECT SYNCED",
+            message: backupRes.ok
+              ? "Pulled last 14 days from Health Connect and backed up to Drive."
+              : "Pulled last 14 days from Health Connect (cloud backup offline).",
+            variant: "success",
+            duration: 2400,
+          });
+        } else {
+          requestNativeHealthConnectPermissions();
+          addToast({
+            title: "CONNECT HEALTH CONNECT",
+            message: "Grant Health Connect access for steps, weight, sleep, and sports.",
+            variant: "info",
+            duration: 2600,
+          });
+        }
+        return;
+      }
+
       const res = await syncWithLedger();
       if (res.ok) {
         playSystemPing();
@@ -666,7 +705,7 @@ export default function CommandDeckPage() {
     }
   }
 
-  const hasPendingSync = (store.pendingSyncDates?.length ?? 0) > 0;
+  const hasPendingSync = nativeApk ? false : (store.pendingSyncDates?.length ?? 0) > 0;
   const { rawSteps, sportStepEquiv, effectiveSteps } = computeMovementStepEquiv(today);
   const workoutDoneToday =
     today.survivalFloorCleared ||
@@ -777,16 +816,22 @@ export default function CommandDeckPage() {
               disabled={syncingLedger}
               className="h-9 w-9 rounded-full bg-[var(--surface-1)] border border-[var(--border-subtle)] hover:border-[var(--border-accent)] flex items-center justify-center transition-colors shrink-0 disabled:opacity-60"
               aria-label={
-                hasPendingSync
-                  ? `Sync ledger (${store.pendingSyncDates.length} pending)`
-                  : "Ledger synced - tap to sync"
+                nativeApk
+                  ? "Health Connect and cloud backup - tap to sync"
+                  : hasPendingSync
+                    ? `Sync ledger (${store.pendingSyncDates.length} pending)`
+                    : "Ledger synced - tap to sync"
               }
               title={
                 syncingLedger
-                  ? "Syncing ledger..."
-                  : hasPendingSync
-                    ? `${store.pendingSyncDates.length} pending day(s) - tap to sync`
-                    : "Synced - tap to sync now"
+                  ? nativeApk
+                    ? "Syncing Health Connect..."
+                    : "Syncing ledger..."
+                  : nativeApk
+                    ? "Health Connect + Cloud Backup - tap to sync now"
+                    : hasPendingSync
+                      ? `${store.pendingSyncDates.length} pending day(s) - tap to sync`
+                      : "Synced - tap to sync now"
               }
             >
               <span

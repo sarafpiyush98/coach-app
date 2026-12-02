@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import {
+  Activity,
   Award,
   Check,
   ChevronDown,
@@ -56,8 +57,13 @@ import {
   applyNativeOtaUpdate,
   checkNativeOtaUpdate,
   getRawNativeAppInfo,
+  getRawNativeHealthConnectStatus,
   isNativeApk,
   parseNativeAppInfo,
+  parseNativeHealthConnectStatus,
+  requestNativeHealthConnectPermissions,
+  syncNativeHealthConnect,
+  type NativeHealthConnectPayload,
 } from "@/lib/native-bridge";
 
 type StatusTab = "status" | "armory" | "system";
@@ -83,6 +89,33 @@ function subscribeNativeOta(onStoreChange: () => void) {
     window.removeEventListener("monarch:ota-ready", onStoreChange);
     window.removeEventListener("monarch:ota-status", onStoreChange);
   };
+}
+
+function subscribeHealthConnect(onStoreChange: () => void) {
+  if (typeof window === "undefined") return () => {};
+  const onVis = () => {
+    if (document.visibilityState === "visible") onStoreChange();
+  };
+  window.addEventListener("monarch:hc-permissions", onStoreChange);
+  window.addEventListener("monarch:hc-data", onStoreChange);
+  document.addEventListener("visibilitychange", onVis);
+  return () => {
+    window.removeEventListener("monarch:hc-permissions", onStoreChange);
+    window.removeEventListener("monarch:hc-data", onStoreChange);
+    document.removeEventListener("visibilitychange", onVis);
+  };
+}
+
+function formatSyncTimestamp(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso.slice(0, 16);
+  return dt.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 const S25_INTENTS = [
@@ -283,6 +316,7 @@ export default function HunterStatusPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [cloudBusy, setCloudBusy] = useState(false);
+  const [hcSyncBusy, setHcSyncBusy] = useState(false);
   const [otaStatusNote, setOtaStatusNote] = useState<string | null>(null);
   const [selectedStat, setSelectedStat] = useState<keyof PlayerStats | null>("STR");
 
@@ -300,6 +334,15 @@ export default function HunterStatusPage() {
     () => parseNativeAppInfo(rawNativeInfo),
     [rawNativeInfo]
   );
+  const rawHcStatus = useSyncExternalStore(
+    subscribeHealthConnect,
+    () => getRawNativeHealthConnectStatus(),
+    () => ""
+  );
+  const hcStatus = useMemo(
+    () => parseNativeHealthConnectStatus(rawHcStatus),
+    [rawHcStatus]
+  );
 
   useEffect(() => {
     if (!nativeApk) return;
@@ -314,13 +357,31 @@ export default function HunterStatusPage() {
     const onOtaReady = () => {
       setOtaStatusNote("Update downloaded and ready to apply.");
     };
+    const onHcData = (ev: Event) => {
+      const detail = (ev as CustomEvent<NativeHealthConnectPayload>).detail;
+      setHcSyncBusy(false);
+      if (detail && !detail.ok && detail.error) {
+        addToast({
+          title: "HEALTH CONNECT ERROR",
+          message: detail.error,
+          variant: "warning",
+        });
+      }
+    };
+    const onHcPermissions = () => {
+      setHcSyncBusy(false);
+    };
     window.addEventListener("monarch:ota-status", onOtaStatus);
     window.addEventListener("monarch:ota-ready", onOtaReady);
+    window.addEventListener("monarch:hc-data", onHcData);
+    window.addEventListener("monarch:hc-permissions", onHcPermissions);
     return () => {
       window.removeEventListener("monarch:ota-status", onOtaStatus);
       window.removeEventListener("monarch:ota-ready", onOtaReady);
+      window.removeEventListener("monarch:hc-data", onHcData);
+      window.removeEventListener("monarch:hc-permissions", onHcPermissions);
     };
-  }, [nativeApk]);
+  }, [nativeApk, addToast]);
 
   function handleSelectTab(tab: StatusTab) {
     haptic("tick");
@@ -1438,10 +1499,10 @@ export default function HunterStatusPage() {
         </div>
       )}
 
-      {/* TAB 3: SYSTEM (Daily Targets, APK/OTA, 2-Way Sync & Backup) */}
+      {/* TAB 3: SYSTEM (Daily Targets, Health Connect / Cloud Backup / APK & OTA) */}
       {activeTab === "system" && (
         <div className="space-y-4">
-          {/* DAILY TARGETS */}
+          {/* 1. DAILY TARGETS */}
           <section className="rounded-2xl sys-panel p-5 space-y-3">
             <div className="flex items-center gap-1.5">
               <Sliders size={14} style={{ color: "var(--sys-accent)" }} />
@@ -1459,35 +1520,229 @@ export default function HunterStatusPage() {
             />
           </section>
 
-          {/* ANDROID APK & OTA STATUS */}
-          <section className="rounded-2xl sys-panel p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2
-                className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] flex items-center gap-1.5"
-                style={{ color: "var(--sys-accent)" }}
-              >
-                <Smartphone size={14} /> ANDROID APK &amp; OTA UPDATES
-              </h2>
-              <span
-                className={`font-mono tabular-nums text-[10px] px-2 py-0.5 rounded-full border ${
-                  nativeApk
-                    ? "bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80]"
-                    : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
-                }`}
-              >
-                {nativeApk ? "NATIVE APK" : "WEB PWA"}
-              </span>
-            </div>
+          {nativeApk ? (
+            <>
+              {/* 2. HEALTH CONNECT (DIRECT ON-DEVICE) */}
+              <section className="rounded-2xl sys-panel p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2
+                    className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] flex items-center gap-1.5 min-w-0 truncate"
+                    style={{ color: "var(--sys-accent)" }}
+                  >
+                    <Activity size={14} className="shrink-0" />
+                    <span className="truncate">HEALTH CONNECT (DIRECT ON-DEVICE)</span>
+                  </h2>
+                  <span
+                    className={`font-mono tabular-nums text-[10px] px-2 py-0.5 rounded-full border shrink-0 ${
+                      hcStatus.allGranted
+                        ? "bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80]"
+                        : hcStatus.grantedCount > 0 || hcStatus.sdkStatus === "update_required"
+                          ? "bg-[#f59e0b]/15 border-[#f59e0b]/45 text-[#fbbf24]"
+                          : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {hcStatus.sdkStatus === "unavailable"
+                      ? "UNAVAILABLE"
+                      : hcStatus.sdkStatus === "update_required"
+                        ? "UPDATE NEEDED"
+                        : hcStatus.allGranted
+                          ? `CONNECTED (${hcStatus.grantedCount}/${hcStatus.requiredCount})`
+                          : hcStatus.grantedCount > 0
+                            ? `PARTIAL (${hcStatus.grantedCount}/${hcStatus.requiredCount})`
+                            : "NOT CONNECTED"}
+                  </span>
+                </div>
 
-            {nativeApk ? (
-              <div className="space-y-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {["Steps", "Weight", "Body Fat", "Sleep", "Samsung Watch Sports"].map((ds) => (
+                    <span
+                      key={ds}
+                      className="px-2 py-0.5 rounded-full bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[10px] text-[var(--text-secondary)]"
+                    >
+                      {ds}
+                    </span>
+                  ))}
+                </div>
+
+                <p className="font-mono text-[11px] text-[var(--text-secondary)] break-words">
+                  {hcSyncBusy
+                    ? "Syncing last 14 days from Health Connect..."
+                    : store.lastHcSyncAt
+                      ? `Last synced ${formatSyncTimestamp(store.lastHcSyncAt)}${
+                          store.lastHcSyncSummary ? ` - ${store.lastHcSyncSummary}` : ""
+                        }`
+                      : "Direct on-device bridge ready for last 14 days."}
+                </p>
+
+                <button
+                  type="button"
+                  disabled={hcStatus.sdkStatus === "unavailable" || hcSyncBusy}
+                  onClick={() => {
+                    haptic("tick");
+                    if (
+                      hcStatus.sdkStatus === "update_required" ||
+                      hcStatus.grantedCount === 0 ||
+                      !hcStatus.allGranted
+                    ) {
+                      requestNativeHealthConnectPermissions();
+                    } else {
+                      setHcSyncBusy(true);
+                      syncNativeHealthConnect(14);
+                    }
+                  }}
+                  className="w-full h-10 rounded-xl font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90 disabled:opacity-50"
+                  style={{
+                    backgroundColor:
+                      hcStatus.allGranted && hcStatus.sdkStatus === "available"
+                        ? "var(--sys-accent-2)"
+                        : "rgba(var(--sys-rgb), 0.16)",
+                    borderWidth: "1px",
+                    borderStyle: "solid",
+                    borderColor: "rgba(var(--sys-rgb), 0.48)",
+                    color:
+                      hcStatus.allGranted && hcStatus.sdkStatus === "available"
+                        ? "var(--sys-cta-fg, #ffffff)"
+                        : "var(--sys-accent)",
+                  }}
+                >
+                  <RefreshCw size={13} className={hcSyncBusy ? "animate-spin" : ""} />
+                  <span>
+                    {hcStatus.sdkStatus === "unavailable"
+                      ? "Health Connect Unavailable"
+                      : hcStatus.sdkStatus === "update_required"
+                        ? "Update Health Connect"
+                        : hcStatus.grantedCount === 0
+                          ? "Connect Health Connect"
+                          : !hcStatus.allGranted
+                            ? `Grant Missing (${hcStatus.grantedCount}/${hcStatus.requiredCount})`
+                            : hcSyncBusy
+                              ? "Syncing Health Connect..."
+                              : "Sync Health Connect Now"}
+                  </span>
+                </button>
+              </section>
+
+              {/* 3. ONLINE CLOUD BACKUP (GOOGLE DRIVE) */}
+              <section className="rounded-2xl sys-panel p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[#f59e0b] truncate">
+                    ONLINE CLOUD BACKUP (GOOGLE DRIVE)
+                  </h2>
+                  {sheetUrl && (
+                    <a
+                      href={sheetUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase shrink-0"
+                      style={{
+                        backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                        borderColor: "rgba(var(--sys-rgb), 0.42)",
+                        color: "var(--sys-accent)",
+                      }}
+                    >
+                      OPEN SHEET <ExternalLink size={11} />
+                    </a>
+                  )}
+                </div>
+
+                <div className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--text-secondary)]">Drive Snapshot Sync</span>
+                    <span
+                      className={`font-mono text-[10px] font-semibold ${
+                        store.webhookUrl.trim() ? "text-[#4ade80]" : "text-[#fbbf24]"
+                      }`}
+                    >
+                      {store.webhookUrl.trim() ? "ACTIVE" : "NOT CONFIGURED"}
+                    </span>
+                  </div>
+                  <p className="font-mono text-[10px] text-[var(--text-muted)]">
+                    {store.lastCloudBackupAt
+                      ? `Last backup: ${formatSyncTimestamp(store.lastCloudBackupAt)}`
+                      : "Silently backs up after workouts and Health Connect updates."}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCloudBackup}
+                    disabled={cloudBusy}
+                    className="h-9 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    style={{
+                      backgroundColor: "rgba(var(--sys-rgb), 0.12)",
+                      borderColor: "rgba(var(--sys-rgb), 0.35)",
+                      color: "var(--sys-accent)",
+                    }}
+                  >
+                    <CloudUpload size={14} />
+                    <span>Back Up Now</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCloudRestore}
+                    disabled={cloudBusy}
+                    className="h-9 rounded-xl bg-[#8b5cf6]/15 border border-[#8b5cf6]/35 text-[#c4b5fd] text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    <CloudDownload size={14} />
+                    <span>Restore Backup</span>
+                  </button>
+                </div>
+
+                <details className="rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] p-3">
+                  <summary className="cursor-pointer font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.14em] text-[var(--text-secondary)]">
+                    Advanced Cloud Endpoint
+                  </summary>
+                  <div className="mt-2.5 pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
+                    <div>
+                      <label className="block font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                        Sheet ID
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Google Sheet ID"
+                        value={store.ledgerSheetId}
+                        onChange={(e) => store.setLedgerSheetId(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] font-mono text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                        Apps Script Webhook URL
+                      </label>
+                      <input
+                        type="url"
+                        placeholder="https://script.google.com/macros/s/.../exec"
+                        value={store.webhookUrl}
+                        onChange={(e) => store.setWebhookUrl(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+                </details>
+              </section>
+
+              {/* 4. MONARCH APP & OTA UPDATES */}
+              <section className="rounded-2xl sys-panel p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2
+                    className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] flex items-center gap-1.5"
+                    style={{ color: "var(--sys-accent)" }}
+                  >
+                    <Smartphone size={14} /> MONARCH APP &amp; OTA UPDATES
+                  </h2>
+                  <span className="font-mono tabular-nums text-[10px] px-2 py-0.5 rounded-full border bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80]">
+                    NATIVE APK
+                  </span>
+                </div>
+
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
                     <div className="text-[10px] text-[var(--text-muted)] uppercase">
                       APK Version
                     </div>
                     <div className="font-mono tabular-nums font-semibold text-[var(--text-primary)] mt-0.5 truncate">
-                      v{nativeInfo?.versionName ?? "3.5.2"} ({nativeInfo?.versionCode ?? 30502})
+                      v{nativeInfo?.versionName ?? "3.6.0"} ({nativeInfo?.versionCode ?? 30600})
                     </div>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
@@ -1498,7 +1753,7 @@ export default function HunterStatusPage() {
                       className="font-mono tabular-nums font-semibold mt-0.5 truncate"
                       style={{ color: "var(--sys-accent)" }}
                     >
-                      {nativeInfo?.activeOtaVersion ?? "Embedded (v3.5.2)"}
+                      {nativeInfo?.activeOtaVersion ?? "Embedded (v3.6.0)"}
                     </div>
                   </div>
                 </div>
@@ -1534,7 +1789,7 @@ export default function HunterStatusPage() {
                     }}
                   >
                     <RefreshCw size={13} />
-                    <span>Check for Update</span>
+                    <span>Check for Updates</span>
                   </button>
                   <button
                     type="button"
@@ -1546,259 +1801,276 @@ export default function HunterStatusPage() {
                     className="h-9 rounded-xl bg-[#22c55e] hover:bg-[#16a34a] disabled:bg-[var(--surface-2)] disabled:text-[var(--text-muted)] disabled:opacity-50 text-[#051b0e] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <Download size={13} />
-                    <span>Apply &amp; Reload</span>
+                    <span>Install Ready Update</span>
                   </button>
                 </div>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                <div className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
-                  <span className="font-mono tabular-nums text-[var(--text-primary)]">
-                    Web PWA · OTA Bundle Ready (v3.5.2)
-                  </span>
-                </div>
-                <a
-                  href="https://github.com/sarafpiyush98/coach-app/releases"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full h-9 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
-                  style={{
-                    backgroundColor: "rgba(var(--sys-rgb), 0.14)",
-                    borderColor: "rgba(var(--sys-rgb), 0.42)",
-                    color: "var(--sys-accent)",
-                  }}
-                >
-                  <Download size={13} />
-                  <span>Download Android APK</span>
-                  <ExternalLink size={11} />
-                </a>
-              </div>
-            )}
-          </section>
-
-          {/* 2-WAY GOOGLE SHEET SPINE + CLOUD BACKUP + AI BRIEF */}
-          <section className="rounded-2xl sys-panel p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[#f59e0b]">
-                MONARCH_LEDGER (2-WAY SYNC &amp; BACKUP)
-              </h2>
-              {sheetUrl && (
-                <a
-                  href={sheetUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase shrink-0"
-                  style={{
-                    backgroundColor: "rgba(var(--sys-rgb), 0.14)",
-                    borderColor: "rgba(var(--sys-rgb), 0.42)",
-                    color: "var(--sys-accent)",
-                  }}
-                >
-                  OPEN SHEET <ExternalLink size={11} />
-                </a>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                    Apps Script Web App URL
-                  </label>
-                  <span className="font-mono tabular-nums text-[9px] text-[var(--text-muted)]">
-                    {store.pendingSyncDates.length > 0
-                      ? `${store.pendingSyncDates.length} day(s) queued`
-                      : store.lastSyncedAt
-                        ? `Synced ${store.lastSyncedAt.slice(11, 16)}`
-                        : "Offline-first ready"}
-                  </span>
-                </div>
-                <div className="flex gap-1.5">
-                  <input
-                    type="url"
-                    placeholder="https://script.google.com/macros/s/.../exec"
-                    value={store.webhookUrl}
-                    onChange={(e) => store.setWebhookUrl(e.target.value)}
-                    className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSyncNow}
-                    disabled={syncing}
-                    className="px-3.5 shrink-0 rounded-xl bg-[#22c55e] hover:bg-[#16a34a] font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase text-[#051b0e] inline-flex items-center gap-1 disabled:opacity-50"
+              </section>
+            </>
+          ) : (
+            <>
+              {/* WEB PWA & APK DOWNLOAD */}
+              <section className="rounded-2xl sys-panel p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2
+                    className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] flex items-center gap-1.5"
+                    style={{ color: "var(--sys-accent)" }}
                   >
-                    <RefreshCw size={12} className={syncing ? "animate-spin" : ""} /> Sync Now
-                  </button>
+                    <Smartphone size={14} /> ANDROID APK &amp; OTA UPDATES
+                  </h2>
+                  <span className="font-mono tabular-nums text-[10px] px-2 py-0.5 rounded-full border bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)]">
+                    WEB PWA
+                  </span>
                 </div>
-              </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                    Sync Secret Token
-                  </label>
-                  <input
-                    type="password"
-                    placeholder="MONARCH_SYNC_SECRET"
-                    value={store.syncToken ?? ""}
-                    onChange={(e) => store.setSyncToken(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs"
-                  />
+                <div className="space-y-2.5">
+                  <div className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
+                    <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                      Web PWA · OTA Bundle Ready (v3.6.0)
+                    </span>
+                  </div>
+                  <a
+                    href="https://github.com/sarafpiyush98/coach-app/releases"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full h-9 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                    style={{
+                      backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                      borderColor: "rgba(var(--sys-rgb), 0.42)",
+                      color: "var(--sys-accent)",
+                    }}
+                  >
+                    <Download size={13} />
+                    <span>Download Android APK</span>
+                    <ExternalLink size={11} />
+                  </a>
                 </div>
-                <div>
-                  <label className="block font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                    Sheet ID (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Google Sheet ID"
-                    value={store.ledgerSheetId}
-                    onChange={(e) => store.setLedgerSheetId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs"
-                  />
+              </section>
+
+              {/* 2-WAY GOOGLE SHEET SPINE + CLOUD BACKUP + AI BRIEF (WEB ONLY) */}
+              <section className="rounded-2xl sys-panel p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[#f59e0b]">
+                    MONARCH_LEDGER (2-WAY SYNC &amp; BACKUP)
+                  </h2>
+                  {sheetUrl && (
+                    <a
+                      href={sheetUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase shrink-0"
+                      style={{
+                        backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                        borderColor: "rgba(var(--sys-rgb), 0.42)",
+                        color: "var(--sys-accent)",
+                      }}
+                    >
+                      OPEN SHEET <ExternalLink size={11} />
+                    </a>
+                  )}
                 </div>
-              </div>
-            </div>
 
-            <button
-              type="button"
-              onClick={handleCopyAiBrief}
-              className="w-full h-9 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
-              style={{
-                backgroundColor: "rgba(var(--sys-rgb), 0.14)",
-                borderColor: "rgba(var(--sys-rgb), 0.42)",
-                color: "var(--sys-accent)",
-              }}
-            >
-              <Sparkles size={13} /> Copy 14-Day AI Coach Brief
-            </button>
-
-            {/* Full State Cloud Backup & Restore */}
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <button
-                type="button"
-                onClick={handleCloudBackup}
-                disabled={cloudBusy}
-                className="h-9 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-                style={{
-                  backgroundColor: "rgba(var(--sys-rgb), 0.12)",
-                  borderColor: "rgba(var(--sys-rgb), 0.35)",
-                  color: "var(--sys-accent)",
-                }}
-              >
-                <CloudUpload size={14} />
-                <span>Backup to Cloud</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleCloudRestore}
-                disabled={cloudBusy}
-                className="h-9 rounded-xl bg-[#8b5cf6]/15 border border-[#8b5cf6]/35 text-[#c4b5fd] text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-              >
-                <CloudDownload size={14} />
-                <span>Restore Cloud Backup</span>
-              </button>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={handleDownloadBackup}
-                className="flex-1 min-w-0 h-9 px-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1.5"
-              >
-                <Download size={13} className="shrink-0" />
-                <span className="truncate">Export JSON</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleCopyBackup}
-                className="flex-1 min-w-0 h-9 px-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1.5"
-              >
-                <Copy size={13} className="shrink-0" />
-                <span className="truncate">Copy JSON</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setImportOpen((v) => !v)}
-                className="px-3 h-9 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1 shrink-0"
-              >
-                <Upload size={13} className="shrink-0" />
-                <span>Import JSON</span>
-              </button>
-            </div>
-
-            {importOpen && (
-              <div className="space-y-2">
-                <textarea
-                  rows={3}
-                  placeholder="Paste exported Monarch JSON here..."
-                  value={importText}
-                  onChange={(e) => setImportText(e.target.value)}
-                  className="w-full p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-[11px]"
-                />
-                <button
-                  type="button"
-                  onClick={handleImport}
-                  className="w-full h-9 rounded-xl text-xs font-semibold border transition-opacity hover:opacity-90"
-                  style={{
-                    backgroundColor: "var(--sys-accent-2)",
-                    borderColor: "rgba(var(--sys-rgb), 0.55)",
-                    color: "var(--sys-cta-fg, #ffffff)",
-                  }}
-                >
-                  RESTORE STATE
-                </button>
-              </div>
-            )}
-
-            {/* Collapsible Setup Disclosures */}
-            <div className="space-y-2 pt-1">
-              <details className="rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] p-3">
-                <summary className="cursor-pointer font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.14em] text-[var(--text-secondary)]">
-                  Apps Script Setup Guide
-                </summary>
-                <div className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-[11px] space-y-1 text-[var(--text-secondary)]">
-                  <p>
-                    <strong className="text-[var(--text-primary)]">1.</strong> Paste{" "}
-                    <code style={{ color: "var(--sys-accent)" }}>MONARCH_APPS_SCRIPT.gs</code> (v8) into{" "}
-                    <code style={{ color: "var(--sys-accent)" }}>MONARCH_LEDGER</code> -&gt; Deploy Web App.
-                  </p>
-                  <p>
-                    <strong className="text-[var(--text-primary)]">2.</strong> Set Script Property{" "}
-                    <code style={{ color: "var(--sys-accent)" }}>MONARCH_SYNC_SECRET</code> and enter the same token above (plus{" "}
-                    <code style={{ color: "var(--sys-accent)" }}>?token=...</code> on HC Webhook).
-                  </p>
-                </div>
-              </details>
-
-              <details className="rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] p-3">
-                <summary className="cursor-pointer font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.14em] text-[#4ade80]">
-                  S25 Ultra Long-Press Shortcuts
-                </summary>
-                <div className="mt-2 pt-2 border-t border-[var(--border-subtle)] space-y-2">
-                  <p className="text-[11px] text-[var(--text-secondary)]">
-                    Install as Chrome WebAPK -&gt; long-press icon or launch via Samsung Modes &amp; Routines:
-                  </p>
-                  <div className="space-y-1.5">
-                    {S25_INTENTS.map((item) => (
-                      <div
-                        key={item.url}
-                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[11px] min-w-0"
+                <div className="space-y-2">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                        Apps Script Web App URL
+                      </label>
+                      <span className="font-mono tabular-nums text-[9px] text-[var(--text-muted)]">
+                        {store.pendingSyncDates.length > 0
+                          ? `${store.pendingSyncDates.length} day(s) queued`
+                          : store.lastSyncedAt
+                            ? `Synced ${store.lastSyncedAt.slice(11, 16)}`
+                            : "Offline-first ready"}
+                      </span>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="url"
+                        placeholder="https://script.google.com/macros/s/.../exec"
+                        value={store.webhookUrl}
+                        onChange={(e) => store.setWebhookUrl(e.target.value)}
+                        className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSyncNow}
+                        disabled={syncing}
+                        className="px-3.5 shrink-0 rounded-xl bg-[#22c55e] hover:bg-[#16a34a] font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase text-[#051b0e] inline-flex items-center gap-1 disabled:opacity-50"
                       >
-                        <span className="truncate">{item.label}</span>
-                        <code
-                          className="font-mono shrink-0"
-                          style={{ color: "var(--sys-accent)" }}
-                        >
-                          {item.url}
-                        </code>
-                      </div>
-                    ))}
+                        <RefreshCw size={12} className={syncing ? "animate-spin" : ""} /> Sync Now
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                        Sync Secret Token
+                      </label>
+                      <input
+                        type="password"
+                        placeholder="MONARCH_SYNC_SECRET"
+                        value={store.syncToken ?? ""}
+                        onChange={(e) => store.setSyncToken(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                        Sheet ID (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Google Sheet ID"
+                        value={store.ledgerSheetId}
+                        onChange={(e) => store.setLedgerSheetId(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs"
+                      />
+                    </div>
                   </div>
                 </div>
-              </details>
-            </div>
-          </section>
+
+                <button
+                  type="button"
+                  onClick={handleCopyAiBrief}
+                  className="w-full h-9 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                  style={{
+                    backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                    borderColor: "rgba(var(--sys-rgb), 0.42)",
+                    color: "var(--sys-accent)",
+                  }}
+                >
+                  <Sparkles size={13} /> Copy 14-Day AI Coach Brief
+                </button>
+
+                {/* Full State Cloud Backup & Restore */}
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleCloudBackup}
+                    disabled={cloudBusy}
+                    className="h-9 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    style={{
+                      backgroundColor: "rgba(var(--sys-rgb), 0.12)",
+                      borderColor: "rgba(var(--sys-rgb), 0.35)",
+                      color: "var(--sys-accent)",
+                    }}
+                  >
+                    <CloudUpload size={14} />
+                    <span>Backup to Cloud</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCloudRestore}
+                    disabled={cloudBusy}
+                    className="h-9 rounded-xl bg-[#8b5cf6]/15 border border-[#8b5cf6]/35 text-[#c4b5fd] text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    <CloudDownload size={14} />
+                    <span>Restore Cloud Backup</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDownloadBackup}
+                    className="flex-1 min-w-0 h-9 px-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1.5"
+                  >
+                    <Download size={13} className="shrink-0" />
+                    <span className="truncate">Export JSON</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyBackup}
+                    className="flex-1 min-w-0 h-9 px-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1.5"
+                  >
+                    <Copy size={13} className="shrink-0" />
+                    <span className="truncate">Copy JSON</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setImportOpen((v) => !v)}
+                    className="px-3 h-9 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1 shrink-0"
+                  >
+                    <Upload size={13} className="shrink-0" />
+                    <span>Import JSON</span>
+                  </button>
+                </div>
+
+                {importOpen && (
+                  <div className="space-y-2">
+                    <textarea
+                      rows={3}
+                      placeholder="Paste exported Monarch JSON here..."
+                      value={importText}
+                      onChange={(e) => setImportText(e.target.value)}
+                      className="w-full p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-[11px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleImport}
+                      className="w-full h-9 rounded-xl text-xs font-semibold border transition-opacity hover:opacity-90"
+                      style={{
+                        backgroundColor: "var(--sys-accent-2)",
+                        borderColor: "rgba(var(--sys-rgb), 0.55)",
+                        color: "var(--sys-cta-fg, #ffffff)",
+                      }}
+                    >
+                      RESTORE STATE
+                    </button>
+                  </div>
+                )}
+
+                {/* Collapsible Setup Disclosures */}
+                <div className="space-y-2 pt-1">
+                  <details className="rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] p-3">
+                    <summary className="cursor-pointer font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.14em] text-[var(--text-secondary)]">
+                      Apps Script Setup Guide
+                    </summary>
+                    <div className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-[11px] space-y-1 text-[var(--text-secondary)]">
+                      <p>
+                        <strong className="text-[var(--text-primary)]">1.</strong> Paste{" "}
+                        <code style={{ color: "var(--sys-accent)" }}>MONARCH_APPS_SCRIPT.gs</code> (v8) into{" "}
+                        <code style={{ color: "var(--sys-accent)" }}>MONARCH_LEDGER</code> -&gt; Deploy Web App.
+                      </p>
+                      <p>
+                        <strong className="text-[var(--text-primary)]">2.</strong> Set Script Property{" "}
+                        <code style={{ color: "var(--sys-accent)" }}>MONARCH_SYNC_SECRET</code> and enter the same token above (plus{" "}
+                        <code style={{ color: "var(--sys-accent)" }}>?token=...</code> on HC Webhook).
+                      </p>
+                    </div>
+                  </details>
+
+                  <details className="rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] p-3">
+                    <summary className="cursor-pointer font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.14em] text-[#4ade80]">
+                      S25 Ultra Long-Press Shortcuts
+                    </summary>
+                    <div className="mt-2 pt-2 border-t border-[var(--border-subtle)] space-y-2">
+                      <p className="text-[11px] text-[var(--text-secondary)]">
+                        Install as Chrome WebAPK -&gt; long-press icon or launch via Samsung Modes &amp; Routines:
+                      </p>
+                      <div className="space-y-1.5">
+                        {S25_INTENTS.map((item) => (
+                          <div
+                            key={item.url}
+                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[11px] min-w-0"
+                          >
+                            <span className="truncate">{item.label}</span>
+                            <code
+                              className="font-mono shrink-0"
+                              style={{ color: "var(--sys-accent)" }}
+                            >
+                              {item.url}
+                            </code>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </details>
+                </div>
+              </section>
+            </>
+          )}
         </div>
       )}
     </div>

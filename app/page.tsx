@@ -39,6 +39,7 @@ import {
   getPrescribedWorkout,
   getPresetsForContext,
   getTodayWeekdayKey,
+  MESOCYCLE_BLOCKS,
   normalizeGateRankInput,
   SPLITS,
   type ArenaId,
@@ -253,10 +254,12 @@ export default function CommandDeckPage() {
     ]
   );
 
+  const mesocycleBlock = store.mesocycleBlock ?? "block_1";
+
   const activeResume = useMemo(() => {
     const sess = store.activeSession;
     if (!sess || sess.date !== todayKey) return null;
-    const exercises = getPrescribedWorkout(sess.arena, sess.split, sess.gateRank);
+    const exercises = getPrescribedWorkout(sess.arena, sess.split, sess.gateRank, mesocycleBlock);
     const totalSets = exercises.reduce((acc, ex) => {
       const c = store.swappedExercises[ex.id] ? ex.swap.sets : ex.sets;
       return acc + c;
@@ -279,7 +282,7 @@ export default function CommandDeckPage() {
       elapsedRestSec: sessClock.elapsedRestSec,
       isPaused: sessClock.isPaused,
     };
-  }, [store.activeSession, store.swappedExercises, todayKey, nowMs]);
+  }, [store.activeSession, store.swappedExercises, mesocycleBlock, todayKey, nowMs]);
 
   useEffect(() => {
     if (!activeResume || activeResume.isPaused) return;
@@ -289,8 +292,8 @@ export default function CommandDeckPage() {
 
   const normGateRank = normalizeGateRankInput(store.gateRank as string);
   const prescribedPreview = useMemo(
-    () => getPrescribedWorkout(store.arena, store.split, normGateRank),
-    [store.arena, store.split, normGateRank]
+    () => getPrescribedWorkout(store.arena, store.split, normGateRank, mesocycleBlock),
+    [store.arena, store.split, normGateRank, mesocycleBlock]
   );
 
   const contextPresets = useMemo(
@@ -928,7 +931,7 @@ export default function CommandDeckPage() {
                   RECOVERY GATE · DELOAD DUE
                 </p>
                 <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  {deload.reason}
+                  {deload.reason} Rotate Block 1 &lt;-&gt; Block 2 after deload.
                 </p>
               </div>
               <button
@@ -1067,7 +1070,9 @@ export default function CommandDeckPage() {
         </div>
 
         <p className="mt-0.5 text-xs text-[var(--text-secondary)] leading-snug">
-          {activeSplitSpec.focus} · {formatArenaTitle(store.arena)} · {prescribedPreview.length} exercises
+          {activeSplitSpec.focus} · {formatArenaTitle(store.arena)}
+          {store.arena === "cg_gym" ? ` (${mesocycleBlock === "block_2" ? "B2" : "B1"})` : ""} ·{" "}
+          {prescribedPreview.length} exercises
         </p>
 
         {/* 3-Mode Training Effort Selector */}
@@ -1189,6 +1194,35 @@ export default function CommandDeckPage() {
                 })}
               </div>
             </div>
+
+            {store.arena === "cg_gym" && (
+              <div>
+                <p className="text-[11px] font-medium text-[var(--text-muted)] mb-2">
+                  Training Block (6-8 wk rotation)
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {MESOCYCLE_BLOCKS.map((blk) => {
+                    const isSelected = mesocycleBlock === blk.id;
+                    return (
+                      <button
+                        key={blk.id}
+                        onClick={() => store.setMesocycleBlock(blk.id)}
+                        className={`py-2 px-2.5 rounded-xl text-xs font-medium border flex flex-col items-start gap-0.5 text-left transition-colors ${
+                          isSelected
+                            ? "bg-[var(--surface-2)] border-[#3b6cf6] text-[var(--text-primary)]"
+                            : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        <span>{blk.shortLabel}</span>
+                        <span className="text-[10px] text-[var(--text-muted)] leading-tight">
+                          {blk.id === "block_1" ? "Strength & Squat Base" : "Angles & Unilateral"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div>
               <p className="text-[11px] font-medium text-[var(--text-muted)] mb-2">

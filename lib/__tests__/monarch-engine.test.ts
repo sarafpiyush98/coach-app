@@ -11,14 +11,17 @@ import {
   WEEKDAY_ORDER,
 } from "../monarch-catalog";
 import {
+  applyDec1BbqBackfill,
   applyNov30CleanStart,
   computeStreakAndCombo,
   computeWeeklyTraining,
   computeWorkoutClock,
   createEmptyDay,
+  DEC1_BBQ_NATION_DATE,
   EPOCH_BASELINE_KG,
   EPOCH_RESET_VERSION,
   EPOCH_START_DATE,
+  getTodayKey,
   isRealActivityDay,
   syncBossSlainIds,
   useMonarchStore,
@@ -497,5 +500,93 @@ describe("Nov 30 Clean Reset, Warm-Ups, Hebe's Macros & Cardio Tracker", () => {
     });
     expect(woRes.durationMin).toBeGreaterThanOrEqual(2);
     expect(woRes.avgRestSec).toBeGreaterThanOrEqual(74);
+  });
+});
+
+describe("Dec 1 BBQ Nation Backfill, Past-Date Logging & 2-Block CG Regimen", () => {
+  it("backfills Dec 1 BBQ Nation idempotently while preserving weight & steps and queuing sync", () => {
+    const base = useMonarchStore.getState();
+    const preBackfill = {
+      ...base,
+      backfilledDec1BbqNation: false,
+      pendingSyncDates: [],
+      days: {
+        "2026-12-01": {
+          ...createEmptyDay("2026-12-01"),
+          scaleWeightKg: 113.3,
+          samsungSteps: 6420,
+        },
+      },
+    };
+
+    const migrated = applyDec1BbqBackfill(preBackfill);
+    expect(migrated.backfilledDec1BbqNation).toBe(true);
+    expect(migrated.pendingSyncDates).toContain(DEC1_BBQ_NATION_DATE);
+
+    const dec1 = migrated.days[DEC1_BBQ_NATION_DATE];
+    expect(dec1.scaleWeightKg).toBe(113.3);
+    expect(dec1.samsungSteps).toBe(6420);
+    expect(dec1.dinnerOutMode).toBe(true);
+    expect(dec1.foods).toHaveLength(4);
+    expect(dec1.foods.reduce((s, f) => s + f.kcal, 0)).toBe(2885);
+    expect(dec1.foods.reduce((s, f) => s + f.proteinG, 0)).toBe(301);
+
+    // Strictly idempotent on repeated calls
+    const secondPass = applyDec1BbqBackfill(migrated);
+    expect(secondPass).toBe(migrated);
+    expect(secondPass.days[DEC1_BBQ_NATION_DATE].foods).toHaveLength(4);
+  });
+
+  it("logs custom and batched meals to an explicit past date without mutating today", () => {
+    const todayKey = getTodayKey();
+    useMonarchStore.setState({
+      days: { [todayKey]: createEmptyDay(todayKey) },
+      pendingSyncDates: [],
+    });
+
+    const store = useMonarchStore.getState();
+    store.logCustomFood("Past Date Chicken", 420, 48, "dinner", "2026-12-01");
+    store.logFoodBatch(
+      [
+        {
+          presetId: "whey_1x",
+          label: "1 Scoop Whey",
+          kcal: 120,
+          proteinG: 25,
+          multiplier: 1,
+        },
+      ],
+      "seal",
+      "2026-12-01"
+    );
+
+    const next = useMonarchStore.getState();
+    expect(next.days[todayKey]?.foods ?? []).toHaveLength(0);
+    expect(next.days["2026-12-01"]?.foods).toHaveLength(2);
+    expect(next.pendingSyncDates).toContain("2026-12-01");
+  });
+
+  it("includes Squats, Sumo Squats, Bench Dips, Deficit Push-Ups & Bench Hip Thrusts in Block 1 and rotates Block 2 cleanly", () => {
+    const b1UpperA = getPrescribedWorkout("cg_gym", "upper_a", "regular", "block_1");
+    const b1LowerA = getPrescribedWorkout("cg_gym", "lower_a", "regular", "block_1");
+    const b1UpperB = getPrescribedWorkout("cg_gym", "upper_b", "regular", "block_1");
+    const b1LowerB = getPrescribedWorkout("cg_gym", "lower_b", "regular", "block_1");
+
+    expect(b1UpperA.some((e) => e.id === "cg_bench_dips")).toBe(true);
+    expect(b1LowerA.some((e) => e.id === "cg_goblet_squat")).toBe(true);
+    expect(b1UpperB.some((e) => e.id === "cg_pushups_deficit")).toBe(true);
+    expect(b1LowerB.some((e) => e.id === "cg_sumo_squat")).toBe(true);
+    expect(b1LowerB.some((e) => e.id === "cg_bench_hip_thrust")).toBe(true);
+
+    const allBlock1 = [...b1UpperA, ...b1LowerA, ...b1UpperB, ...b1LowerB];
+    expect(allBlock1.some((e) => /reverse lunge/i.test(e.name))).toBe(false);
+
+    const b2UpperA = getPrescribedWorkout("cg_gym", "upper_a", "regular", "block_2");
+    const b2LowerA = getPrescribedWorkout("cg_gym", "lower_a", "regular", "block_2");
+    const b2LowerB = getPrescribedWorkout("cg_gym", "lower_b", "regular", "block_2");
+    expect(b2UpperA.some((e) => e.id === "cg_b2_bb_row")).toBe(true);
+    expect(b2UpperA.some((e) => e.id === "cg_b2_preacher")).toBe(true);
+    expect(b2LowerA.some((e) => e.id === "cg_b2_bss")).toBe(true);
+    expect(b2LowerB.some((e) => e.id === "cg_b2_farmer")).toBe(true);
   });
 });

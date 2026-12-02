@@ -22,10 +22,12 @@ import {
 import {
   computeWeeklyAvgKcal,
   createEmptyDay,
+  EPOCH_START_DATE,
   getDailyTotals,
   useMonarchStore,
 } from "@/lib/monarch-store";
 import { useTodayKey } from "@/lib/use-today-key";
+import { shiftDateKey } from "@/lib/weight-engine";
 import { playQuestComplete, playShadowArise, playSystemPing } from "@/lib/sounds";
 
 type FuelTab = "for_you" | "all" | "saved" | "new";
@@ -105,13 +107,18 @@ function FuelSheetBody({
   const addToast = useToastStore((s) => s.add);
 
   const todayKey = useTodayKey();
-  const today = store.days[todayKey] ?? createEmptyDay(todayKey);
-  const totals = getDailyTotals(today, store.kcalTarget, store.proteinTargetG);
+  const yesterdayKey = shiftDateKey(todayKey, -1);
+  const canPickYesterday = yesterdayKey >= EPOCH_START_DATE;
+  const [targetDateKey, setTargetDateKey] = useState<string>(todayKey);
+  const isBackfill = targetDateKey !== todayKey;
+
+  const targetDay = store.days[targetDateKey] ?? createEmptyDay(targetDateKey);
+  const totals = getDailyTotals(targetDay, store.kcalTarget, store.proteinTargetG);
   const weeklyAvgKcal = useMemo(() => computeWeeklyAvgKcal(store.days), [store.days]);
 
   const [tab, setTab] = useState<FuelTab>(initialTab);
   const [slot, setSlot] = useState<MealSlot>(() =>
-    defaultSlotForClock(today.dinnerOutMode)
+    defaultSlotForClock(targetDay.dinnerOutMode)
   );
   const [query, setQuery] = useState("");
   const [plate, setPlate] = useState<PlateItem[]>([]);
@@ -258,11 +265,12 @@ function FuelSheetBody({
 
   function handleLogPlate() {
     if (plate.length === 0) return;
-    const res = store.logFoodBatch(plate, slot);
+    const res = store.logFoodBatch(plate, slot, targetDateKey);
+    const dateSuffix = isBackfill ? ` on ${targetDateKey}` : "";
     if (res.hasAbsRaid) {
       playShadowArise();
       addToast({
-        title: "AB's LUNCH RAID LOGGED (+75 XP RAID)",
+        title: `RAID LOGGED${isBackfill ? ` (${targetDateKey})` : ""} (+75 XP RAID)`,
         message: "OMAD window auto-sealed cleanly.",
         variant: "warning",
       });
@@ -271,8 +279,8 @@ function FuelSheetBody({
       addToast({
         title:
           res.count === 1
-            ? `${plate[0].label.toUpperCase()} LOGGED`
-            : `${res.count} DISHES LOGGED (${slot.toUpperCase()})`,
+            ? `${plate[0].label.toUpperCase()} LOGGED${dateSuffix.toUpperCase()}`
+            : `${res.count} DISHES LOGGED (${slot.toUpperCase()}${dateSuffix})`,
         message: `+${res.totalProteinG}g P · +${res.totalKcal} kcal · +${res.xpAwarded} XP`,
         variant: "success",
         duration: 2500,
@@ -338,9 +346,16 @@ function FuelSheetBody({
               <h3 className="text-base font-semibold text-[var(--text-primary)]">
                 Log meal &amp; build plate
               </h3>
-              <p className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
-                Left today: {remainingProtein}g P · {remainingKcal} kcal
-                {weeklyAvgKcal !== null ? ` · 7d avg ${weeklyAvgKcal}` : ""}
+              <p
+                className={`text-[11px] font-mono tabular-nums ${
+                  isBackfill ? "text-[#93c5fd]" : "text-[var(--text-muted)]"
+                }`}
+              >
+                {isBackfill
+                  ? `Backfilling ${targetDateKey} · Logged: ${totals.proteinG}g P · ${totals.kcal} kcal`
+                  : `Left today: ${remainingProtein}g P · ${remainingKcal} kcal${
+                      weeklyAvgKcal !== null ? ` · 7d avg ${weeklyAvgKcal}` : ""
+                    }`}
               </p>
             </div>
             <button
@@ -350,6 +365,47 @@ function FuelSheetBody({
             >
               <X size={16} />
             </button>
+          </div>
+
+          {/* Target Date Switcher (Today | Yesterday | Custom Date) */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setTargetDateKey(todayKey)}
+              className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                targetDateKey === todayKey
+                  ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd]"
+                  : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              disabled={!canPickYesterday}
+              onClick={() => setTargetDateKey(yesterdayKey)}
+              className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors disabled:opacity-40 ${
+                targetDateKey === yesterdayKey
+                  ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd]"
+                  : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              Yesterday
+            </button>
+            <input
+              type="date"
+              aria-label="Log meal date"
+              min={EPOCH_START_DATE}
+              max={todayKey}
+              value={targetDateKey}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v && v >= EPOCH_START_DATE && v <= todayKey) {
+                  setTargetDateKey(v);
+                }
+              }}
+              className="ml-auto h-7 px-2 rounded-lg bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-secondary)] focus:outline-none focus:border-[var(--border-accent)]"
+            />
           </div>
 
           {/* Slot Selector */}
@@ -424,7 +480,7 @@ function FuelSheetBody({
               </div>
               {(tab === "for_you" || tab === "all") && (
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                  {["Hebe's", "Whey", "Egg", "Tandoori"].map((chip) => {
+                  {["Hebe's", "BBQ", "Whey", "Egg", "Tandoori"].map((chip) => {
                     const active = query.toLowerCase() === chip.toLowerCase();
                     return (
                       <button
@@ -449,6 +505,44 @@ function FuelSheetBody({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto px-5 py-3.5 space-y-2.5">
+          {isBackfill && targetDay.foods.length > 0 && (
+            <div className="p-3 rounded-xl bg-[var(--surface-0)] border border-[#3b6cf6]/35 space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-mono">
+                <span className="font-semibold text-[#93c5fd]">
+                  Logged on {targetDateKey}
+                </span>
+                <span className="text-[var(--text-secondary)]">
+                  {totals.proteinG}g P · {totals.kcal} kcal
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {targetDay.foods.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="flex items-center justify-between gap-2 text-xs py-1 px-2 rounded-lg bg-[var(--surface-1)]"
+                  >
+                    <span className="truncate text-[var(--text-primary)]">
+                      {entry.label}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0 font-mono text-[11px]">
+                      <span className="text-[var(--text-secondary)]">
+                        {entry.proteinG}P · {entry.kcal}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => store.removeFoodEntry(targetDateKey, entry.id)}
+                        className="text-[var(--text-muted)] hover:text-[#ef4444]"
+                        aria-label={`Remove ${entry.label}`}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {(tab === "for_you" || tab === "all") &&
             (tab === "for_you" ? filteredForYou : allSortedPresets).map((preset) => {
               const key = `preset:${preset.id}`;

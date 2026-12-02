@@ -76,6 +76,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   const split = useMonarchStore((s) => s.split);
   const arena = useMonarchStore((s) => s.arena);
   const gateRank = useMonarchStore((s) => s.gateRank);
+  const mesocycleBlock = useMonarchStore((s) => s.mesocycleBlock ?? "block_1");
   const benchBest = useMonarchStore((s) => s.benchBest);
   const exerciseLogs = useMonarchStore((s) => s.exerciseLogs);
   const swappedExercises = useMonarchStore((s) => s.swappedExercises);
@@ -102,8 +103,8 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   const normRank = normalizeGateRankInput(gateRank as string);
 
   const exercises = useMemo(
-    () => getPrescribedWorkout(arena, split, normRank),
-    [arena, split, normRank]
+    () => getPrescribedWorkout(arena, split, normRank, mesocycleBlock),
+    [arena, split, normRank, mesocycleBlock]
   );
   const warmupDrills = useMemo(() => getSplitWarmupRoutine(split), [split]);
 
@@ -521,6 +522,11 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
             <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)] truncate">
               {formatSplitHeading(split)}
             </h2>
+            {arena === "cg_gym" && (
+              <span className="px-1.5 py-0.5 rounded bg-[#3b6cf6]/15 border border-[#3b6cf6]/35 font-mono text-[10px] font-semibold text-[#93c5fd] shrink-0">
+                {mesocycleBlock === "block_2" ? "B2" : "B1"}
+              </span>
+            )}
             {wakeActive && (
               <span
                 className="w-1.5 h-1.5 rounded-full bg-[#22c55e] shrink-0"

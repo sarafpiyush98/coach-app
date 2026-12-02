@@ -16,6 +16,7 @@ import {
   type DayMealPlan,
   type GateRankId,
   type MealSlot,
+  type MesocycleBlockId,
   type SplitId,
   type WeekdayKey,
 } from "./monarch-catalog";
@@ -282,10 +283,12 @@ export interface ActiveWorkoutSession {
 
 export interface MonarchPersistedState {
   epochResetVersion?: string;
+  backfilledDec1BbqNation?: boolean;
   context: ContextId;
   split: SplitId;
   arena: ArenaId;
   gateRank: GateRankId;
+  mesocycleBlock?: MesocycleBlockId;
   lowMana: boolean;
   debloatMode: boolean;
   legacyXp: number;
@@ -334,12 +337,14 @@ export interface MonarchActions {
   hasHydrated: boolean;
   setHasHydrated: (v: boolean) => void;
   applyCleanEpochIfNeeded: () => void;
+  applyMigrationsIfNeeded: () => void;
   dismissCoachBanner: () => void;
   setContext: (c: ContextId) => void;
   maybeAutoDetectContext: () => void;
   setSplit: (s: SplitId) => void;
   setArena: (a: ArenaId) => void;
   setGateRank: (g: GateRankId) => void;
+  setMesocycleBlock: (b: MesocycleBlockId) => void;
   toggleLowMana: () => void;
   toggleDebloat: () => void;
   toggleExerciseSwap: (exerciseId: string) => void;
@@ -405,12 +410,23 @@ export interface MonarchActions {
     avgRestSec: number | null;
   };
   logQuickMovement: (kind: MovementKind) => { xpAwarded: number; verticalGainM: number };
-  logFoodPreset: (presetId: string, multiplier?: number, slot?: MealSlot) => {
+  logFoodPreset: (
+    presetId: string,
+    multiplier?: number,
+    slot?: MealSlot,
+    targetDateKey?: string
+  ) => {
     xpAwarded: number;
     isAbsRaid: boolean;
     label: string;
   };
-  logCustomFood: (label: string, kcal: number, proteinG: number, slot?: MealSlot) => { xpAwarded: number };
+  logCustomFood: (
+    label: string,
+    kcal: number,
+    proteinG: number,
+    slot?: MealSlot,
+    targetDateKey?: string
+  ) => { xpAwarded: number };
   logFoodBatch: (
     items: Array<{
       presetId?: string;
@@ -423,7 +439,8 @@ export interface MonarchActions {
       isAbsRaid?: boolean;
       isSeal?: boolean;
     }>,
-    slot?: MealSlot
+    slot?: MealSlot,
+    targetDateKey?: string
   ) => {
     xpAwarded: number;
     count: number;
@@ -548,6 +565,26 @@ export function computeWorkoutClock(
 
 export function getTodayKey(date: Date = new Date()): string {
   return localDateKey(date);
+}
+
+export function resolveTargetDateKey(targetDateKey?: string, today: Date = new Date()): string {
+  const todayKey = getTodayKey(today);
+  if (
+    targetDateKey &&
+    /^\d{4}-\d{2}-\d{2}$/.test(targetDateKey) &&
+    targetDateKey >= EPOCH_START_DATE &&
+    targetDateKey <= todayKey
+  ) {
+    return targetDateKey;
+  }
+  return todayKey;
+}
+
+function makeTimeIsoForDate(dateKey: string, today: Date = new Date()): string {
+  if (dateKey === getTodayKey(today)) {
+    return new Date().toISOString();
+  }
+  return `${dateKey}T20:30:00+05:30`;
 }
 
 export function createEmptyDay(date: string): DayRecord {
@@ -1204,10 +1241,12 @@ export const MOVEMENT_PRESETS: Record<
 
 const INITIAL_PERSISTED_STATE: MonarchPersistedState = {
   epochResetVersion: EPOCH_RESET_VERSION,
+  backfilledDec1BbqNation: false,
   context: "cg_home",
   split: "upper_a",
   arena: "cg_gym",
   gateRank: "regular",
+  mesocycleBlock: "block_1",
   lowMana: false,
   debloatMode: false,
   legacyXp: 0,
@@ -1360,6 +1399,90 @@ export function applyNov30CleanStart(state: MonarchPersistedState): MonarchPersi
   };
 }
 
+export const DEC1_BBQ_NATION_DATE = "2026-12-01";
+
+export function applyDec1BbqBackfill(state: MonarchPersistedState): MonarchPersistedState {
+  if (state.backfilledDec1BbqNation) {
+    return state;
+  }
+
+  const existingDay = state.days?.[DEC1_BBQ_NATION_DATE] ?? createEmptyDay(DEC1_BBQ_NATION_DATE);
+  const existingFoods = existingDay.foods ?? [];
+  const alreadyLogged = existingFoods.some(
+    (f) => f.id.startsWith("fd_dec1_bbq") || /bbq nation|barbeque nation/i.test(f.label)
+  );
+  if (alreadyLogged) {
+    return {
+      ...state,
+      backfilledDec1BbqNation: true,
+    };
+  }
+
+  const dec1Entries: FoodLogEntry[] = [
+    {
+      id: "fd_dec1_bbq_skewers",
+      timeIso: "2026-12-01T20:30:00+05:30",
+      label: "BBQ Nation Live Grill (~25 Skewers: Chicken/Fish/Prawns)",
+      spot: "Barbeque Nation",
+      kcal: 2125,
+      proteinG: 275,
+      multiplier: 1,
+      slot: "dinner",
+    },
+    {
+      id: "fd_dec1_bbq_seekh",
+      timeIso: "2026-12-01T20:35:00+05:30",
+      label: "BBQ Nation Seekh Kebab Slices (Partial)",
+      spot: "Barbeque Nation",
+      kcal: 180,
+      proteinG: 17,
+      multiplier: 1,
+      slot: "dinner",
+    },
+    {
+      id: "fd_dec1_bbq_sides",
+      timeIso: "2026-12-01T20:40:00+05:30",
+      label: "BBQ Nation Crispy Corn + 2-3 Cajun Potato Bites",
+      spot: "Barbeque Nation",
+      kcal: 260,
+      proteinG: 4,
+      multiplier: 1,
+      slot: "dinner",
+    },
+    {
+      id: "fd_dec1_bbq_paan",
+      timeIso: "2026-12-01T21:00:00+05:30",
+      label: "BBQ Nation Paan Ice Cream (2 Scoops)",
+      spot: "Barbeque Nation",
+      kcal: 320,
+      proteinG: 5,
+      multiplier: 1,
+      slot: "dinner",
+    },
+  ];
+
+  const updatedDays: Record<string, DayRecord> = {
+    ...(state.days ?? {}),
+    [DEC1_BBQ_NATION_DATE]: {
+      ...existingDay,
+      dinnerOutMode: true,
+      dinnerSkipped: false,
+      foods: [...existingFoods, ...dec1Entries],
+    },
+  };
+  const streak = computeStreakAndCombo(updatedDays);
+
+  return {
+    ...state,
+    backfilledDec1BbqNation: true,
+    bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
+    bestFastingStreak: Math.max(state.bestFastingStreak ?? 0, streak.fastingStreak),
+    bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
+    pendingSyncDates: enqueuePending(state.pendingSyncDates ?? [], DEC1_BBQ_NATION_DATE),
+    days: updatedDays,
+  };
+}
+
 function reconcileWeightAndRecords(
   state: Pick<MonarchPersistedState, "days" | "bestWeightEma" | "slainBossIds" | "bestActiveStreak" | "bestFastingStreak" | "bestCombo" | "rawWeight" | "weightEma">
 ) {
@@ -1483,6 +1606,9 @@ export const useMonarchStore = create<MonarchStore>()(
       applyCleanEpochIfNeeded: () =>
         set((s) => applyNov30CleanStart(s)),
 
+      applyMigrationsIfNeeded: () =>
+        set((s) => applyDec1BbqBackfill(applyNov30CleanStart(s))),
+
       dismissCoachBanner: () =>
         set((s) => ({
           dismissedBannerText: s.coachBanner || s.dismissedBannerText || "",
@@ -1526,6 +1652,8 @@ export const useMonarchStore = create<MonarchStore>()(
           gateRank,
           lowMana: gateRank === "low_mana_rir2",
         }),
+
+      setMesocycleBlock: (mesocycleBlock) => set({ mesocycleBlock }),
 
       toggleLowMana: () =>
         set((s) => {
@@ -2109,7 +2237,7 @@ export const useMonarchStore = create<MonarchStore>()(
         return { xpAwarded, verticalGainM: spec.verticalGainM };
       },
 
-      logFoodPreset: (presetId, multiplier = 1, slot) => {
+      logFoodPreset: (presetId, multiplier = 1, slot, targetDateKey) => {
         const state = get();
         const resolvedId = presetId === "am_eggs_whey" ? "eggs_4_whole" : presetId;
         const preset = FOOD_PRESETS.find((f) => f.id === resolvedId);
@@ -2117,7 +2245,7 @@ export const useMonarchStore = create<MonarchStore>()(
         if (!preset && !saved) {
           return { xpAwarded: 0, isAbsRaid: false, label: "Unknown" };
         }
-        const key = getTodayKey();
+        const key = resolveTargetDateKey(targetDateKey);
         const existing = state.days[key] ?? createEmptyDay(key);
 
         const baseLabel = preset ? preset.shortLabel : saved!.label;
@@ -2130,7 +2258,7 @@ export const useMonarchStore = create<MonarchStore>()(
         const entry: FoodLogEntry = {
           id: makeId("fd"),
           presetId: preset ? preset.id : saved!.id,
-          timeIso: new Date().toISOString(),
+          timeIso: makeTimeIsoForDate(key),
           label: multiplier === 1 ? baseLabel : `${baseLabel} (${multiplier}x)`,
           kcal: Math.round(baseKcal * multiplier),
           proteinG: Math.round(baseProtein * multiplier),
@@ -2187,14 +2315,14 @@ export const useMonarchStore = create<MonarchStore>()(
         return { xpAwarded, isAbsRaid, label: entry.label };
       },
 
-      logCustomFood: (label, kcal, proteinG, slot) => {
-        const key = getTodayKey();
+      logCustomFood: (label, kcal, proteinG, slot, targetDateKey) => {
+        const key = resolveTargetDateKey(targetDateKey);
         const state = get();
         const existing = state.days[key] ?? createEmptyDay(key);
         const xpAwarded = applyMonarchXpBonus(15, state);
         const entry: FoodLogEntry = {
           id: makeId("fd"),
-          timeIso: new Date().toISOString(),
+          timeIso: makeTimeIsoForDate(key),
           label: label.trim() || "Custom Meal",
           kcal: Math.max(0, Math.round(kcal)),
           proteinG: Math.max(0, Math.round(proteinG)),
@@ -2216,14 +2344,14 @@ export const useMonarchStore = create<MonarchStore>()(
         return { xpAwarded };
       },
 
-      logFoodBatch: (items, slot) => {
+      logFoodBatch: (items, slot, targetDateKey) => {
         if (!items.length) {
           return { xpAwarded: 0, count: 0, totalKcal: 0, totalProteinG: 0, hasAbsRaid: false };
         }
-        const key = getTodayKey();
+        const key = resolveTargetDateKey(targetDateKey);
         const state = get();
         const existing = state.days[key] ?? createEmptyDay(key);
-        const nowIso = new Date().toISOString();
+        const entryTimeIso = makeTimeIsoForDate(key);
 
         const entries: FoodLogEntry[] = items.map((item) => {
           const mult = Math.max(0.25, item.multiplier || 1);
@@ -2231,7 +2359,7 @@ export const useMonarchStore = create<MonarchStore>()(
           return {
             id: makeId("fd"),
             presetId: item.presetId ?? item.savedFoodId,
-            timeIso: nowIso,
+            timeIso: entryTimeIso,
             label: cleanLabel,
             kcal: Math.max(0, Math.round(item.kcal * mult)),
             proteinG: Math.max(0, Math.round(item.proteinG * mult)),
@@ -3048,10 +3176,12 @@ export const useMonarchStore = create<MonarchStore>()(
         const s = get();
         const snapshot: MonarchPersistedState = {
           epochResetVersion: s.epochResetVersion ?? EPOCH_RESET_VERSION,
+          backfilledDec1BbqNation: Boolean(s.backfilledDec1BbqNation),
           context: s.context,
           split: s.split,
           arena: s.arena,
           gateRank: s.gateRank,
+          mesocycleBlock: s.mesocycleBlock ?? "block_1",
           lowMana: s.lowMana,
           debloatMode: s.debloatMode,
           legacyXp: s.legacyXp,
@@ -3109,6 +3239,7 @@ export const useMonarchStore = create<MonarchStore>()(
             ...parsed,
             split: normalizeSplitId(parsed.split as unknown as string),
             gateRank: normalizeGateRankId(parsed.gateRank as unknown as string),
+            mesocycleBlock: parsed.mesocycleBlock === "block_2" ? "block_2" : "block_1",
             exerciseLogs: parsed.exerciseLogs ?? INITIAL_PERSISTED_STATE.exerciseLogs,
             savedFoods: Array.isArray(parsed.savedFoods)
               ? parsed.savedFoods
@@ -3139,7 +3270,7 @@ export const useMonarchStore = create<MonarchStore>()(
                 ? parsed.proteinTargetG
                 : 165,
           };
-          const cleaned = applyNov30CleanStart(combined);
+          const cleaned = applyDec1BbqBackfill(applyNov30CleanStart(combined));
           const reconciled = reconcileWeightAndRecords(cleaned);
           set({
             ...cleaned,
@@ -3159,7 +3290,7 @@ export const useMonarchStore = create<MonarchStore>()(
       storage: createJSONStorage(() => monarchIdbStorage),
       onRehydrateStorage: () => (state) => {
         if (state) {
-          state.applyCleanEpochIfNeeded();
+          state.applyMigrationsIfNeeded();
           // Never wipe an existing user-configured webhookUrl or sheetId
           if (!state.webhookUrl?.trim() && DEFAULT_WEBHOOK_URL.trim()) {
             state.setWebhookUrl(DEFAULT_WEBHOOK_URL.trim());
@@ -3198,10 +3329,12 @@ export const useMonarchStore = create<MonarchStore>()(
       },
       partialize: (state): MonarchPersistedState => ({
         epochResetVersion: state.epochResetVersion ?? EPOCH_RESET_VERSION,
+        backfilledDec1BbqNation: Boolean(state.backfilledDec1BbqNation),
         context: state.context,
         split: state.split,
         arena: state.arena,
         gateRank: state.gateRank,
+        mesocycleBlock: state.mesocycleBlock ?? "block_1",
         lowMana: state.lowMana,
         debloatMode: state.debloatMode,
         legacyXp: state.legacyXp,

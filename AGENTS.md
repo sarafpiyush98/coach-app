@@ -62,6 +62,10 @@ This project uses Next.js 16 (`next: 16.2.1`, React 19.2, Tailwind v4) with brea
 - `.github/workflows/build-apk.yml` - CI workflow triggered on `workflow_dispatch` or `v*-apk` tags that builds the static OTA bundle, compiles `Monarch-Android.apk` via Gradle 8.11.1, and attaches it to GitHub Releases.
 - `../scripts/MONARCH_APPS_SCRIPT.gs` - Google Apps Script 2-way bridge for `MONARCH_LEDGER` (Health Connect webhook, sheet sync, and cloud backup/restore).
 
+## 4. Adversarial Audit Protocol & Prioritized Backlog
+- **`ADVERSARIAL_AUDIT_PROTOCOL.md`** - Reusable red-team auditor specification (`monarch-adversarial-auditor`, 6 audit lenses, zero-sycophancy verification rules, and `412x915` mobile screenshot gate). Re-run after every major release.
+- **`BACKLOG.md`** - Verified, deduplicated P0-P3 issues & sprint roadmap maintained from adversarial audits (`v3.3.3` hotfixes -> `v3.4` UX & theme cohesion -> `v3.5` amplify RPG loop & cut dead weight).
+
 ## 3. Hard Engineering & Craft Guardrails
 
 1. **Non-Breaking Persisted State**: NEVER make breaking changes to `MonarchPersistedState` or `DayRecord` in `lib/store/types.ts`. All newly added fields MUST be optional (`field?: T`) and read defensively with `??` defaults so existing IndexedDB/JSON backups hydrate cleanly.

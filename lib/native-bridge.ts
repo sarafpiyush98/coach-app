@@ -8,6 +8,7 @@ export interface NativeAppInfo {
 export type NativeHealthConnectSdkStatus =
   | "available"
   | "update_required"
+  | "apk_update_required"
   | "unavailable";
 
 export interface NativeHealthConnectStatus {
@@ -96,11 +97,11 @@ export function parseNativeAppInfo(raw: string): NativeAppInfo | null {
       versionName:
         typeof parsed.versionName === "string" && parsed.versionName.trim()
           ? parsed.versionName.trim()
-          : "3.6.0",
+          : "3.6.1",
       versionCode:
         typeof parsed.versionCode === "number" && Number.isFinite(parsed.versionCode)
           ? parsed.versionCode
-          : 30600,
+          : 30601,
       activeOtaVersion:
         typeof parsed.activeOtaVersion === "string" && parsed.activeOtaVersion.trim()
           ? parsed.activeOtaVersion.trim()
@@ -217,12 +218,20 @@ const DEFAULT_HEALTH_CONNECT_STATUS: NativeHealthConnectStatus = {
   requiredCount: 5,
 };
 
+const APK_UPDATE_REQUIRED_STATUS: NativeHealthConnectStatus = {
+  sdkStatus: "apk_update_required",
+  available: false,
+  allGranted: false,
+  grantedCount: 0,
+  requiredCount: 5,
+};
+
 export function getRawNativeHealthConnectStatus(): string {
-  if (
-    typeof window === "undefined" ||
-    !window.MonarchNative?.getHealthConnectStatus
-  ) {
+  if (typeof window === "undefined" || !window.MonarchNative) {
     return "";
+  }
+  if (typeof window.MonarchNative.getHealthConnectStatus !== "function") {
+    return JSON.stringify(APK_UPDATE_REQUIRED_STATUS);
   }
   try {
     const raw = window.MonarchNative.getHealthConnectStatus();
@@ -241,6 +250,7 @@ export function parseNativeHealthConnectStatus(
     const sdkStatus: NativeHealthConnectSdkStatus =
       parsed.sdkStatus === "available" ||
       parsed.sdkStatus === "update_required" ||
+      parsed.sdkStatus === "apk_update_required" ||
       parsed.sdkStatus === "unavailable"
         ? parsed.sdkStatus
         : "unavailable";

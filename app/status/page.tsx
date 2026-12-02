@@ -1536,193 +1536,133 @@ export default function HunterStatusPage() {
                     className={`font-mono tabular-nums text-[10px] px-2 py-0.5 rounded-full border shrink-0 ${
                       hcStatus.allGranted
                         ? "bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80]"
-                        : hcStatus.grantedCount > 0 || hcStatus.sdkStatus === "update_required"
+                        : hcStatus.grantedCount > 0 ||
+                            hcStatus.sdkStatus === "update_required" ||
+                            hcStatus.sdkStatus === "apk_update_required"
                           ? "bg-[#f59e0b]/15 border-[#f59e0b]/45 text-[#fbbf24]"
                           : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
                     }`}
                   >
-                    {hcStatus.sdkStatus === "unavailable"
-                      ? "UNAVAILABLE"
-                      : hcStatus.sdkStatus === "update_required"
-                        ? "UPDATE NEEDED"
-                        : hcStatus.allGranted
-                          ? `CONNECTED (${hcStatus.grantedCount}/${hcStatus.requiredCount})`
-                          : hcStatus.grantedCount > 0
-                            ? `PARTIAL (${hcStatus.grantedCount}/${hcStatus.requiredCount})`
-                            : "NOT CONNECTED"}
+                    {hcStatus.sdkStatus === "apk_update_required"
+                      ? "INSTALL APK v3.6+"
+                      : hcStatus.sdkStatus === "unavailable"
+                        ? "UNAVAILABLE"
+                        : hcStatus.sdkStatus === "update_required"
+                          ? "UPDATE NEEDED"
+                          : hcStatus.allGranted
+                            ? `CONNECTED (${hcStatus.grantedCount}/${hcStatus.requiredCount})`
+                            : hcStatus.grantedCount > 0
+                              ? `PARTIAL (${hcStatus.grantedCount}/${hcStatus.requiredCount})`
+                              : "NOT CONNECTED"}
                   </span>
                 </div>
 
-                <div className="flex flex-wrap gap-1.5">
-                  {["Steps", "Weight", "Body Fat", "Sleep", "Samsung Watch Sports"].map((ds) => (
-                    <span
-                      key={ds}
-                      className="px-2 py-0.5 rounded-full bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[10px] text-[var(--text-secondary)]"
-                    >
-                      {ds}
-                    </span>
-                  ))}
-                </div>
-
-                <p className="font-mono text-[11px] text-[var(--text-secondary)] break-words">
-                  {hcSyncBusy
-                    ? "Syncing last 14 days from Health Connect..."
-                    : store.lastHcSyncAt
-                      ? `Last synced ${formatSyncTimestamp(store.lastHcSyncAt)}${
-                          store.lastHcSyncSummary ? ` - ${store.lastHcSyncSummary}` : ""
-                        }`
-                      : "Direct on-device bridge ready for last 14 days."}
-                </p>
-
-                <button
-                  type="button"
-                  disabled={hcStatus.sdkStatus === "unavailable" || hcSyncBusy}
-                  onClick={() => {
-                    haptic("tick");
-                    if (
-                      hcStatus.sdkStatus === "update_required" ||
-                      hcStatus.grantedCount === 0 ||
-                      !hcStatus.allGranted
-                    ) {
-                      requestNativeHealthConnectPermissions();
-                    } else {
-                      setHcSyncBusy(true);
-                      syncNativeHealthConnect(14);
-                    }
-                  }}
-                  className="w-full h-10 rounded-xl font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90 disabled:opacity-50"
-                  style={{
-                    backgroundColor:
-                      hcStatus.allGranted && hcStatus.sdkStatus === "available"
-                        ? "var(--sys-accent-2)"
-                        : "rgba(var(--sys-rgb), 0.16)",
-                    borderWidth: "1px",
-                    borderStyle: "solid",
-                    borderColor: "rgba(var(--sys-rgb), 0.48)",
-                    color:
-                      hcStatus.allGranted && hcStatus.sdkStatus === "available"
-                        ? "var(--sys-cta-fg, #ffffff)"
-                        : "var(--sys-accent)",
-                  }}
-                >
-                  <RefreshCw size={13} className={hcSyncBusy ? "animate-spin" : ""} />
-                  <span>
-                    {hcStatus.sdkStatus === "unavailable"
-                      ? "Health Connect Unavailable"
-                      : hcStatus.sdkStatus === "update_required"
-                        ? "Update Health Connect"
-                        : hcStatus.grantedCount === 0
-                          ? "Connect Health Connect"
-                          : !hcStatus.allGranted
-                            ? `Grant Missing (${hcStatus.grantedCount}/${hcStatus.requiredCount})`
-                            : hcSyncBusy
-                              ? "Syncing Health Connect..."
-                              : "Sync Health Connect Now"}
-                  </span>
-                </button>
-              </section>
-
-              {/* 3. ONLINE CLOUD BACKUP (GOOGLE DRIVE) */}
-              <section className="rounded-2xl sys-panel p-5 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[#f59e0b] truncate">
-                    ONLINE CLOUD BACKUP (GOOGLE DRIVE)
-                  </h2>
-                  {sheetUrl && (
-                    <a
-                      href={sheetUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase shrink-0"
+                {hcStatus.sdkStatus === "apk_update_required" ? (
+                  <p className="font-mono text-[11px] text-[#fbbf24] leading-relaxed break-words">
+                    OTA updated the UI, but direct Health Connect requires installing
+                    Monarch-v3.6.1.apk once (your current APK shell is v
+                    {nativeInfo?.versionName ?? "3.5.x"}).
+                  </p>
+                ) : hcStatus.allGranted && hcStatus.sdkStatus === "available" ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="font-mono text-[11px] text-[var(--text-secondary)] min-w-0 truncate">
+                      {hcSyncBusy
+                        ? "Syncing last 14 days..."
+                        : store.lastHcSyncAt
+                          ? `Last synced ${formatSyncTimestamp(store.lastHcSyncAt)}`
+                          : "Steps, weight, BF%, sleep & sports active"}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={hcSyncBusy}
+                      onClick={() => {
+                        haptic("tick");
+                        setHcSyncBusy(true);
+                        syncNativeHealthConnect(14);
+                      }}
+                      className="h-8 px-3 rounded-xl font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1.5 shrink-0 transition-opacity hover:opacity-90 disabled:opacity-50"
                       style={{
-                        backgroundColor: "rgba(var(--sys-rgb), 0.14)",
-                        borderColor: "rgba(var(--sys-rgb), 0.42)",
+                        backgroundColor: "var(--sys-accent-2)",
+                        borderWidth: "1px",
+                        borderStyle: "solid",
+                        borderColor: "rgba(var(--sys-rgb), 0.48)",
+                        color: "var(--sys-cta-fg, #ffffff)",
+                      }}
+                    >
+                      <RefreshCw size={12} className={hcSyncBusy ? "animate-spin" : ""} />
+                      <span>{hcSyncBusy ? "Syncing..." : "Sync Now"}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-1.5">
+                      {["Steps", "Weight", "Body Fat", "Sleep", "Samsung Watch Sports"].map(
+                        (ds) => (
+                          <span
+                            key={ds}
+                            className="px-2 py-0.5 rounded-full bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[10px] text-[var(--text-secondary)]"
+                          >
+                            {ds}
+                          </span>
+                        )
+                      )}
+                    </div>
+
+                    <p className="font-mono text-[11px] text-[var(--text-secondary)] break-words">
+                      {hcStatus.sdkStatus === "unavailable"
+                        ? "Health Connect is unavailable on this Android profile. Enable Health Connect in Android Settings -> Security & privacy."
+                        : hcSyncBusy
+                          ? "Syncing last 14 days from Health Connect..."
+                          : store.lastHcSyncAt
+                            ? `Last synced ${formatSyncTimestamp(store.lastHcSyncAt)}${
+                                store.lastHcSyncSummary
+                                  ? ` - ${store.lastHcSyncSummary}`
+                                  : ""
+                              }`
+                            : "Direct on-device bridge ready for last 14 days."}
+                    </p>
+
+                    <button
+                      type="button"
+                      disabled={hcStatus.sdkStatus === "unavailable" || hcSyncBusy}
+                      onClick={() => {
+                        haptic("tick");
+                        if (
+                          hcStatus.sdkStatus === "update_required" ||
+                          hcStatus.grantedCount === 0 ||
+                          !hcStatus.allGranted
+                        ) {
+                          requestNativeHealthConnectPermissions();
+                        } else {
+                          setHcSyncBusy(true);
+                          syncNativeHealthConnect(14);
+                        }
+                      }}
+                      className="w-full h-10 rounded-xl font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90 disabled:opacity-50"
+                      style={{
+                        backgroundColor: "rgba(var(--sys-rgb), 0.16)",
+                        borderWidth: "1px",
+                        borderStyle: "solid",
+                        borderColor: "rgba(var(--sys-rgb), 0.48)",
                         color: "var(--sys-accent)",
                       }}
                     >
-                      OPEN SHEET <ExternalLink size={11} />
-                    </a>
-                  )}
-                </div>
-
-                <div className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-1 text-[11px]">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[var(--text-secondary)]">Drive Snapshot Sync</span>
-                    <span
-                      className={`font-mono text-[10px] font-semibold ${
-                        store.webhookUrl.trim() ? "text-[#4ade80]" : "text-[#fbbf24]"
-                      }`}
-                    >
-                      {store.webhookUrl.trim() ? "ACTIVE" : "NOT CONFIGURED"}
-                    </span>
-                  </div>
-                  <p className="font-mono text-[10px] text-[var(--text-muted)]">
-                    {store.lastCloudBackupAt
-                      ? `Last backup: ${formatSyncTimestamp(store.lastCloudBackupAt)}`
-                      : "Silently backs up after workouts and Health Connect updates."}
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={handleCloudBackup}
-                    disabled={cloudBusy}
-                    className="h-9 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-                    style={{
-                      backgroundColor: "rgba(var(--sys-rgb), 0.12)",
-                      borderColor: "rgba(var(--sys-rgb), 0.35)",
-                      color: "var(--sys-accent)",
-                    }}
-                  >
-                    <CloudUpload size={14} />
-                    <span>Back Up Now</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCloudRestore}
-                    disabled={cloudBusy}
-                    className="h-9 rounded-xl bg-[#8b5cf6]/15 border border-[#8b5cf6]/35 text-[#c4b5fd] text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-                  >
-                    <CloudDownload size={14} />
-                    <span>Restore Backup</span>
-                  </button>
-                </div>
-
-                <details className="rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] p-3">
-                  <summary className="cursor-pointer font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.14em] text-[var(--text-secondary)]">
-                    Advanced Cloud Endpoint
-                  </summary>
-                  <div className="mt-2.5 pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
-                    <div>
-                      <label className="block font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                        Sheet ID
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Google Sheet ID"
-                        value={store.ledgerSheetId}
-                        onChange={(e) => store.setLedgerSheetId(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] font-mono text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                        Apps Script Webhook URL
-                      </label>
-                      <input
-                        type="url"
-                        placeholder="https://script.google.com/macros/s/.../exec"
-                        value={store.webhookUrl}
-                        onChange={(e) => store.setWebhookUrl(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] font-mono text-xs"
-                      />
-                    </div>
-                  </div>
-                </details>
+                      <RefreshCw size={13} className={hcSyncBusy ? "animate-spin" : ""} />
+                      <span>
+                        {hcStatus.sdkStatus === "unavailable"
+                          ? "Health Connect Unavailable"
+                          : hcStatus.sdkStatus === "update_required"
+                            ? "Update Health Connect"
+                            : hcStatus.grantedCount === 0
+                              ? "Connect Health Connect"
+                              : `Grant Missing (${hcStatus.grantedCount}/${hcStatus.requiredCount})`}
+                      </span>
+                    </button>
+                  </>
+                )}
               </section>
 
-              {/* 4. MONARCH APP & OTA UPDATES */}
+              {/* 3. MONARCH APP & OTA UPDATES */}
               <section className="rounded-2xl sys-panel p-5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h2
@@ -1742,7 +1682,7 @@ export default function HunterStatusPage() {
                       APK Version
                     </div>
                     <div className="font-mono tabular-nums font-semibold text-[var(--text-primary)] mt-0.5 truncate">
-                      v{nativeInfo?.versionName ?? "3.6.0"} ({nativeInfo?.versionCode ?? 30600})
+                      v{nativeInfo?.versionName ?? "3.6.1"} ({nativeInfo?.versionCode ?? 30601})
                     </div>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
@@ -1753,10 +1693,18 @@ export default function HunterStatusPage() {
                       className="font-mono tabular-nums font-semibold mt-0.5 truncate"
                       style={{ color: "var(--sys-accent)" }}
                     >
-                      {nativeInfo?.activeOtaVersion ?? "Embedded (v3.6.0)"}
+                      {nativeInfo?.activeOtaVersion ?? "Embedded (v3.6.1)"}
                     </div>
                   </div>
                 </div>
+
+                {store.webhookUrl.trim() && (
+                  <p className="font-mono text-[10px] text-[var(--text-muted)] truncate">
+                    {store.lastCloudBackupAt
+                      ? `Drive auto-backup: ${formatSyncTimestamp(store.lastCloudBackupAt)}`
+                      : "Drive auto-backup: Active"}
+                  </p>
+                )}
 
                 {nativeInfo?.pendingOtaVersion && (
                   <div className="px-3 py-2 rounded-xl bg-[#22c55e]/12 border border-[#22c55e]/45 flex items-center justify-between gap-2 text-xs">
@@ -1825,7 +1773,7 @@ export default function HunterStatusPage() {
                 <div className="space-y-2.5">
                   <div className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
                     <span className="font-mono tabular-nums text-[var(--text-primary)]">
-                      Web PWA · OTA Bundle Ready (v3.6.0)
+                      Web PWA · OTA Bundle Ready (v3.6.1)
                     </span>
                   </div>
                   <a

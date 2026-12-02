@@ -659,6 +659,16 @@ export default function CommandDeckPage() {
     try {
       if (isNativeApk()) {
         const hcStatus = getNativeHealthConnectStatus();
+        if (hcStatus.sdkStatus === "apk_update_required") {
+          addToast({
+            title: "APK INSTALL REQUIRED",
+            message:
+              "OTA updated the UI, but Health Connect needs Monarch-v3.6.1.apk installed once.",
+            variant: "warning",
+            duration: 3600,
+          });
+          return;
+        }
         if (hcStatus.grantedCount > 0) {
           syncNativeHealthConnect(14);
           const backupRes = await useMonarchStore.getState().backupSnapshotToLedger();

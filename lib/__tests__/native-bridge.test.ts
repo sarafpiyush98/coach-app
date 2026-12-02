@@ -47,8 +47,8 @@ describe("native-bridge", () => {
     expect(parseNativeAppInfo("")).toBeNull();
     expect(parseNativeAppInfo("{bad-json")).toBeNull();
     expect(parseNativeAppInfo("{}")).toEqual({
-      versionName: "3.6.0",
-      versionCode: 30600,
+      versionName: "3.6.1",
+      versionCode: 30601,
       activeOtaVersion: null,
       pendingOtaVersion: null,
     });
@@ -156,5 +156,28 @@ describe("native-bridge", () => {
     syncNativeHealthConnect(99);
     expect(mockBridge.syncHealthConnect).toHaveBeenNthCalledWith(1, 14);
     expect(mockBridge.syncHealthConnect).toHaveBeenNthCalledWith(2, 30);
+  });
+
+  it("reports apk_update_required when pre-3.6 APK shell runs OTA bundle", () => {
+    const olderApkBridge: MonarchNativeBridge = {
+      getAppInfo: vi.fn(() =>
+        JSON.stringify({ versionName: "3.5.2", versionCode: 30502 })
+      ),
+      haptic: vi.fn(),
+      keepScreenOn: vi.fn(),
+      scheduleRestNotification: vi.fn(),
+      cancelRestNotification: vi.fn(),
+      checkOtaUpdate: vi.fn(),
+      applyOtaUpdate: vi.fn(),
+    };
+    vi.stubGlobal("window", { MonarchNative: olderApkBridge });
+
+    expect(getNativeHealthConnectStatus()).toEqual({
+      sdkStatus: "apk_update_required",
+      available: false,
+      allGranted: false,
+      grantedCount: 0,
+      requiredCount: 5,
+    });
   });
 });

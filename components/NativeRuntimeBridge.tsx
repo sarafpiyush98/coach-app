@@ -20,7 +20,10 @@ interface OtaStatusEventDetail {
 }
 
 const HC_AUTO_SYNC_COOLDOWN_MS = 5 * 60 * 1000;
+const CLOUD_AUTO_BACKUP_INTERVAL_MS = 30 * 60 * 1000;
+const CLOUD_AUTO_BACKUP_COOLDOWN_MS = 5 * 60 * 1000;
 let lastAutoHcSyncMs = 0;
+let lastAutoBackupAttemptMs = 0;
 
 const emptySubscribe = () => () => {};
 
@@ -169,6 +172,56 @@ export function NativeRuntimeBridge() {
       document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [addToast, hasHydrated]);
+
+  useEffect(() => {
+    if (!isNativeApk() || !hasHydrated) return;
+
+    const maybeAutoBackup = (minIntervalMs: number) => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      const now = Date.now();
+      if (now - lastAutoBackupAttemptMs < CLOUD_AUTO_BACKUP_COOLDOWN_MS) return;
+      const state = useMonarchStore.getState();
+      if (!state.webhookUrl.trim()) return;
+      const hasUserData =
+        state.earnedXp > 0 || Object.keys(state.days ?? {}).length > 0;
+      if (!hasUserData) return;
+      const lastBackupMs = state.lastCloudBackupAt
+        ? Date.parse(state.lastCloudBackupAt)
+        : 0;
+      if (
+        Number.isFinite(lastBackupMs) &&
+        lastBackupMs > 0 &&
+        now - lastBackupMs < minIntervalMs
+      ) {
+        return;
+      }
+      lastAutoBackupAttemptMs = now;
+      state.backupSnapshotToLedger().catch(() => {});
+    };
+
+    const handleVisibilityHidden = () => {
+      if (document.visibilityState === "hidden") {
+        maybeAutoBackup(CLOUD_AUTO_BACKUP_COOLDOWN_MS);
+      }
+    };
+
+    const handleOnline = () => {
+      maybeAutoBackup(CLOUD_AUTO_BACKUP_COOLDOWN_MS);
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityHidden);
+    window.addEventListener("online", handleOnline);
+
+    const backupTimer = window.setTimeout(() => {
+      maybeAutoBackup(CLOUD_AUTO_BACKUP_INTERVAL_MS);
+    }, 8000);
+
+    return () => {
+      window.clearTimeout(backupTimer);
+      document.removeEventListener("visibilitychange", handleVisibilityHidden);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [hasHydrated]);
 
   if (!needsTopShield) return null;
 

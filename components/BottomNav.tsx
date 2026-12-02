@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarCheck2, Target, User } from "lucide-react";
+import { motion } from "framer-motion";
+import { Shield, Skull, Swords } from "lucide-react";
+import { haptic } from "@/lib/sounds";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Today", icon: CalendarCheck2 },
-  { href: "/raids", label: "Goals", icon: Target },
-  { href: "/status", label: "Profile", icon: User },
+  { href: "/", label: "Today", icon: Swords },
+  { href: "/raids", label: "Raids", icon: Skull },
+  { href: "/status", label: "Status", icon: Shield },
 ] as const;
 
 export function BottomNav() {
@@ -24,14 +26,22 @@ export function BottomNav() {
             <Link
               key={href}
               href={href}
-              className={`flex flex-col items-center gap-1 px-6 py-2 transition-colors duration-150 ${
+              onClick={() => haptic("tick")}
+              className={`relative flex flex-col items-center gap-1 px-7 py-2 transition-colors duration-150 ${
                 isActive
-                  ? "text-[var(--accent-blue)]"
+                  ? "text-[#93c5fd]"
                   : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
               }`}
             >
+              {isActive && (
+                <motion.span
+                  layoutId="monarch-nav-beam"
+                  transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                  className="absolute top-0 inset-x-3 h-[2px] rounded-full bg-[#3b6cf6] shadow-[0_0_10px_rgba(59,108,246,0.9)]"
+                />
+              )}
               <Icon size={19} strokeWidth={isActive ? 2.2 : 1.75} />
-              <span className="font-sans text-[11px] font-medium">
+              <span className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-wider">
                 {label}
               </span>
             </Link>

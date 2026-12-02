@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
   Check,
@@ -28,6 +29,7 @@ import {
   type SplitId,
 } from "@/lib/monarch-catalog";
 import {
+  computeStreakAndCombo,
   computeWorkoutClock,
   epley1Rm,
   useMonarchStore,
@@ -35,11 +37,13 @@ import {
 } from "@/lib/monarch-store";
 import { useTodayKey } from "@/lib/use-today-key";
 import {
-  playLevelUp,
+  playPrCrit,
   playQuestComplete,
+  playSetLock,
   playShadowArise,
   playSystemPing,
 } from "@/lib/sounds";
+import { useSystemFxStore } from "@/components/ui/system-fx";
 import { useToastStore } from "@/components/ui/system-toast";
 
 interface CombatSheetProps {
@@ -98,6 +102,8 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   const clearSurvivalFloor = useMonarchStore((s) => s.clearSurvivalFloor);
   const completeGateWorkout = useMonarchStore((s) => s.completeGateWorkout);
   const addToast = useToastStore((s) => s.add);
+  const spawnFloat = useSystemFxStore((s) => s.spawnFloat);
+  const showGateCleared = useSystemFxStore((s) => s.showGateCleared);
 
   const todayKey = useTodayKey();
   const normRank = normalizeGateRankInput(gateRank as string);
@@ -220,8 +226,6 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
-
-  if (!open) return null;
 
   const completedSets = activeSession?.completedSets ?? {};
   const setLogsMap = activeSession?.setLogs ?? {};
@@ -362,7 +366,8 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     exId: string,
     setIdx: number,
     totalSetsForEx: number,
-    restSec: number
+    restSec: number,
+    opts?: { isLivePr?: boolean; x?: number; y?: number }
   ) {
     setZeroFinishPrompt(false);
     const { turnedOn } = toggleActiveSet({
@@ -376,12 +381,18 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     });
     if (turnedOn) {
       setNowMs(nowEpochMs());
-      try {
-        navigator.vibrate?.(40);
-      } catch {
-        // ignore
+      if (opts?.isLivePr) {
+        playPrCrit();
+        spawnFloat({ text: "CRIT · PR!", tone: "gold", x: opts.x, y: opts.y });
+      } else {
+        playSetLock();
+        spawnFloat({
+          text: `SET ${setIdx + 1} ✓`,
+          tone: "green",
+          x: opts?.x,
+          y: opts?.y,
+        });
       }
-      playSystemPing();
     }
   }
 
@@ -439,6 +450,23 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     const heavyBenchEntry = loggedExercises.find((x) => x.key === "cg_bench_heavy");
     const setsCount = forceAllComplete ? totalSets : doneSets;
 
+    let tonnageKg = 0;
+    for (const ex of exercises) {
+      const { activeTrackLoad, activeBodyweightOnly, setList } = resolveSetList(ex);
+      if (!activeTrackLoad || activeBodyweightOnly) continue;
+      const setsToSum = forceAllComplete ? setList : setList.filter((s) => s.done);
+      for (const s of setsToSum) {
+        if (s.weightKg > 0 && s.reps > 0) {
+          tonnageKg += s.weightKg * s.reps;
+        }
+      }
+    }
+    tonnageKg = Math.round(tonnageKg);
+
+    const storeSnapshot = useMonarchStore.getState();
+    const beforeXp = storeSnapshot.legacyXp + storeSnapshot.earnedXp;
+    const comboMultiplier = computeStreakAndCombo(storeSnapshot.days).comboMultiplier;
+
     const res = completeGateWorkout({
       split: split as SplitId,
       arena: arena as ArenaId,
@@ -449,40 +477,36 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
       loggedExercises,
     });
 
+    const afterXp = useMonarchStore.getState().legacyXp + useMonarchStore.getState().earnedXp;
     const nextSpec = SPLITS.find((s) => s.id === res.nextSplit);
-    const nextHint = nextSpec ? `Next: ${nextSpec.label}` : "";
-    const timingBits = [
-      res.durationMin > 0 ? `${res.durationMin}m` : "",
-      res.avgRestSec !== null ? `avg rest ${formatRestDuration(res.avgRestSec)}` : "",
-    ]
-      .filter(Boolean)
-      .join(" · ");
-    const statsLine = timingBits ? `${setsCount} sets · ${timingBits}` : `${setsCount} sets`;
+    const nextHint = nextSpec ? nextSpec.label : "";
 
-    if (res.isPr && res.newE1rm) {
-      playLevelUp();
-      addToast({
-        title: `NEW BENCH 1RM RECORD: ${res.newE1rm} KG`,
-        message: `Vulcan's Anvil struck · ${statsLine} · +${res.xpAwarded} XP · ${nextHint}`,
-        variant: "warning",
-      });
-    } else if (res.prsHit > 0) {
-      playLevelUp();
-      addToast({
-        title: `${res.prsHit} LIFT PR${res.prsHit > 1 ? "S" : ""} HIT!`,
-        message: `${statsLine} · +${res.xpAwarded} XP · ${nextHint}`,
-        variant: "warning",
-      });
+    if (res.isPr || res.prsHit > 0) {
+      playPrCrit();
     } else {
       playQuestComplete();
-      addToast({
-        title: `${rankSpec.tag} GATE SWEPT`,
-        message: `${statsLine} · +${res.xpAwarded} XP · ${nextHint}`,
-        variant: "success",
-      });
     }
+
     setZeroFinishPrompt(false);
     onClose();
+    showGateCleared({
+      splitTitle: formatSplitHeading(split),
+      rankTag: rankSpec.tag,
+      setsCompleted: setsCount,
+      totalSets,
+      tonnageKg,
+      durationMin: res.durationMin,
+      avgRestSec: res.avgRestSec,
+      verticalGainM: res.verticalGainM,
+      xpAwarded: res.xpAwarded,
+      comboMultiplier,
+      prsHit: res.prsHit,
+      newBenchE1rm: res.newE1rm,
+      isBenchPr: res.isPr,
+      beforeXp,
+      afterXp,
+      nextSplitLabel: nextHint,
+    });
   }
 
   function handleFinishClick() {
@@ -509,12 +533,18 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   }
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Combat HUD"
-      className="fixed inset-0 z-[60] flex flex-col bg-[var(--surface-0)] text-[var(--text-primary)]"
-    >
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Combat HUD"
+          initial={{ opacity: 0, y: 28 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 28 }}
+          transition={{ type: "spring", stiffness: 360, damping: 32 }}
+          className="fixed inset-0 z-[60] flex flex-col bg-[var(--surface-0)] text-[var(--text-primary)]"
+        >
       {/* Clean Top Bar */}
       <div className="flex items-center justify-between gap-2 px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--surface-1)]">
         <div className="min-w-0">
@@ -633,24 +663,63 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
             </div>
           </div>
 
-          {/* Row 2: Live Inter-Set Rest Progress + Up Next Cue */}
+          {/* Row 2: Elevated Mana Recovery Rest HUD + Up Next Cue */}
           {(elapsedRestSec !== null || upNextLabel) && (
-            <div className="space-y-1">
-              {upNextLabel && (
+            <div className="space-y-1.5">
+              {elapsedRestSec !== null && (
+                <div
+                  className={`p-2.5 rounded-xl border transition-colors ${
+                    (restRemainingSec ?? 0) <= 0 && !clock.isPaused
+                      ? "bg-[#22c55e]/12 border-[#22c55e]/55 ready-pulse"
+                      : "bg-[#3b6cf6]/10 border-[#3b6cf6]/35"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-widest ${
+                          (restRemainingSec ?? 0) <= 0 ? "text-[#4ade80]" : "text-[#93c5fd]"
+                        }`}
+                      >
+                        {(restRemainingSec ?? 0) <= 0 ? "READY TO STRIKE" : "MANA RECOVERY"}
+                      </span>
+                      {upNextLabel && (
+                        <span className="text-[11px] text-[var(--text-secondary)] truncate">
+                          · {upNextLabel}
+                        </span>
+                      )}
+                    </div>
+                    <span
+                      className={`font-mono tabular-nums text-lg font-bold leading-none shrink-0 ${
+                        clock.isPaused
+                          ? "text-[#fbbf24]"
+                          : (restRemainingSec ?? 0) <= 0
+                            ? "text-[#4ade80]"
+                            : "text-white"
+                      }`}
+                    >
+                      {clock.isPaused
+                        ? "PAUSED"
+                        : (restRemainingSec ?? 0) > 0
+                          ? formatRestDuration(restRemainingSec ?? 0)
+                          : `+${formatRestDuration(Math.abs(restRemainingSec ?? 0))}`}
+                    </span>
+                  </div>
+                  <div className="mt-2 h-2 w-full rounded-full bg-[var(--surface-0)] overflow-hidden">
+                    <div
+                      className={`h-full mana-bar-fill transition-all duration-300 ${
+                        (restRemainingSec ?? 0) <= 0 ? "progress-green" : "progress-blue"
+                      }`}
+                      style={{ width: `${restProgressPct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+              {elapsedRestSec === null && upNextLabel && (
                 <p className="text-[11px] text-[var(--text-secondary)] truncate">
                   <span className="text-[var(--text-muted)] mr-1">Up next:</span>
                   <span className="font-medium text-[var(--text-primary)]">{upNextLabel}</span>
                 </p>
-              )}
-              {elapsedRestSec !== null && (
-                <div className="h-1.5 w-full rounded-full bg-[var(--surface-2)] overflow-hidden">
-                  <div
-                    className={`h-full transition-all duration-300 ${
-                      (restRemainingSec ?? 0) <= 0 ? "bg-[#22c55e]" : "bg-[#3b6cf6]"
-                    }`}
-                    style={{ width: `${restProgressPct}%` }}
-                  />
-                </div>
               )}
             </div>
           )}
@@ -879,6 +948,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
               activeTrackLoad &&
               !activeBodyweightOnly);
           const warmupSets = computeWarmupSets(setList[0]?.weightKg ?? 0, isCompoundLift);
+          const allExSetsDone = setList.length > 0 && setList.every((s) => s.done);
 
           return (
             <div key={ex.id} className="space-y-4">
@@ -887,18 +957,34 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                   Lower Block - take a 5-min water/electrolyte reset before legs
                 </div>
               )}
-              <div
-                className={`rounded-2xl p-4 border ${
+              <motion.div
+                layout="position"
+                animate={
                   isSwapped
-                    ? "bg-[#151226] border-[#8b5cf6]/35"
-                    : "bg-[var(--surface-1)] border-[var(--border-subtle)]"
+                    ? { borderColor: ["rgba(139,92,246,0.9)", "rgba(139,92,246,0.35)"] }
+                    : undefined
+                }
+                transition={{ duration: 0.45 }}
+                className={`rounded-2xl p-4 border transition-colors ${
+                  isSwapped
+                    ? "bg-[#151226] border-[#8b5cf6]/40"
+                    : allExSetsDone
+                      ? "bg-[#0f1a15] border-[#22c55e]/35"
+                      : "bg-[var(--surface-1)] border-[var(--border-subtle)]"
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h3 className="text-[15px] font-semibold leading-snug text-[var(--text-primary)]">
-                      {activeName}
-                    </h3>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h3 className="text-[15px] font-semibold leading-snug text-[var(--text-primary)]">
+                        {activeName}
+                      </h3>
+                      {allExSetsDone && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#22c55e]/15 border border-[#22c55e]/40 font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[#4ade80]">
+                          CLEARED
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs text-[var(--text-secondary)] mt-0.5">
                       {ex.muscleGroup} · {activeSets} x {activeReps} · {activeLoad}
                     </p>
@@ -1013,28 +1099,49 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                   <div className="mt-3 space-y-2">
                     {setList.map((sItem, setIdx) => {
                       const loggedRestSec = restAfterSetSec[ex.id]?.[setIdx];
+                      const isLivePr = activeBodyweightOnly
+                        ? Boolean(prev && sItem.reps > prev.bestReps)
+                        : Boolean(
+                            prev &&
+                              sItem.weightKg > 0 &&
+                              epley1Rm(sItem.weightKg, sItem.reps) > prev.bestE1rm
+                          );
                       return (
                         <div key={setIdx} className="space-y-1">
                           <div
                             className={`p-2 rounded-xl border flex items-center justify-between gap-2 transition-colors ${
                               sItem.done
-                                ? "bg-[#22c55e]/12 border-[#22c55e]/45"
+                                ? isLivePr
+                                  ? "bg-[#f59e0b]/12 border-[#f59e0b]/50 set-sweep"
+                                  : "bg-[#22c55e]/12 border-[#22c55e]/45 set-sweep"
                                 : "bg-[var(--surface-0)] border-[var(--border-subtle)]"
                             }`}
                           >
-                            <button
-                              onClick={() =>
-                                handleSetTap(ex.id, setIdx, activeSets, ex.restSec)
+                            <motion.button
+                              whileTap={{ scale: 0.94 }}
+                              onClick={(e) =>
+                                handleSetTap(ex.id, setIdx, activeSets, ex.restSec, {
+                                  isLivePr,
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                })
                               }
                               className={`h-9 px-3 rounded-lg font-medium text-xs flex items-center gap-1.5 shrink-0 transition-colors ${
                                 sItem.done
-                                  ? "bg-[#22c55e]/25 text-[#4ade80]"
+                                  ? isLivePr
+                                    ? "bg-[#f59e0b]/25 text-[#fcd34d]"
+                                    : "bg-[#22c55e]/25 text-[#4ade80]"
                                   : "bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                               }`}
                             >
                               {sItem.done && <Check size={13} />}
                               <span>Set {setIdx + 1}</span>
-                            </button>
+                              {sItem.done && isLivePr && (
+                                <span className="px-1 py-0.2 rounded bg-[#f59e0b]/25 border border-[#f59e0b]/50 font-[family-name:var(--font-rajdhani)] text-[9px] font-bold uppercase text-[#fcd34d]">
+                                  CRIT
+                                </span>
+                              )}
+                            </motion.button>
 
                             <div className="flex items-center gap-1.5 font-mono text-xs">
                               {!activeBodyweightOnly ? (
@@ -1137,25 +1244,33 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                             : "grid-cols-4"
                     }`}
                   >
-                    {setList.map((sItem, setIdx) => (
-                      <button
-                        key={setIdx}
-                        onClick={() =>
-                          handleSetTap(ex.id, setIdx, activeSets, ex.restSec)
-                        }
-                        className={`h-11 rounded-xl font-medium text-sm flex items-center justify-center gap-1.5 border transition-colors ${
-                          sItem.done
-                            ? "bg-[#22c55e]/20 border-[#22c55e] text-[#4ade80]"
-                            : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                        }`}
-                      >
-                        {sItem.done && <Check size={14} />}
-                        <span>Set {setIdx + 1}</span>
-                      </button>
-                    ))}
+                    {setList.map((sItem, setIdx) => {
+                      const isLivePr = Boolean(prev && sItem.reps > prev.bestReps);
+                      return (
+                        <motion.button
+                          key={setIdx}
+                          whileTap={{ scale: 0.94 }}
+                          onClick={(e) =>
+                            handleSetTap(ex.id, setIdx, activeSets, ex.restSec, {
+                              isLivePr,
+                              x: e.clientX,
+                              y: e.clientY,
+                            })
+                          }
+                          className={`h-11 rounded-xl font-medium text-sm flex items-center justify-center gap-1.5 border transition-colors ${
+                            sItem.done
+                              ? "bg-[#22c55e]/20 border-[#22c55e] text-[#4ade80] set-sweep"
+                              : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {sItem.done && <Check size={14} />}
+                          <span>Set {setIdx + 1}</span>
+                        </motion.button>
+                      );
+                    })}
                   </div>
                 )}
-              </div>
+              </motion.div>
             </div>
           );
         })}
@@ -1192,16 +1307,19 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
             </div>
           )}
 
-          <button
+          <motion.button
+            whileTap={{ scale: 0.98 }}
             onClick={handleFinishClick}
-            className="w-full h-12 rounded-xl bg-[#3b6cf6] hover:bg-[#2a5be6] font-semibold text-sm text-white transition-colors"
+            className="w-full h-12 rounded-xl bg-[#3b6cf6] hover:bg-[#2a5be6] font-[family-name:var(--font-rajdhani)] uppercase tracking-wider font-bold text-sm text-white shadow-[0_0_20px_rgba(59,108,246,0.35)] transition-colors"
           >
             {doneSets > 0
-              ? `Finish Workout (${doneSets}/${totalSets} sets)`
+              ? `Finish Gate (${doneSets}/${totalSets} sets)`
               : "Finish Workout"}
-          </button>
+          </motion.button>
         </div>
       </div>
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

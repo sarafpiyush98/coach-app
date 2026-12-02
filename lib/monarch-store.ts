@@ -207,6 +207,8 @@ export interface DayRecord {
   readingLogs?: ReadingLogEntry[];
   readingFloorXpAwarded?: boolean;
   dinnerSkipped: boolean;
+  omadSealedAtIso?: string;
+  dailyQuestSweepXpAwarded?: boolean;
   dinnerOutMode?: boolean;
   restDay?: boolean;
   earlySealXpAwarded: boolean;
@@ -406,6 +408,7 @@ export interface MonarchActions {
     prsHit: number;
     newE1rm?: number;
     nextSplit: SplitId;
+    verticalGainM: number;
     durationMin: number;
     totalRestSec: number;
     avgRestSec: number | null;
@@ -495,6 +498,7 @@ export interface MonarchActions {
   removeReadingEntry: (dateKey: string, entryId: string) => void;
   removeFoodEntry: (dateKey: string, entryId: string) => void;
   lockDinnerSkip: () => { xpAwarded: number; alreadyLocked: boolean };
+  claimDailyQuestSweep: () => { xpAwarded: number; alreadyClaimed: boolean };
   logScaleWeight: (
     kg: number,
     bodyFatPct?: number | null,
@@ -841,6 +845,85 @@ export function getDailyTotals(
     targetProteinG,
     isActive: isDayActive(day),
     needsProteinSeal,
+  };
+}
+
+export type DailyQuestId = "gate" | "protein" | "omad" | "reading" | "steps";
+
+export interface DailyQuestItem {
+  id: DailyQuestId;
+  label: string;
+  progress: string;
+  done: boolean;
+}
+
+export interface DailyQuestStatus {
+  items: DailyQuestItem[];
+  completedCount: number;
+  totalCount: number;
+  allDone: boolean;
+}
+
+export function computeDailyQuestStatus(
+  day: DayRecord | undefined,
+  totals: { kcal: number; proteinG: number; targetKcal: number; targetProteinG: number },
+  readingMin = 5,
+  stepTarget = 12000
+): DailyQuestStatus {
+  const safeDay = day;
+  const steps = safeDay?.samsungSteps ?? 0;
+  const pages = getDailyReadingPages(safeDay);
+  const gateDone = Boolean(
+    safeDay &&
+      (safeDay.survivalFloorCleared ||
+        safeDay.workouts.length > 0 ||
+        safeDay.movements.length > 0 ||
+        steps >= 8000)
+  );
+  const proteinFloor = Math.max(totals.targetProteinG - 15, 120);
+  const proteinDone = totals.proteinG >= proteinFloor;
+  const omadDone = Boolean(safeDay?.dinnerSkipped);
+  const readingDone = pages >= Math.max(1, readingMin);
+  const stepsDone = steps >= Math.max(1000, stepTarget);
+
+  const items: DailyQuestItem[] = [
+    {
+      id: "gate",
+      label: "Gate / Movement",
+      progress: gateDone ? "1/1" : "0/1",
+      done: gateDone,
+    },
+    {
+      id: "protein",
+      label: "Protein Floor",
+      progress: `${totals.proteinG}/${totals.targetProteinG}g`,
+      done: proteinDone,
+    },
+    {
+      id: "omad",
+      label: "Seal OMAD Window",
+      progress: omadDone ? "SEALED" : "OPEN",
+      done: omadDone,
+    },
+    {
+      id: "reading",
+      label: "Knowledge Tome",
+      progress: `${pages}/${readingMin}p`,
+      done: readingDone,
+    },
+    {
+      id: "steps",
+      label: "Step March",
+      progress: `${(steps / 1000).toFixed(1)}k/${Math.round(stepTarget / 1000)}k`,
+      done: stepsDone,
+    },
+  ];
+  const completedCount = items.filter((q) => q.done).length;
+  return {
+    items,
+    completedCount,
+    totalCount: items.length,
+    allDone: completedCount === items.length,
   };
 }
 
@@ -2199,6 +2282,7 @@ export const useMonarchStore = create<MonarchStore>()(
           prsHit,
           newE1rm,
           nextSplit,
+          verticalGainM: gainM,
           durationMin: resolvedDurationMin,
           totalRestSec: resolvedTotalRestSec,
           avgRestSec: resolvedAvgRestSec,
@@ -2300,6 +2384,7 @@ export const useMonarchStore = create<MonarchStore>()(
 
         let rawXp = 20;
         let dinnerSkipped = existing.dinnerSkipped;
+        let omadSealedAtIso = existing.omadSealedAtIso;
         let dinnerOutMode = existing.dinnerOutMode ?? false;
         let gluttonyRaidAwarded = existing.gluttonyRaidAwarded;
         let lateNightsSaved = state.lateNightsSaved;
@@ -2307,6 +2392,7 @@ export const useMonarchStore = create<MonarchStore>()(
         if (isAbsRaid) {
           if (!dinnerSkipped) {
             dinnerSkipped = true;
+            omadSealedAtIso = omadSealedAtIso ?? new Date().toISOString();
             dinnerOutMode = false;
             lateNightsSaved += 1;
           }
@@ -2322,6 +2408,7 @@ export const useMonarchStore = create<MonarchStore>()(
           [key]: {
             ...existing,
             dinnerSkipped,
+            omadSealedAtIso,
             dinnerOutMode,
             gluttonyRaidAwarded,
             foods: [...existing.foods, entry],
@@ -2406,6 +2493,7 @@ export const useMonarchStore = create<MonarchStore>()(
 
         let rawXp = items.length >= 2 ? 25 : 20;
         let dinnerSkipped = existing.dinnerSkipped;
+        let omadSealedAtIso = existing.omadSealedAtIso;
         let dinnerOutMode = existing.dinnerOutMode ?? false;
         let gluttonyRaidAwarded = existing.gluttonyRaidAwarded;
         let lateNightsSaved = state.lateNightsSaved;
@@ -2413,6 +2501,7 @@ export const useMonarchStore = create<MonarchStore>()(
         if (hasAbsRaid) {
           if (!dinnerSkipped) {
             dinnerSkipped = true;
+            omadSealedAtIso = omadSealedAtIso ?? new Date().toISOString();
             dinnerOutMode = false;
             lateNightsSaved += 1;
           }
@@ -2428,6 +2517,7 @@ export const useMonarchStore = create<MonarchStore>()(
           [key]: {
             ...existing,
             dinnerSkipped,
+            omadSealedAtIso,
             dinnerOutMode,
             gluttonyRaidAwarded,
             foods: [...existing.foods, ...entries],
@@ -2792,6 +2882,7 @@ export const useMonarchStore = create<MonarchStore>()(
           [key]: {
             ...existing,
             dinnerSkipped: true,
+            omadSealedAtIso: existing.omadSealedAtIso ?? new Date().toISOString(),
             dinnerOutMode: false,
             earlySealXpAwarded: true,
           },
@@ -2808,6 +2899,30 @@ export const useMonarchStore = create<MonarchStore>()(
         });
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
         return { xpAwarded, alreadyLocked: false };
+      },
+
+      claimDailyQuestSweep: () => {
+        const key = getTodayKey();
+        const state = get();
+        const existing = state.days[key] ?? createEmptyDay(key);
+        if (existing.dailyQuestSweepXpAwarded) {
+          return { xpAwarded: 0, alreadyClaimed: true };
+        }
+        const xpAwarded = applyMonarchXpBonus(50, state);
+        const updatedDays = {
+          ...state.days,
+          [key]: {
+            ...existing,
+            dailyQuestSweepXpAwarded: true,
+          },
+        };
+        set({
+          earnedXp: state.earnedXp + xpAwarded,
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
+          days: updatedDays,
+        });
+        fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
+        return { xpAwarded, alreadyClaimed: false };
       },
 
       logScaleWeight: (kg, bodyFatPct = null, bodyWaterPct = null) => {

@@ -1,0 +1,428 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import { create } from "zustand";
+import { AnimatePresence, motion } from "framer-motion";
+import { Award, Check, Flame, Mountain, Sparkles, Swords, Trophy } from "lucide-react";
+import { levelFromMonarchXp, useMonarchStore } from "@/lib/monarch-store";
+import { rankAuraRgb } from "@/lib/ranks";
+import { haptic, playLevelUp, playRankUp } from "@/lib/sounds";
+
+export type FloatTone = "blue" | "violet" | "gold" | "green";
+
+export interface FloatingPop {
+  id: string;
+  text: string;
+  tone: FloatTone;
+  xPct: number;
+  yPx: number;
+}
+
+export interface LevelUpPayload {
+  prevLevel: number;
+  newLevel: number;
+  prevRank: string;
+  newRank: string;
+  rankChanged: boolean;
+  benefit: string;
+}
+
+export interface GateClearedPayload {
+  splitTitle: string;
+  rankTag: string;
+  setsCompleted: number;
+  totalSets: number;
+  tonnageKg: number;
+  durationMin: number;
+  avgRestSec: number | null;
+  verticalGainM: number;
+  xpAwarded: number;
+  comboMultiplier: number;
+  prsHit: number;
+  newBenchE1rm?: number;
+  isBenchPr: boolean;
+  beforeXp: number;
+  afterXp: number;
+  nextSplitLabel: string;
+}
+
+interface SystemFxState {
+  floats: FloatingPop[];
+  levelUpModal: LevelUpPayload | null;
+  gateClearedModal: GateClearedPayload | null;
+  spawnFloat: (input: {
+    text: string;
+    tone?: FloatTone;
+    x?: number;
+    y?: number;
+  }) => void;
+  removeFloat: (id: string) => void;
+  showLevelUp: (payload: LevelUpPayload) => void;
+  dismissLevelUp: () => void;
+  showGateCleared: (payload: GateClearedPayload) => void;
+  dismissGateCleared: () => void;
+}
+
+function makeFxId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export const useSystemFxStore = create<SystemFxState>((set) => ({
+  floats: [],
+  levelUpModal: null,
+  gateClearedModal: null,
+  spawnFloat: ({ text, tone = "blue", x, y }) => {
+    const vw = typeof window !== "undefined" ? Math.max(window.innerWidth, 320) : 390;
+    const vh = typeof window !== "undefined" ? Math.max(window.innerHeight, 540) : 844;
+    const rawXPct = typeof x === "number" && x > 0 ? (x / vw) * 100 : 50;
+    const xPct = Math.max(16, Math.min(84, rawXPct));
+    const rawYPx = typeof y === "number" && y > 0 ? y - 14 : vh * 0.34;
+    const yPx = Math.max(76, Math.min(vh - 120, rawYPx));
+
+    const id = makeFxId();
+    set((s) => ({
+      floats: [...s.floats.slice(-7), { id, text, tone, xPct, yPx }],
+    }));
+    if (typeof window !== "undefined") {
+      window.setTimeout(() => {
+        set((s) => ({ floats: s.floats.filter((f) => f.id !== id) }));
+      }, 1050);
+    }
+  },
+  removeFloat: (id) =>
+    set((s) => ({ floats: s.floats.filter((f) => f.id !== id) })),
+  showLevelUp: (payload) => set({ levelUpModal: payload }),
+  dismissLevelUp: () => set({ levelUpModal: null }),
+  showGateCleared: (payload) => set({ gateClearedModal: payload }),
+  dismissGateCleared: () => set({ gateClearedModal: null }),
+}));
+
+const FLOAT_TONE_CLASS: Record<FloatTone, string> = {
+  blue: "text-[#93c5fd] drop-shadow-[0_0_10px_rgba(59,108,246,0.75)]",
+  violet: "text-[#c4b5fd] drop-shadow-[0_0_10px_rgba(139,92,246,0.75)]",
+  gold: "text-[#fcd34d] drop-shadow-[0_0_12px_rgba(245,158,11,0.85)]",
+  green: "text-[#4ade80] drop-shadow-[0_0_10px_rgba(34,197,94,0.75)]",
+};
+
+function formatMinsSecs(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = String(sec % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+export function SystemFxOverlay() {
+  const floats = useSystemFxStore((s) => s.floats);
+  const levelUpModal = useSystemFxStore((s) => s.levelUpModal);
+  const dismissLevelUp = useSystemFxStore((s) => s.dismissLevelUp);
+  const gateClearedModal = useSystemFxStore((s) => s.gateClearedModal);
+  const dismissGateCleared = useSystemFxStore((s) => s.dismissGateCleared);
+
+  const totalXp = useMonarchStore((s) => s.legacyXp + s.earnedXp);
+  const lvl = levelFromMonarchXp(totalXp);
+  const auraRgb = rankAuraRgb(lvl.rank.title);
+
+  const initializedRef = useRef(false);
+  const prevLevelRef = useRef<number | null>(null);
+  const prevRankRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const syncBaseline = (state: ReturnType<typeof useMonarchStore.getState>) => {
+      if (!state.hasHydrated) return;
+      const curLvl = levelFromMonarchXp(state.legacyXp + state.earnedXp);
+      if (!initializedRef.current) {
+        initializedRef.current = true;
+        prevLevelRef.current = curLvl.level;
+        prevRankRef.current = curLvl.rank.title;
+        return;
+      }
+      const prevLevel = prevLevelRef.current ?? curLvl.level;
+      const prevRank = prevRankRef.current ?? curLvl.rank.title;
+      if (curLvl.level > prevLevel) {
+        const rankChanged = curLvl.rank.title !== prevRank;
+        if (rankChanged) {
+          playRankUp();
+        } else {
+          playLevelUp();
+        }
+        useSystemFxStore.getState().showLevelUp({
+          prevLevel,
+          newLevel: curLvl.level,
+          prevRank,
+          newRank: curLvl.rank.title,
+          rankChanged,
+          benefit: curLvl.rank.benefit,
+        });
+      }
+      prevLevelRef.current = curLvl.level;
+      prevRankRef.current = curLvl.rank.title;
+    };
+
+    syncBaseline(useMonarchStore.getState());
+    return useMonarchStore.subscribe(syncBaseline);
+  }, []);
+
+  useEffect(() => {
+    if (!levelUpModal && !gateClearedModal) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        if (levelUpModal) dismissLevelUp();
+        else if (gateClearedModal) dismissGateCleared();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [levelUpModal, gateClearedModal, dismissLevelUp, dismissGateCleared]);
+
+  const gateAfterLvl = gateClearedModal
+    ? levelFromMonarchXp(gateClearedModal.afterXp)
+    : null;
+  const gateBeforeLvl = gateClearedModal
+    ? levelFromMonarchXp(gateClearedModal.beforeXp)
+    : null;
+  const gateBeforePct =
+    gateBeforeLvl && gateAfterLvl && gateBeforeLvl.level === gateAfterLvl.level
+      ? gateBeforeLvl.progress
+      : 0;
+
+  return (
+    <>
+      {/* Rank-Reactive Top Ambient Mana Aura */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 h-72 -z-10 rank-aura-bg transition-colors duration-700"
+        style={{ "--rank-aura-rgb": auraRgb } as React.CSSProperties}
+      />
+
+      {/* Floating +XP / CRIT / +m Particles */}
+      <div className="pointer-events-none fixed inset-0 z-[85] overflow-hidden">
+        <AnimatePresence>
+          {floats.map((f) => (
+            <motion.div
+              key={f.id}
+              initial={{ opacity: 0, y: 6, scale: 0.78 }}
+              animate={{ opacity: [0, 1, 1, 0], y: -50, scale: [0.85, 1.08, 1] }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 1.0, ease: [0.16, 1, 0.3, 1] }}
+              style={{ left: `${f.xPct}%`, top: `${f.yPx}px` }}
+              className={`absolute -translate-x-1/2 font-[family-name:var(--font-rajdhani)] text-sm font-bold uppercase tracking-wider whitespace-nowrap ${FLOAT_TONE_CLASS[f.tone]}`}
+            >
+              {f.text}
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
+
+      {/* [ ! GATE CLEARED ] Post-Workout System Modal */}
+      <AnimatePresence>
+        {gateClearedModal && gateAfterLvl && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Gate Cleared Summary"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={dismissGateCleared}
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-5 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92, y: 18 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 12 }}
+              transition={{ type: "spring", stiffness: 360, damping: 28 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl system-window hud-corners p-5 space-y-4"
+            >
+              <div className="text-center space-y-1">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#3b6cf6]/15 border border-[#3b6cf6]/45 text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.2em] text-[#93c5fd]">
+                  <Swords size={12} />
+                  <span>[ ! GATE CLEARED ]</span>
+                </div>
+                <h2 className="font-[family-name:var(--font-rajdhani)] text-2xl font-bold uppercase tracking-wider text-white">
+                  {gateClearedModal.splitTitle}
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {gateClearedModal.rankTag} · {gateClearedModal.comboMultiplier}x Combo Active
+                </p>
+              </div>
+
+              {(gateClearedModal.isBenchPr || gateClearedModal.prsHit > 0) && (
+                <div className="p-3 rounded-xl bg-[#f59e0b]/12 border border-[#f59e0b]/45 flex items-center gap-2.5">
+                  <Trophy size={16} className="text-[#fbbf24] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider text-[#fcd34d]">
+                      {gateClearedModal.isBenchPr && gateClearedModal.newBenchE1rm
+                        ? `VULCAN'S ANVIL STRUCK · ${gateClearedModal.newBenchE1rm} KG BENCH e1RM`
+                        : `${gateClearedModal.prsHit} PERSONAL RECORD${gateClearedModal.prsHit > 1 ? "S" : ""} BROKEN`}
+                    </p>
+                    <p className="text-[11px] text-[#fde68a]/85">
+                      New strength ceiling etched into Monarch Ledger.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* XP Bar Fill */}
+              <div className="p-3 rounded-xl bg-[var(--surface-0)]/85 border border-[#3b6cf6]/30 space-y-2">
+                <div className="flex items-center justify-between text-xs font-mono">
+                  <span className="text-[#93c5fd] font-semibold">
+                    Lv.{gateAfterLvl.level} · {gateAfterLvl.rank.title}
+                  </span>
+                  <span className="text-[#4ade80] font-bold">
+                    +{gateClearedModal.xpAwarded} XP
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-[var(--surface-2)] overflow-hidden">
+                  <motion.div
+                    initial={{ width: `${gateBeforePct}%` }}
+                    animate={{ width: `${gateAfterLvl.progress}%` }}
+                    transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1], delay: 0.15 }}
+                    className="h-full progress-blue mana-bar-fill"
+                  />
+                </div>
+                <p className="text-[10px] font-mono text-[var(--text-muted)] text-right">
+                  {gateAfterLvl.xpIntoLevel} / {gateAfterLvl.currentLevelXp} XP
+                </p>
+              </div>
+
+              {/* 4-Tile Combat Stats */}
+              <div className="grid grid-cols-2 gap-2 font-mono">
+                <div className="p-2.5 rounded-xl bg-[var(--surface-0)]/80 border border-[var(--border-subtle)]">
+                  <div className="text-[10px] text-[var(--text-muted)] flex items-center gap-1">
+                    <Flame size={11} className="text-[#f59e0b]" /> TONNAGE
+                  </div>
+                  <div className="text-sm font-bold text-white mt-0.5">
+                    {gateClearedModal.tonnageKg > 0
+                      ? `${gateClearedModal.tonnageKg.toLocaleString()} kg`
+                      : `${gateClearedModal.setsCompleted} sets`}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-[var(--surface-0)]/80 border border-[var(--border-subtle)]">
+                  <div className="text-[10px] text-[var(--text-muted)] flex items-center gap-1">
+                    <Check size={11} className="text-[#4ade80]" /> SETS CLEARED
+                  </div>
+                  <div className="text-sm font-bold text-white mt-0.5">
+                    {gateClearedModal.setsCompleted} / {gateClearedModal.totalSets}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-[var(--surface-0)]/80 border border-[var(--border-subtle)]">
+                  <div className="text-[10px] text-[var(--text-muted)]">TIME / AVG REST</div>
+                  <div className="text-sm font-bold text-white mt-0.5">
+                    {gateClearedModal.durationMin > 0 ? `${gateClearedModal.durationMin}m` : "Done"}
+                    {gateClearedModal.avgRestSec !== null
+                      ? ` · ${formatMinsSecs(gateClearedModal.avgRestSec)}`
+                      : ""}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-[var(--surface-0)]/80 border border-[var(--border-subtle)]">
+                  <div className="text-[10px] text-[var(--text-muted)] flex items-center gap-1">
+                    <Mountain size={11} className="text-[#22c55e]" /> KILI ASCENT
+                  </div>
+                  <div className="text-sm font-bold text-[#4ade80] mt-0.5">
+                    +{gateClearedModal.verticalGainM}m
+                  </div>
+                </div>
+              </div>
+
+              {gateClearedModal.nextSplitLabel && (
+                <div className="px-3 py-2 rounded-xl bg-[#3b6cf6]/10 border border-[#3b6cf6]/30 text-center font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider text-[#93c5fd]">
+                  NEXT GATE UNLOCKED -&gt; {gateClearedModal.nextSplitLabel}
+                </div>
+              )}
+
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.97 }}
+                onClick={() => {
+                  haptic("tick");
+                  dismissGateCleared();
+                }}
+                className="w-full h-11 rounded-xl bg-[#3b6cf6] hover:bg-[#2a5be6] font-[family-name:var(--font-rajdhani)] text-sm font-bold uppercase tracking-widest text-white shadow-[0_0_20px_rgba(59,108,246,0.4)] transition-colors"
+              >
+                CLAIM &amp; CONTINUE
+              </motion.button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* [ ! LEVEL UP ] / [ ! RANK PROMOTION ] Overlay */}
+      <AnimatePresence>
+        {levelUpModal && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Level Up Notification"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={dismissLevelUp}
+            className="fixed inset-0 z-[82] flex items-center justify-center bg-black/75 p-5 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.88, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 10 }}
+              transition={{ type: "spring", stiffness: 380, damping: 26 }}
+              onClick={(e) => e.stopPropagation()}
+              style={
+                {
+                  "--hud-corner-color": levelUpModal.rankChanged
+                    ? "rgba(245, 158, 11, 0.85)"
+                    : "rgba(96, 165, 250, 0.85)",
+                } as React.CSSProperties
+              }
+              className="w-full max-w-sm rounded-2xl system-window hud-corners p-6 text-center space-y-4"
+            >
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#3b6cf6]/15 border border-[#3b6cf6]/45 text-xs font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.22em] text-[#93c5fd]">
+                {levelUpModal.rankChanged ? <Award size={13} className="text-[#fbbf24]" /> : <Sparkles size={13} />}
+                <span>{levelUpModal.rankChanged ? "[ ! RANK PROMOTION ]" : "[ ! LEVEL UP ]"}</span>
+              </div>
+
+              <div>
+                <p className="font-mono text-3xl font-bold text-white tracking-tight">
+                  Lv.{levelUpModal.prevLevel} <span className="text-[#60a5fa]">-&gt;</span>{" "}
+                  <span className="text-[#93c5fd]">Lv.{levelUpModal.newLevel}</span>
+                </p>
+                <p className="font-[family-name:var(--font-rajdhani)] text-lg font-bold uppercase tracking-widest text-[#fcd34d] mt-1">
+                  {levelUpModal.newRank}
+                </p>
+              </div>
+
+              <div className="p-3 rounded-xl bg-[var(--surface-0)]/85 border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]">
+                {levelUpModal.rankChanged ? (
+                  <p>
+                    Hunter Authority elevated from{" "}
+                    <span className="text-white font-semibold">{levelUpModal.prevRank}</span> to{" "}
+                    <span className="text-[#fcd34d] font-semibold">{levelUpModal.newRank}</span>.
+                    <br />
+                    <span className="text-[#93c5fd] mt-1 inline-block">{levelUpModal.benefit}</span>
+                  </p>
+                ) : (
+                  <p>
+                    Player capacity expanded. {levelUpModal.benefit}.
+                  </p>
+                )}
+              </div>
+
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.97 }}
+                onClick={() => {
+                  haptic("tick");
+                  dismissLevelUp();
+                }}
+                className="w-full h-11 rounded-xl bg-[#3b6cf6] hover:bg-[#2a5be6] font-[family-name:var(--font-rajdhani)] text-sm font-bold uppercase tracking-widest text-white shadow-[0_0_20px_rgba(59,108,246,0.45)] transition-colors"
+              >
+                ACCEPT
+              </motion.button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  );
+}

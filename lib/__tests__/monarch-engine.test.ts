@@ -14,6 +14,7 @@ import {
   applyDec1BbqBackfill,
   applyNov30CleanStart,
   applyShadowStateReset,
+  computeDailyQuestStatus,
   computeStreakAndCombo,
   computeWeeklyTraining,
   computeWorkoutClock,
@@ -22,6 +23,7 @@ import {
   EPOCH_BASELINE_KG,
   EPOCH_RESET_VERSION,
   EPOCH_START_DATE,
+  getDailyTotals,
   getTodayKey,
   isRealActivityDay,
   syncBossSlainIds,
@@ -630,5 +632,67 @@ describe("Dec 1 BBQ Nation Backfill, Past-Date Logging & 2-Block CG Regimen", ()
     expect(reset.days).toBe(dec2Days);
 
     expect(applyShadowStateReset(reset)).toBe(reset);
+  });
+
+  it("tracks Daily Quest 5/5 completion, OMAD sealed timestamp, and idempotent sweep XP", () => {
+    const todayKey = getTodayKey();
+    useMonarchStore.setState({
+      earnedXp: 0,
+      days: { [todayKey]: createEmptyDay(todayKey) },
+      pendingSyncDates: [],
+    });
+
+    const store = useMonarchStore.getState();
+    const firstLock = store.lockDinnerSkip();
+    expect(firstLock.alreadyLocked).toBe(false);
+    expect(firstLock.xpAwarded).toBeGreaterThan(0);
+
+    const sealedDay = useMonarchStore.getState().days[todayKey];
+    expect(sealedDay.dinnerSkipped).toBe(true);
+    expect(sealedDay.omadSealedAtIso).toBeTruthy();
+
+    const secondLock = store.lockDinnerSkip();
+    expect(secondLock.alreadyLocked).toBe(true);
+    expect(secondLock.xpAwarded).toBe(0);
+
+    const sweep1 = store.claimDailyQuestSweep();
+    expect(sweep1.alreadyClaimed).toBe(false);
+    expect(sweep1.xpAwarded).toBeGreaterThanOrEqual(50);
+
+    const sweep2 = store.claimDailyQuestSweep();
+    expect(sweep2.alreadyClaimed).toBe(true);
+    expect(sweep2.xpAwarded).toBe(0);
+
+    const fullDay: DayRecord = {
+      ...sealedDay,
+      survivalFloorCleared: true,
+      samsungSteps: 12500,
+      foods: [
+        {
+          id: "f1",
+          timeIso: new Date().toISOString(),
+          label: "Chicken + Whey",
+          kcal: 1550,
+          proteinG: 165,
+          multiplier: 1,
+        },
+      ],
+      readingLogs: [
+        {
+          id: "r1",
+          timeIso: new Date().toISOString(),
+          bookId: "b1",
+          bookTitle: "Test",
+          fromPage: 10,
+          toPage: 16,
+          pagesDelta: 6,
+        },
+      ],
+    };
+    const totals = getDailyTotals(fullDay, 1800, 165);
+    const dq = computeDailyQuestStatus(fullDay, totals, 5, 12000);
+    expect(dq.completedCount).toBe(5);
+    expect(dq.totalCount).toBe(5);
+    expect(dq.allDone).toBe(true);
   });
 });

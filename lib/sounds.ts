@@ -5,6 +5,25 @@ if (typeof window !== "undefined") {
   muted = localStorage.getItem("system-muted") === "true";
 }
 
+export type HapticKind = "tick" | "set" | "seal" | "quest" | "levelup";
+
+const HAPTIC_PATTERNS: Record<HapticKind, number | number[]> = {
+  tick: 12,
+  set: 30,
+  seal: [35, 40, 80],
+  quest: [35, 30, 55],
+  levelup: [55, 35, 55, 35, 130],
+};
+
+export function haptic(kind: HapticKind) {
+  if (typeof navigator === "undefined") return;
+  try {
+    navigator.vibrate?.(HAPTIC_PATTERNS[kind]);
+  } catch {
+    // haptics optional
+  }
+}
+
 export function toggleMute(): boolean {
   muted = !muted;
   if (typeof window !== "undefined") {
@@ -34,62 +53,133 @@ function getContext(): AudioContext | null {
   return ctx;
 }
 
-export function playQuestComplete() {
+function scheduleTone(
+  ac: AudioContext,
+  opts: {
+    freq: number;
+    endFreq?: number;
+    type?: OscillatorType;
+    startOffset?: number;
+    duration: number;
+    peakGain: number;
+    attack?: number;
+  }
+) {
+  const start = ac.currentTime + (opts.startOffset ?? 0);
+  const osc = ac.createOscillator();
+  const gain = ac.createGain();
+  osc.type = opts.type ?? "sine";
+  osc.frequency.setValueAtTime(opts.freq, start);
+  if (opts.endFreq && opts.endFreq !== opts.freq) {
+    osc.frequency.exponentialRampToValueAtTime(opts.endFreq, start + opts.duration);
+  }
+  const attack = Math.min(opts.attack ?? 0.012, opts.duration * 0.4);
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.linearRampToValueAtTime(opts.peakGain, start + attack);
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + opts.duration);
+  osc.connect(gain).connect(ac.destination);
+  osc.start(start);
+  osc.stop(start + opts.duration + 0.01);
+}
+
+export function playSystemPing() {
+  haptic("tick");
   if (muted) return;
   try {
     const ac = getContext();
     if (!ac) return;
-    const osc = ac.createOscillator();
-    const gain = ac.createGain();
-    osc.type = "triangle";
-    osc.frequency.value = 1200;
-    gain.gain.setValueAtTime(0.25, ac.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.16);
-    osc.connect(gain).connect(ac.destination);
-    osc.start(ac.currentTime);
-    osc.stop(ac.currentTime + 0.16);
+    scheduleTone(ac, { freq: 880, type: "triangle", duration: 0.13, peakGain: 0.14 });
+    scheduleTone(ac, { freq: 1320, type: "sine", duration: 0.14, peakGain: 0.08, startOffset: 0.015 });
+  } catch {
+    // audio optional
+  }
+}
+
+export function playSetLock() {
+  haptic("set");
+  if (muted) return;
+  try {
+    const ac = getContext();
+    if (!ac) return;
+    scheduleTone(ac, { freq: 180, endFreq: 110, type: "triangle", duration: 0.085, peakGain: 0.22, attack: 0.005 });
+    scheduleTone(ac, { freq: 987.77, type: "sine", duration: 0.09, peakGain: 0.1, startOffset: 0.012, attack: 0.005 });
+  } catch {
+    // audio optional
+  }
+}
+
+export function playQuestComplete() {
+  haptic("quest");
+  if (muted) return;
+  try {
+    const ac = getContext();
+    if (!ac) return;
+    scheduleTone(ac, { freq: 1046.5, type: "triangle", duration: 0.14, peakGain: 0.18 });
+    scheduleTone(ac, { freq: 1318.51, type: "sine", duration: 0.24, peakGain: 0.18, startOffset: 0.07 });
+    scheduleTone(ac, { freq: 2093, type: "sine", duration: 0.18, peakGain: 0.05, startOffset: 0.07 });
+  } catch {
+    // audio optional
+  }
+}
+
+export function playPrCrit() {
+  haptic("levelup");
+  if (muted) return;
+  try {
+    const ac = getContext();
+    if (!ac) return;
+    const notes = [587.33, 880, 1174.66];
+    notes.forEach((f, idx) => {
+      scheduleTone(ac, {
+        freq: f,
+        type: idx === 0 ? "triangle" : "sine",
+        duration: 0.26,
+        peakGain: 0.16,
+        startOffset: idx * 0.055,
+      });
+    });
   } catch {
     // audio optional
   }
 }
 
 export function playLevelUp() {
+  haptic("levelup");
   if (muted) return;
   try {
     const ac = getContext();
     if (!ac) return;
-    const osc = ac.createOscillator();
-    const gain = ac.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(440, ac.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(880, ac.currentTime + 0.3);
-    gain.gain.setValueAtTime(0.28, ac.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.5);
-    osc.connect(gain).connect(ac.destination);
-    osc.start(ac.currentTime);
-    osc.stop(ac.currentTime + 0.5);
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((f, idx) => {
+      scheduleTone(ac, {
+        freq: f,
+        type: idx === 3 ? "triangle" : "sine",
+        duration: idx === 3 ? 0.55 : 0.22,
+        peakGain: idx === 3 ? 0.2 : 0.15,
+        startOffset: idx * 0.075,
+      });
+    });
   } catch {
     // audio optional
   }
 }
 
 export function playRankUp() {
+  haptic("levelup");
   if (muted) return;
   try {
     const ac = getContext();
     if (!ac) return;
-    const freqs = [440, 554, 659];
-    freqs.forEach((f) => {
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = "sine";
-      osc.frequency.value = f;
-      gain.gain.setValueAtTime(0.001, ac.currentTime);
-      gain.gain.linearRampToValueAtTime(0.18, ac.currentTime + 0.18);
-      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.95);
-      osc.connect(gain).connect(ac.destination);
-      osc.start(ac.currentTime);
-      osc.stop(ac.currentTime + 0.95);
+    const chord = [440, 554.37, 659.25, 880];
+    chord.forEach((f, idx) => {
+      scheduleTone(ac, {
+        freq: f,
+        type: idx === 0 ? "triangle" : "sine",
+        duration: 1.05,
+        peakGain: 0.14 / (1 + idx * 0.15),
+        attack: 0.12,
+        startOffset: idx * 0.04,
+      });
     });
   } catch {
     // audio optional
@@ -97,24 +187,37 @@ export function playRankUp() {
 }
 
 export function playShadowArise() {
+  haptic("seal");
   if (muted) return;
   try {
     const ac = getContext();
     if (!ac) return;
-    const freqs = [110, 220, 329.63, 440];
-    freqs.forEach((f, idx) => {
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = idx === 0 ? "triangle" : "sine";
-      osc.frequency.setValueAtTime(f * 0.92, ac.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(f, ac.currentTime + 0.25);
-      gain.gain.setValueAtTime(0.001, ac.currentTime);
-      gain.gain.linearRampToValueAtTime(0.14 / (idx + 1), ac.currentTime + 0.12);
-      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.7);
-      osc.connect(gain).connect(ac.destination);
-      osc.start(ac.currentTime);
-      osc.stop(ac.currentTime + 0.7);
+    scheduleTone(ac, { freq: 110, endFreq: 65, type: "triangle", duration: 0.55, peakGain: 0.22, attack: 0.02 });
+    const pad = [220, 261.63, 329.63, 493.88];
+    pad.forEach((f, idx) => {
+      scheduleTone(ac, {
+        freq: f * 0.94,
+        endFreq: f,
+        type: "sine",
+        duration: 0.72,
+        peakGain: 0.11 / (idx * 0.4 + 1),
+        attack: 0.09,
+        startOffset: 0.04 + idx * 0.055,
+      });
     });
+  } catch {
+    // audio optional
+  }
+}
+
+export function playDailyQuestOpen() {
+  haptic("tick");
+  if (muted) return;
+  try {
+    const ac = getContext();
+    if (!ac) return;
+    scheduleTone(ac, { freq: 660, type: "sine", duration: 0.14, peakGain: 0.12 });
+    scheduleTone(ac, { freq: 990, type: "triangle", duration: 0.2, peakGain: 0.11, startOffset: 0.05 });
   } catch {
     // audio optional
   }
@@ -125,34 +228,7 @@ export function playQuestFailed() {
   try {
     const ac = getContext();
     if (!ac) return;
-    const osc = ac.createOscillator();
-    const gain = ac.createGain();
-    osc.type = "sine";
-    osc.frequency.value = 220;
-    gain.gain.setValueAtTime(0.25, ac.currentTime);
-    gain.gain.linearRampToValueAtTime(0.001, ac.currentTime + 0.12);
-    osc.connect(gain).connect(ac.destination);
-    osc.start(ac.currentTime);
-    osc.stop(ac.currentTime + 0.12);
-  } catch {
-    // audio optional
-  }
-}
-
-export function playSystemPing() {
-  if (muted) return;
-  try {
-    const ac = getContext();
-    if (!ac) return;
-    const osc = ac.createOscillator();
-    const gain = ac.createGain();
-    osc.type = "triangle";
-    osc.frequency.value = 800;
-    gain.gain.setValueAtTime(0.16, ac.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.1);
-    osc.connect(gain).connect(ac.destination);
-    osc.start(ac.currentTime);
-    osc.stop(ac.currentTime + 0.1);
+    scheduleTone(ac, { freq: 220, endFreq: 165, type: "sine", duration: 0.16, peakGain: 0.2 });
   } catch {
     // audio optional
   }

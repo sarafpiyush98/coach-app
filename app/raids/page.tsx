@@ -111,9 +111,26 @@ export default function RaidsPage() {
   );
   const benchVol = store.exerciseLogs?.cg_bench_vol;
   const benchPct = Math.min(100, Math.round((benchHeavyE1rm / 100) * 100));
+  const benchWaves = [
+    { label: "65 x 8", targetE1rm: 82 },
+    { label: "77.5 x 5", targetE1rm: 89 },
+    { label: "90 x 3", targetE1rm: 98 },
+    { label: "100 x 1", targetE1rm: 100 },
+  ];
+
+  const remainingBossKg = Math.max(0, Math.round((store.weightEma - currentWeightBoss.targetKg) * 10) / 10);
+  const bossHpRemainingPct = Math.max(0, 100 - weightProgress);
 
   const kiliGoal = 5895;
   const kiliPct = Math.min(100, Math.round((store.kiliMeters / kiliGoal) * 100));
+  const kiliCamps = [
+    { name: "Machame", meters: 1800, short: "1.8k" },
+    { name: "Shira", meters: 3840, short: "3.8k" },
+    { name: "Barranco", meters: 3960, short: "4.0k" },
+    { name: "Barafu", meters: 4673, short: "4.7k" },
+    { name: "Uhuru", meters: 5895, short: "5.9k" },
+  ];
+  const nextKiliCamp = kiliCamps.find((c) => store.kiliMeters < c.meters) ?? null;
   const zone2Pct = Math.min(
     100,
     Math.round((kiliStats.zone2MinutesThisWeek / kiliStats.zone2TargetMin) * 100)
@@ -139,7 +156,7 @@ export default function RaidsPage() {
       </header>
 
       {/* RAID I: VESSEL MASS (TREND VS RAW + ADAPTIVE TDEE) */}
-      <section className="rounded-2xl monarch-hero p-5 space-y-3.5">
+      <section className="rounded-2xl monarch-hero hud-corners p-5 space-y-3.5">
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.15em] text-[#60a5fa]">
@@ -160,11 +177,19 @@ export default function RaidsPage() {
           </div>
         </div>
 
-        <div className="h-2 rounded-full bg-[var(--surface-0)] overflow-hidden">
-          <div
-            className="h-full progress-blue transition-all duration-300"
-            style={{ width: `${weightProgress}%` }}
-          />
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[10px] font-mono">
+            <span className="text-[#fca5a5] font-semibold">
+              BOSS HP · {remainingBossKg.toFixed(1)} kg LEFT
+            </span>
+            <span className="text-[#93c5fd]">{weightProgress}% DEALT</span>
+          </div>
+          <div className="h-2.5 rounded-full bg-[var(--surface-0)] overflow-hidden border border-[#ef4444]/25">
+            <div
+              className="h-full boss-hp-fill mana-bar-fill transition-all duration-500"
+              style={{ width: `${Math.max(4, bossHpRemainingPct)}%` }}
+            />
+          </div>
         </div>
 
         <div className="p-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-2">
@@ -218,7 +243,7 @@ export default function RaidsPage() {
             const currentlySlain = store.weightEma <= boss.targetKg;
             const previouslySlain = (store.slainBossIds ?? []).includes(boss.id);
             const badgeText = currentlySlain
-              ? "SLAIN"
+              ? "SLAIN ✓"
               : previouslySlain
                 ? "RE-CONTESTED"
                 : `${boss.targetKg}kg`;
@@ -227,11 +252,11 @@ export default function RaidsPage() {
                 key={boss.id}
                 className={`p-2.5 rounded-xl border text-[11px] flex items-center justify-between ${
                   currentlySlain
-                    ? "bg-[#22c55e]/10 border-[#22c55e]/35 text-[#4ade80]"
+                    ? "bg-[#22c55e]/12 border-[#22c55e]/45 text-[#4ade80] s-tier-glint"
                     : previouslySlain
                       ? "bg-[#8b5cf6]/10 border-[#8b5cf6]/35 text-[#c4b5fd]"
                       : boss.id === currentWeightBoss.id
-                        ? "bg-[#3b6cf6]/10 border-[#3b6cf6]/45 text-[var(--text-primary)]"
+                        ? "bg-[#3b6cf6]/12 border-[#3b6cf6]/50 text-[var(--text-primary)]"
                         : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-muted)]"
                 }`}
               >
@@ -246,7 +271,10 @@ export default function RaidsPage() {
       </section>
 
       {/* RAID II: VULCAN'S ANVIL (100 KG BENCH) */}
-      <section className="rounded-2xl monarch-card p-5 space-y-3">
+      <section
+        style={{ "--hud-corner-color": "rgba(245, 158, 11, 0.65)" } as React.CSSProperties}
+        className="rounded-2xl monarch-card hud-corners p-5 space-y-3"
+      >
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.15em] text-[#f59e0b]">
@@ -267,12 +295,27 @@ export default function RaidsPage() {
         </div>
         <div className="h-2 rounded-full bg-[var(--surface-0)] overflow-hidden">
           <div
-            className="h-full progress-gold transition-all duration-300"
+            className="h-full progress-gold mana-bar-fill transition-all duration-300"
             style={{ width: `${benchPct}%` }}
           />
         </div>
-        <div className="flex items-center justify-between text-[11px] font-mono text-[var(--text-secondary)]">
-          <span>Wave: 57.5-65 x 8 -&gt; 70-77.5 x 5 -&gt; 80-90 x 3 -&gt; 100 x 1 (Spotter)</span>
+        <div className="grid grid-cols-4 gap-1.5 font-mono text-[10px]">
+          {benchWaves.map((w) => {
+            const cleared = benchHeavyE1rm >= w.targetE1rm;
+            return (
+              <div
+                key={w.label}
+                className={`py-1.5 px-1 rounded-lg border text-center ${
+                  cleared
+                    ? "bg-[#f59e0b]/15 border-[#f59e0b]/50 text-[#fcd34d] font-semibold"
+                    : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-muted)]"
+                }`}
+              >
+                <div>{w.label}</div>
+                <div className="text-[9px] opacity-80">{w.targetE1rm} e1RM</div>
+              </div>
+            );
+          })}
         </div>
         {benchVol && (
           <p className="text-[11px] font-mono text-[var(--text-muted)]">
@@ -282,7 +325,10 @@ export default function RaidsPage() {
       </section>
 
       {/* RAID III: UHURU PEAK (5,895m KILIMANJARO + READINESS CHECKLIST) */}
-      <section className="rounded-2xl monarch-card p-5 space-y-3.5">
+      <section
+        style={{ "--hud-corner-color": "rgba(34, 197, 94, 0.65)" } as React.CSSProperties}
+        className="rounded-2xl monarch-card hud-corners p-5 space-y-3.5"
+      >
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.15em] text-[#22c55e]">
@@ -296,15 +342,40 @@ export default function RaidsPage() {
             <div className="text-sm font-bold text-[#4ade80] whitespace-nowrap">
               {store.kiliMeters} / {kiliGoal}m
             </div>
-            <div className="text-[10px] text-[var(--text-muted)]">{kiliPct}% Ascent</div>
+            <div className="text-[10px] text-[var(--text-muted)]">
+              {kiliPct}% Ascent{nextKiliCamp ? ` · ${nextKiliCamp.meters - store.kiliMeters}m to ${nextKiliCamp.name}` : ""}
+            </div>
           </div>
         </div>
 
         <div className="h-2 rounded-full bg-[var(--surface-0)] overflow-hidden">
           <div
-            className="h-full progress-green transition-all duration-300"
+            className="h-full progress-green mana-bar-fill transition-all duration-300"
             style={{ width: `${kiliPct}%` }}
           />
+        </div>
+
+        {/* 5-Camp Altitude Track */}
+        <div className="grid grid-cols-5 gap-1 font-mono text-[9px]">
+          {kiliCamps.map((camp) => {
+            const reached = store.kiliMeters >= camp.meters;
+            const isNext = nextKiliCamp?.name === camp.name;
+            return (
+              <div
+                key={camp.name}
+                className={`py-1.5 px-1 rounded-lg border text-center ${
+                  reached
+                    ? "bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80] font-semibold"
+                    : isNext
+                      ? "bg-[#3b6cf6]/12 border-[#3b6cf6]/40 text-[#93c5fd]"
+                      : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-muted)]"
+                }`}
+              >
+                <div className="truncate">{camp.name}</div>
+                <div className="opacity-80">{camp.short}</div>
+              </div>
+            );
+          })}
         </div>
 
         <div className="grid grid-cols-2 gap-2">

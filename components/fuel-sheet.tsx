@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   BookmarkPlus,
   Check,
@@ -11,6 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useSystemFxStore } from "@/components/ui/system-fx";
 import { useToastStore } from "@/components/ui/system-toast";
 import {
   evaluateFoodViability,
@@ -92,8 +94,11 @@ export function FuelSheet({
   onClose: () => void;
   initialTab?: FuelTab;
 }) {
-  if (!open) return null;
-  return <FuelSheetBody key={initialTab} onClose={onClose} initialTab={initialTab} />;
+  return (
+    <AnimatePresence>
+      {open && <FuelSheetBody key={initialTab} onClose={onClose} initialTab={initialTab} />}
+    </AnimatePresence>
+  );
 }
 
 function FuelSheetBody({
@@ -105,6 +110,7 @@ function FuelSheetBody({
 }) {
   const store = useMonarchStore();
   const addToast = useToastStore((s) => s.add);
+  const spawnFloat = useSystemFxStore((s) => s.spawnFloat);
 
   const todayKey = useTodayKey();
   const yesterdayKey = shiftDateKey(todayKey, -1);
@@ -263,12 +269,13 @@ function FuelSheetBody({
     });
   }
 
-  function handleLogPlate() {
+  function handleLogPlate(coords?: { x?: number; y?: number }) {
     if (plate.length === 0) return;
     const res = store.logFoodBatch(plate, slot, targetDateKey);
     const dateSuffix = isBackfill ? ` on ${targetDateKey}` : "";
     if (res.hasAbsRaid) {
       playShadowArise();
+      spawnFloat({ text: `RAID +${res.xpAwarded} XP`, tone: "gold", x: coords?.x, y: coords?.y });
       addToast({
         title: `RAID LOGGED${isBackfill ? ` (${targetDateKey})` : ""} (+75 XP RAID)`,
         message: "OMAD window auto-sealed cleanly.",
@@ -276,6 +283,7 @@ function FuelSheetBody({
       });
     } else {
       playQuestComplete();
+      spawnFloat({ text: `+${res.xpAwarded} XP`, tone: "green", x: coords?.x, y: coords?.y });
       addToast({
         title:
           res.count === 1
@@ -331,12 +339,20 @@ function FuelSheetBody({
   const remainingProtein = Math.max(0, totals.targetProteinG - totals.proteinG);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4"
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.18 }}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs p-0 sm:p-4"
       onClick={onClose}
     >
-      <div
-        className="w-full max-w-lg rounded-t-3xl sm:rounded-2xl bg-[var(--surface-1)] border border-[var(--border-subtle)] flex flex-col max-h-[88vh] overflow-hidden"
+      <motion.div
+        initial={{ y: 40, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        exit={{ y: 36, opacity: 0 }}
+        transition={{ type: "spring", stiffness: 360, damping: 32 }}
+        className="w-full max-w-lg rounded-t-3xl sm:rounded-2xl bg-[var(--surface-1)] border border-[var(--border-accent)] flex flex-col max-h-[88vh] overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Sticky Header */}
@@ -558,7 +574,9 @@ function FuelSheetBody({
                   className={`p-3 rounded-xl border transition-colors ${
                     qty > 0
                       ? "bg-[#3b6cf6]/10 border-[#3b6cf6]/45"
-                      : "bg-[var(--surface-2)] border-transparent hover:border-[var(--border-subtle)]"
+                      : viability.tier === "S"
+                        ? "bg-[var(--surface-2)] s-tier-glint"
+                        : "bg-[var(--surface-2)] border-transparent hover:border-[var(--border-subtle)]"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2.5">
@@ -627,7 +645,8 @@ function FuelSheetBody({
                           </button>
                         </div>
                       ) : (
-                        <button
+                        <motion.button
+                          whileTap={{ scale: 0.93 }}
                           onClick={() =>
                             addOrBumpPlate({
                               key,
@@ -644,7 +663,7 @@ function FuelSheetBody({
                         >
                           <Plus size={13} />
                           <span>Plate</span>
-                        </button>
+                        </motion.button>
                       )}
                     </div>
                   </div>
@@ -937,19 +956,20 @@ function FuelSheetBody({
                   <span>Save combo</span>
                 </button>
               )}
-              <button
-                onClick={handleLogPlate}
-                className="flex-1 h-11 rounded-xl bg-[#3b6cf6] hover:bg-[#2f5ee5] text-white text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors"
+              <motion.button
+                whileTap={{ scale: 0.97 }}
+                onClick={(e) => handleLogPlate({ x: e.clientX, y: e.clientY })}
+                className="flex-1 h-11 rounded-xl bg-[#3b6cf6] hover:bg-[#2f5ee5] text-white text-sm font-semibold flex items-center justify-center gap-1.5 shadow-[0_0_16px_rgba(59,108,246,0.3)] transition-colors"
               >
                 <Check size={15} />
                 <span>
                   Log {plate.length} {plate.length === 1 ? "dish" : "dishes"} ({slot})
                 </span>
-              </button>
+              </motion.button>
             </div>
           </div>
         )}
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

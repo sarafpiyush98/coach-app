@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   BookOpen,
   Check,
@@ -9,6 +10,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useSystemFxStore } from "@/components/ui/system-fx";
 import { useToastStore } from "@/components/ui/system-toast";
 import {
   computeReadingStreak,
@@ -29,13 +31,16 @@ export function ReadingSheet({
   onClose: () => void;
   initialMode?: "update" | "add";
 }) {
-  if (!open) return null;
   return (
-    <ReadingSheetBody
-      key={initialMode}
-      onClose={onClose}
-      initialMode={initialMode}
-    />
+    <AnimatePresence>
+      {open && (
+        <ReadingSheetBody
+          key={initialMode}
+          onClose={onClose}
+          initialMode={initialMode}
+        />
+      )}
+    </AnimatePresence>
   );
 }
 
@@ -101,12 +106,20 @@ function ReadingSheetBody({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4"
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.18 }}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs p-0 sm:p-4"
       onClick={onClose}
     >
-      <div
-        className="w-full max-w-lg rounded-t-3xl sm:rounded-2xl bg-[var(--surface-1)] border border-[var(--border-subtle)] flex flex-col max-h-[88vh] overflow-hidden"
+      <motion.div
+        initial={{ y: 40, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        exit={{ y: 36, opacity: 0 }}
+        transition={{ type: "spring", stiffness: 360, damping: 32 }}
+        className="w-full max-w-lg rounded-t-3xl sm:rounded-2xl bg-[var(--surface-1)] border border-[var(--border-accent)] flex flex-col max-h-[88vh] overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -320,8 +333,8 @@ function ReadingSheetBody({
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }
 
@@ -334,6 +347,7 @@ function ActiveBookPanel({
 }) {
   const store = useMonarchStore();
   const addToast = useToastStore((s) => s.add);
+  const spawnFloat = useSystemFxStore((s) => s.spawnFloat);
 
   const [draftPageInput, setDraftPageInput] = useState(() =>
     String(activeBook.currentPage)
@@ -359,6 +373,7 @@ function ActiveBookPanel({
     const res = store.logBookPage(activeBook.id, draftPageNum);
     if (res.floorJustCleared) {
       playShadowArise();
+      spawnFloat({ text: `+${res.pagesDelta}p · +${res.xpAwarded} XP`, tone: "violet" });
       addToast({
         title: "DAILY READING FLOOR CLEARED (+25 XP)",
         message: `${activeBook.title} · p. ${prevPage} -> ${draftPageNum} (${res.todayPages}/${readingMin}p today)`,
@@ -367,6 +382,7 @@ function ActiveBookPanel({
       });
     } else if (res.finishedBook) {
       playShadowArise();
+      spawnFloat({ text: "TOME CLEARED!", tone: "gold" });
       addToast({
         title: `FINISHED: ${activeBook.title.toUpperCase()}`,
         message: `Reached p. ${draftPageNum} · ${res.todayPages}p logged today`,
@@ -376,6 +392,7 @@ function ActiveBookPanel({
     } else {
       playQuestComplete();
       const sign = res.pagesDelta > 0 ? `+${res.pagesDelta}` : `${res.pagesDelta}`;
+      spawnFloat({ text: `${sign}p`, tone: "blue" });
       addToast({
         title: `PAGE UPDATED (${sign}P)`,
         message: `${activeBook.title} · now on p. ${draftPageNum} (${res.todayPages}/${readingMin}p today)`,

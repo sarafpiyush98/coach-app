@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   Bluetooth,
   BookOpen,
   Calendar,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Droplets,
   Lock,
@@ -15,17 +17,20 @@ import {
   Pill,
   Plus,
   Scale,
+  Shield,
   Sparkles,
   Timer,
   X,
   Zap,
 } from "lucide-react";
 import { CombatSheet, formatRestDuration } from "@/components/combat-sheet";
+import { DailyQuestModal } from "@/components/daily-quest-modal";
 import { FuelSheet, tierBadgeStyle } from "@/components/fuel-sheet";
 import { MealPlanSheet } from "@/components/meal-plan-sheet";
 import { MuteToggle } from "@/components/mute-toggle";
 import { ReadingSheet } from "@/components/reading-sheet";
 import { WeightTrendChart } from "@/components/weight-trend-chart";
+import { useSystemFxStore } from "@/components/ui/system-fx";
 import { useToastStore } from "@/components/ui/system-toast";
 import { canUseWebBluetooth, readBleScaleWeight } from "@/lib/ble-scale";
 import {
@@ -49,8 +54,10 @@ import {
   type SplitId,
 } from "@/lib/monarch-catalog";
 import {
+  computeDailyQuestStatus,
   computeDeloadAdvisory,
   computeReadingStreak,
+  computeStreakAndCombo,
   computeWeeklyAvgKcal,
   computeWeeklyTraining,
   computeWorkoutClock,
@@ -59,14 +66,19 @@ import {
   getAmbientShadow,
   getDailyReadingPages,
   getDailyTotals,
+  isBellionUnlocked,
   levelFromMonarchXp,
   MOVEMENT_PRESETS,
   useMonarchStore,
+  type DailyQuestId,
   type MovementKind,
 } from "@/lib/monarch-store";
 import { useTodayKey } from "@/lib/use-today-key";
 import { DEFAULT_EMA_ALPHA, recomputeWeightTrend } from "@/lib/weight-engine";
 import {
+  haptic,
+  playDailyQuestOpen,
+  playLevelUp,
   playQuestComplete,
   playShadowArise,
   playSystemPing,
@@ -104,32 +116,134 @@ function SheetModal({
   title: string;
   children: React.ReactNode;
 }) {
-  if (!open) return null;
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={title}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-xs"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[var(--surface-1)] border-t sm:border border-[var(--border-subtle)] p-5 pb-8 sm:pb-5 space-y-4"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between">
-          <h3 className="text-base font-semibold text-[var(--text-primary)]">{title}</h3>
-          <button
-            onClick={onClose}
-            className="h-8 w-8 rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-secondary)] hover:text-white"
-            aria-label={`Close ${title}`}
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-xs"
+          onClick={onClose}
+        >
+          <motion.div
+            initial={{ y: 40, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: 36, opacity: 0 }}
+            transition={{ type: "spring", stiffness: 360, damping: 32 }}
+            className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[var(--surface-1)] border-t sm:border border-[var(--border-accent)] p-5 pb-8 sm:pb-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
           >
-            <X size={16} />
-          </button>
-        </div>
-        {children}
-      </div>
-    </div>
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-[var(--text-primary)]">{title}</h3>
+              <button
+                onClick={onClose}
+                className="h-8 w-8 rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-secondary)] hover:text-white"
+                aria-label={`Close ${title}`}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            {children}
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+function HoldToSealButton({
+  sealed,
+  fastingLabel,
+  onSeal,
+}: {
+  sealed: boolean;
+  fastingLabel: string | null;
+  onSeal: (coords?: { x?: number; y?: number }) => void;
+}) {
+  const [holding, setHolding] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  const lastCoordsRef = useRef<{ x?: number; y?: number }>({});
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  function startHold(e: React.PointerEvent<HTMLButtonElement>) {
+    if (sealed) return;
+    lastCoordsRef.current = { x: e.clientX, y: e.clientY };
+    haptic("tick");
+    setHolding(true);
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      setHolding(false);
+      onSeal(lastCoordsRef.current);
+    }, 520);
+  }
+
+  function cancelHold() {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setHolding(false);
+  }
+
+  return (
+    <motion.button
+      type="button"
+      disabled={sealed}
+      whileTap={sealed ? undefined : { scale: 0.98 }}
+      onPointerDown={startHold}
+      onPointerUp={cancelHold}
+      onPointerLeave={cancelHold}
+      onPointerCancel={cancelHold}
+      onKeyDown={(e) => {
+        if (!sealed && (e.key === "Enter" || e.key === " ")) {
+          e.preventDefault();
+          onSeal();
+        }
+      }}
+      className={`relative overflow-hidden h-11 rounded-xl text-sm font-medium flex items-center justify-center gap-1.5 border transition-colors select-none touch-none ${
+        sealed
+          ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
+          : holding
+            ? "bg-[#8b5cf6]/20 border-[#8b5cf6] text-[#e9d5ff]"
+            : "bg-[var(--surface-0)] hover:bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+      }`}
+      title={sealed ? "OMAD fasting window locked" : "Press & hold 0.5s to raise Shadow Barrier"}
+    >
+      {!sealed && (
+        <span
+          aria-hidden="true"
+          className="absolute inset-y-0 left-0 bg-gradient-to-r from-[#8b5cf6]/45 via-[#3b6cf6]/45 to-[#8b5cf6]/65 transition-[width] ease-linear"
+          style={{
+            width: holding ? "100%" : "0%",
+            transitionDuration: holding ? "520ms" : "120ms",
+          }}
+        />
+      )}
+      <span className="relative z-10 inline-flex items-center gap-1.5">
+        {sealed ? (
+          <>
+            <Check size={15} />
+            <span>{fastingLabel ? `Fasting ${fastingLabel}` : "OMAD sealed"}</span>
+          </>
+        ) : (
+          <>
+            <Lock size={14} className={holding ? "text-[#c4b5fd]" : ""} />
+            <span>{holding ? "Sealing..." : "Hold to Seal"}</span>
+          </>
+        )}
+      </span>
+    </motion.button>
   );
 }
 
@@ -138,6 +252,7 @@ const noopSubscribe = () => () => {};
 export default function CommandDeckPage() {
   const store = useMonarchStore();
   const addToast = useToastStore((s) => s.add);
+  const spawnFloat = useSystemFxStore((s) => s.spawnFloat);
 
   const hasHydrated = useMonarchStore((s) => s.hasHydrated);
   const webhookUrl = useMonarchStore((s) => s.webhookUrl);
@@ -147,6 +262,7 @@ export default function CommandDeckPage() {
   const clearSurvivalFloor = useMonarchStore((s) => s.clearSurvivalFloor);
   const logFoodPreset = useMonarchStore((s) => s.logFoodPreset);
   const lockDinnerSkip = useMonarchStore((s) => s.lockDinnerSkip);
+  const claimDailyQuestSweep = useMonarchStore((s) => s.claimDailyQuestSweep);
   const dismissCoachBanner = useMonarchStore((s) => s.dismissCoachBanner);
 
   const [combatOpen, setCombatOpen] = useState(false);
@@ -157,6 +273,8 @@ export default function CommandDeckPage() {
   const [readingSheetMode, setReadingSheetMode] = useState<"update" | "add">("update");
   const [stepsSheetOpen, setStepsSheetOpen] = useState(false);
   const [contextSheetOpen, setContextSheetOpen] = useState(false);
+  const [dailyQuestOpen, setDailyQuestOpen] = useState(false);
+  const [dailyQuestMode, setDailyQuestMode] = useState<"briefing" | "complete">("briefing");
   const [weightEditorOpen, setWeightEditorOpen] = useState(false);
   const [draftWeight, setDraftWeight] = useState(EPOCH_BASELINE_KG);
   const [draftBf, setDraftBf] = useState("");
@@ -165,6 +283,8 @@ export default function CommandDeckPage() {
   const [blePendingConfirmKg, setBlePendingConfirmKg] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => nowEpochMs());
   const handledUrlRef = useRef(false);
+  const autoOpenedQuestDayRef = useRef<string | null>(null);
+  const autoClaimedSweepDayRef = useRef<string | null>(null);
 
   const bleReady = useSyncExternalStore(
     noopSubscribe,
@@ -193,6 +313,8 @@ export default function CommandDeckPage() {
     [store.days, store.rawWeight, todayKey]
   );
   const directive = getAmbientShadow(store);
+  const streakSummary = useMemo(() => computeStreakAndCombo(store.days), [store.days]);
+  const bellionUnlocked = useMemo(() => isBellionUnlocked(store), [store]);
   const lvl = useMemo(
     () => levelFromMonarchXp(store.legacyXp + store.earnedXp),
     [store.legacyXp, store.earnedXp]
@@ -210,6 +332,10 @@ export default function CommandDeckPage() {
   const readingStreak = useMemo(
     () => computeReadingStreak(store.days, readingMin),
     [store.days, readingMin]
+  );
+  const dailyQuest = useMemo(
+    () => computeDailyQuestStatus(today, totals, readingMin, store.stepTarget || 12000),
+    [today, totals, readingMin, store.stepTarget]
   );
 
   const todayWeekday = getTodayWeekdayKey();
@@ -289,6 +415,59 @@ export default function CommandDeckPage() {
     const id = setInterval(() => setNowMs(nowEpochMs()), 1000);
     return () => clearInterval(id);
   }, [activeResume]);
+
+  // Keep live OMAD fasting clock ticking every minute while sealed
+  useEffect(() => {
+    if (!today.dinnerSkipped || dinnerOutMode || activeResume) return;
+    const id = setInterval(() => setNowMs(nowEpochMs()), 60_000);
+    return () => clearInterval(id);
+  }, [today.dinnerSkipped, dinnerOutMode, activeResume]);
+
+  // Auto-pop [ ! QUEST INFO ] once per day after hydration (unless launched via shortcut)
+  useEffect(() => {
+    if (!hasHydrated || typeof window === "undefined") return;
+    if (autoOpenedQuestDayRef.current === todayKey) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("quick") || params.get("sheet")) return;
+    autoOpenedQuestDayRef.current = todayKey;
+
+    const seenKey = `monarch-daily-quest-seen:${todayKey}`;
+    if (!dailyQuest.allDone && !window.localStorage.getItem(seenKey)) {
+      window.localStorage.setItem(seenKey, "1");
+      const raf = requestAnimationFrame(() => {
+        playDailyQuestOpen();
+        setDailyQuestMode("briefing");
+        setDailyQuestOpen(true);
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+  }, [hasHydrated, todayKey, dailyQuest.allDone]);
+
+  // Award +50 XP Daily Sweep Bonus when all 5 Daily Quests hit 5/5
+  useEffect(() => {
+    if (!hasHydrated) return;
+    if (!dailyQuest.allDone || today.dailyQuestSweepXpAwarded) return;
+    if (autoClaimedSweepDayRef.current === todayKey) return;
+    autoClaimedSweepDayRef.current = todayKey;
+
+    const raf = requestAnimationFrame(() => {
+      const res = claimDailyQuestSweep();
+      if (!res.alreadyClaimed) {
+        playLevelUp();
+        spawnFloat({ text: `+${res.xpAwarded} XP DAILY SWEEP!`, tone: "gold" });
+        setDailyQuestMode("complete");
+        setDailyQuestOpen(true);
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [
+    hasHydrated,
+    todayKey,
+    dailyQuest.allDone,
+    today.dailyQuestSweepXpAwarded,
+    claimDailyQuestSweep,
+    spawnFloat,
+  ]);
 
   const normGateRank = normalizeGateRankInput(store.gateRank as string);
   const prescribedPreview = useMemo(
@@ -402,7 +581,7 @@ export default function CommandDeckPage() {
     setWeightEditorOpen(true);
   }
 
-  function handleClear5mFloor() {
+  function handleClear5mFloor(coords?: { x?: number; y?: number }) {
     const res = store.clearSurvivalFloor();
     if (res.alreadyCleared) {
       playSystemPing();
@@ -414,6 +593,7 @@ export default function CommandDeckPage() {
       return;
     }
     playQuestComplete();
+    spawnFloat({ text: `+${res.xpAwarded} XP`, tone: "green", x: coords?.x, y: coords?.y });
     addToast({
       title: "E-RANK SURVIVAL FLOOR CLEARED",
       message: `No-Skip chain protected · +${res.xpAwarded} XP`,
@@ -421,9 +601,15 @@ export default function CommandDeckPage() {
     });
   }
 
-  function handleQuickMove(kind: MovementKind) {
+  function handleQuickMove(kind: MovementKind, coords?: { x?: number; y?: number }) {
     const res = store.logQuickMovement(kind);
     playQuestComplete();
+    spawnFloat({
+      text: `+${res.verticalGainM}m · +${res.xpAwarded} XP`,
+      tone: "green",
+      x: coords?.x,
+      y: coords?.y,
+    });
     addToast({
       title: `${MOVEMENT_PRESETS[kind].label.toUpperCase()} LOGGED`,
       message: `+${res.verticalGainM}m Kili ascent · +${res.xpAwarded} XP`,
@@ -489,12 +675,18 @@ export default function CommandDeckPage() {
     });
   }
 
-  function handleQuickPages(delta: number) {
+  function handleQuickPages(delta: number, coords?: { x?: number; y?: number }) {
     if (!activeBook) return;
     const targetPage = activeBook.currentPage + delta;
     const res = store.logBookPagesDelta(activeBook.id, delta);
     if (res.floorJustCleared) {
       playShadowArise();
+      spawnFloat({
+        text: `+${delta}p · +${res.xpAwarded} XP`,
+        tone: "violet",
+        x: coords?.x,
+        y: coords?.y,
+      });
       addToast({
         title: `DAILY READING FLOOR CLEARED (+${res.xpAwarded} XP)`,
         message: `${activeBook.title} · now p. ${targetPage} (${res.todayPages}/${readingMin}p today)`,
@@ -503,6 +695,7 @@ export default function CommandDeckPage() {
       });
     } else if (res.finishedBook) {
       playShadowArise();
+      spawnFloat({ text: "TOME CLEARED!", tone: "gold", x: coords?.x, y: coords?.y });
       addToast({
         title: `FINISHED: ${activeBook.title.toUpperCase()}`,
         message: `Reached p. ${targetPage}`,
@@ -510,6 +703,7 @@ export default function CommandDeckPage() {
       });
     } else {
       playQuestComplete();
+      spawnFloat({ text: `+${delta}p`, tone: "blue", x: coords?.x, y: coords?.y });
       addToast({
         title: `+${delta} PAGES LOGGED`,
         message: `${activeBook.title} · now p. ${targetPage} (${res.todayPages}/${readingMin}p today)`,
@@ -519,10 +713,11 @@ export default function CommandDeckPage() {
     }
   }
 
-  function handleFoodChip(presetId: string) {
+  function handleFoodChip(presetId: string, coords?: { x?: number; y?: number }) {
     const res = store.logFoodPreset(presetId, 1);
     if (res.isAbsRaid) {
       playShadowArise();
+      spawnFloat({ text: `RAID +${res.xpAwarded} XP`, tone: "gold", x: coords?.x, y: coords?.y });
       addToast({
         title: `AB's LUNCH RAID LOGGED (+${res.xpAwarded} XP)`,
         message: "160g P single-sitting bolus · OMAD auto-sealed!",
@@ -530,6 +725,7 @@ export default function CommandDeckPage() {
       });
     } else {
       playQuestComplete();
+      spawnFloat({ text: `+${res.xpAwarded} XP`, tone: "green", x: coords?.x, y: coords?.y });
       addToast({
         title: res.label.toUpperCase(),
         message: `Logged cleanly · +${res.xpAwarded} XP`,
@@ -578,10 +774,16 @@ export default function CommandDeckPage() {
     });
   }
 
-  function handleLockDinnerSkip() {
+  function handleLockDinnerSkip(coords?: { x?: number; y?: number }) {
     const res = store.lockDinnerSkip();
     if (res.alreadyLocked) return;
     playShadowArise();
+    spawnFloat({
+      text: `SWIGGY INTERCEPTED · +${res.xpAwarded} XP`,
+      tone: "violet",
+      x: coords?.x,
+      y: coords?.y,
+    });
     addToast({
       title: "OMAD WINDOW SEALED",
       message: `Fasting window locked · +${res.xpAwarded} XP · Swiggy intercepted`,
@@ -661,15 +863,40 @@ export default function CommandDeckPage() {
     }
   }
 
-  function handleRitual(kind: "water" | "electrolytes" | "creatine", label: string) {
+  function handleRitual(
+    kind: "water" | "electrolytes" | "creatine",
+    label: string,
+    coords?: { x?: number; y?: number }
+  ) {
     const res = store.toggleDailyRitual(kind);
     playSystemPing();
     if (res.done && res.xpAwarded > 0) {
+      spawnFloat({
+        text: `+${res.xpAwarded} XP`,
+        tone: kind === "water" ? "green" : kind === "electrolytes" ? "blue" : "violet",
+        x: coords?.x,
+        y: coords?.y,
+      });
       addToast({
         title: `${label.toUpperCase()} LOCKED (+${res.xpAwarded} XP)`,
         variant: "success",
         duration: 1600,
       });
+    }
+  }
+
+  function handleDailyQuestAction(id: DailyQuestId) {
+    if (id === "gate") {
+      setCombatOpen(true);
+    } else if (id === "protein") {
+      setFuelSheetOpen(true);
+    } else if (id === "omad") {
+      handleLockDinnerSkip();
+    } else if (id === "reading") {
+      setReadingSheetMode(activeBook ? "update" : "add");
+      setReadingSheetOpen(true);
+    } else if (id === "steps") {
+      setStepsSheetOpen(true);
     }
   }
 
@@ -703,52 +930,127 @@ export default function CommandDeckPage() {
 
   const rawVsEmaDelta = weightTrend.rawVsEmaDeltaKg;
 
+  const fastingAnchorIso =
+    today.dinnerSkipped && !dinnerOutMode
+      ? today.omadSealedAtIso ?? today.foods[today.foods.length - 1]?.timeIso ?? null
+      : null;
+  const fastingMinutes = fastingAnchorIso
+    ? Math.max(0, Math.floor((nowMs - new Date(fastingAnchorIso).getTime()) / 60_000))
+    : null;
+  const fastingLabel =
+    fastingMinutes !== null
+      ? `${Math.floor(fastingMinutes / 60)}h ${fastingMinutes % 60}m`
+      : null;
+
   return (
     <div className="max-w-lg mx-auto px-5 pt-6 pb-24 space-y-4">
-      {/* 1. SOLO LEVELING MINIMAL TOP BAR */}
-      <header className="h-11 flex items-center justify-between gap-1.5">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <h1 className="font-[family-name:var(--font-rajdhani)] text-lg font-bold tracking-wider uppercase text-[var(--text-primary)] shrink-0">
-            Monarch
-          </h1>
-          <Link
-            href="/status"
-            className="px-1.5 py-0.5 rounded-full bg-[#3b6cf6]/15 border border-[#3b6cf6]/35 font-mono text-[10px] font-semibold text-[#93c5fd] whitespace-nowrap shrink-0 hover:border-[#3b6cf6]"
-            title={`Lv.${lvl.level} · ${lvl.rank.title} · Hunter Status`}
-          >
-            Lv.{lvl.level} ·{" "}
-            {lvl.rank.title
-              .replace("-Rank", "")
-              .replace(" Level", "")
-              .replace("Shadow ", "")}
-          </Link>
-          <button
-            onClick={() => setContextSheetOpen(true)}
-            className="inline-flex items-center gap-0.5 px-2 py-1 rounded-full bg-[var(--surface-2)] text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0"
-          >
-            <span>{CONTEXTS[store.context].shortLabel}</span>
-            <ChevronDown size={11} />
-          </button>
-        </div>
+      {/* 1. SOLO LEVELING MINIMAL TOP BAR + LIVE XP RAIL */}
+      <div className="space-y-2">
+        <header className="h-11 flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h1 className="font-[family-name:var(--font-rajdhani)] text-lg font-bold tracking-wider uppercase text-[var(--text-primary)] shrink-0">
+              Monarch
+            </h1>
+            <Link
+              href="/status"
+              className="px-1.5 py-0.5 rounded-full bg-[#3b6cf6]/15 border border-[#3b6cf6]/40 font-mono text-[10px] font-semibold text-[#93c5fd] whitespace-nowrap shrink-0 hover:border-[#3b6cf6]"
+              title={`Lv.${lvl.level} · ${lvl.rank.title} · Hunter Status`}
+            >
+              Lv.{lvl.level} ·{" "}
+              {lvl.rank.title
+                .replace("-Rank", "")
+                .replace(" Level", "")
+                .replace("Shadow ", "")}
+            </Link>
+            <button
+              onClick={() => setContextSheetOpen(true)}
+              className="inline-flex items-center gap-0.5 px-2 py-1 rounded-full bg-[var(--surface-2)] text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>{CONTEXTS[store.context].shortLabel}</span>
+              <ChevronDown size={11} />
+            </button>
+          </div>
 
-        <button
-          onClick={openWeightEditor}
-          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-full bg-[var(--surface-1)] border border-[var(--border-subtle)] font-mono tabular-nums text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-accent)] transition-colors whitespace-nowrap shrink-0"
-          title={`Trend ${store.weightEma} kg · Raw ${store.rawWeight} kg`}
+          <button
+            onClick={openWeightEditor}
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-full bg-[var(--surface-1)] border border-[var(--border-subtle)] font-mono tabular-nums text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-accent)] transition-colors whitespace-nowrap shrink-0"
+            title={`Trend ${store.weightEma} kg · Raw ${store.rawWeight} kg`}
+          >
+            <Scale size={12} className="text-[var(--text-secondary)]" />
+            <span>{store.weightEma} kg</span>
+            {Math.abs(rawVsEmaDelta) >= 1.0 && (
+              <span
+                className={`text-[10px] ${
+                  rawVsEmaDelta > 0 ? "text-[#fbbf24]" : "text-[#4ade80]"
+                }`}
+              >
+                {rawVsEmaDelta > 0 ? `+${rawVsEmaDelta}` : rawVsEmaDelta}
+              </span>
+            )}
+          </button>
+        </header>
+
+        {/* Live XP Progress Rail */}
+        <Link href="/status" className="block group space-y-1">
+          <div className="h-[3px] w-full rounded-full bg-[var(--surface-2)] overflow-hidden">
+            <div
+              className="h-full progress-blue mana-bar-fill transition-all duration-500"
+              style={{ width: `${Math.max(4, Math.round(lvl.progress))}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] transition-colors">
+            <span>
+              XP {lvl.xpIntoLevel}/{lvl.currentLevelXp} · {streakSummary.comboMultiplier}x combo
+            </span>
+            <span>{lvl.xpNeeded} XP to Lv.{lvl.level + 1}</span>
+          </div>
+        </Link>
+
+        {/* Compact [ ! DAILY QUEST · X/5 ] Trigger Strip */}
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.985 }}
+          onClick={() => {
+            playDailyQuestOpen();
+            setDailyQuestMode(dailyQuest.allDone ? "complete" : "briefing");
+            setDailyQuestOpen(true);
+          }}
+          className={`w-full px-3.5 py-2 rounded-xl border flex items-center justify-between gap-2.5 text-left transition-colors ${
+            dailyQuest.allDone
+              ? "bg-[#22c55e]/10 border-[#22c55e]/40"
+              : "bg-[var(--surface-1)]/90 border-[#3b6cf6]/30 hover:border-[#3b6cf6]/55"
+          }`}
         >
-          <Scale size={12} className="text-[var(--text-secondary)]" />
-          <span>{store.weightEma} kg</span>
-          {Math.abs(rawVsEmaDelta) >= 1.0 && (
+          <div className="flex items-center gap-2 min-w-0">
             <span
-              className={`text-[10px] ${
-                rawVsEmaDelta > 0 ? "text-[#fbbf24]" : "text-[#4ade80]"
+              className={`font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-widest shrink-0 ${
+                dailyQuest.allDone ? "text-[#4ade80]" : "text-[#93c5fd]"
               }`}
             >
-              {rawVsEmaDelta > 0 ? `+${rawVsEmaDelta}` : rawVsEmaDelta}
+              [ ! ] DAILY QUEST
             </span>
-          )}
-        </button>
-      </header>
+            <div className="flex items-center gap-1">
+              {dailyQuest.items.map((q) => (
+                <span
+                  key={q.id}
+                  className={`h-1.5 w-3.5 rounded-full transition-colors ${
+                    q.done
+                      ? "bg-[#22c55e] shadow-[0_0_6px_rgba(34,197,94,0.65)]"
+                      : "bg-[var(--surface-3)]"
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0 font-mono text-[11px]">
+            <span className={dailyQuest.allDone ? "text-[#4ade80] font-semibold" : "text-[#93c5fd]"}>
+              {dailyQuest.completedCount}/{dailyQuest.totalCount}
+            </span>
+            <ChevronRight size={13} className="text-[var(--text-muted)]" />
+          </div>
+        </motion.button>
+      </div>
 
       {/* 2. TODAY'S VITALS STRIP */}
       <section className="grid grid-cols-3 gap-2.5">
@@ -775,7 +1077,7 @@ export default function CommandDeckPage() {
           </div>
           <div className="mt-2.5 h-1 rounded-full bg-[var(--surface-0)] overflow-hidden">
             <div
-              className={`h-full transition-all duration-300 ${
+              className={`h-full transition-all duration-300 ${stepPct > 0 ? "mana-bar-fill " : ""}${
                 samsungSteps >= 10000 ? "progress-green" : "progress-blue"
               }`}
               style={{ width: `${stepPct}%` }}
@@ -798,7 +1100,7 @@ export default function CommandDeckPage() {
           </div>
           <div className="mt-2.5 h-1 rounded-full bg-[var(--surface-0)] overflow-hidden">
             <div
-              className={`h-full transition-all duration-300 ${
+              className={`h-full transition-all duration-300 ${proteinPct > 0 ? "mana-bar-fill " : ""}${
                 totals.proteinG >= totals.targetProteinG - 20 ? "progress-green" : "progress-blue"
               }`}
               style={{ width: `${proteinPct}%` }}
@@ -821,7 +1123,7 @@ export default function CommandDeckPage() {
           </div>
           <div className="mt-2.5 h-1 rounded-full bg-[var(--surface-0)] overflow-hidden">
             <div
-              className={`h-full transition-all duration-300 ${
+              className={`h-full transition-all duration-300 ${kcalPct > 0 ? "mana-bar-fill " : ""}${
                 overKcal ? "progress-red" : "progress-blue"
               }`}
               style={{ width: `${kcalPct}%` }}
@@ -832,8 +1134,9 @@ export default function CommandDeckPage() {
 
       {/* DAILY OMAD & HYDRATION RITUALS STRIP */}
       <section className="grid grid-cols-4 gap-1.5">
-        <button
-          onClick={() => handleRitual("water", "4L Water")}
+        <motion.button
+          whileTap={{ scale: 0.94 }}
+          onClick={(e) => handleRitual("water", "4L Water", { x: e.clientX, y: e.clientY })}
           className={`h-9 px-2 rounded-xl border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
             today.waterDone
               ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
@@ -842,10 +1145,11 @@ export default function CommandDeckPage() {
         >
           <Droplets size={12} />
           <span>4L Water</span>
-        </button>
+        </motion.button>
 
-        <button
-          onClick={() => handleRitual("electrolytes", "Electrolytes")}
+        <motion.button
+          whileTap={{ scale: 0.94 }}
+          onClick={(e) => handleRitual("electrolytes", "Electrolytes", { x: e.clientX, y: e.clientY })}
           className={`h-9 px-2 rounded-xl border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
             today.electrolytesDone
               ? "bg-[#3b6cf6]/15 border-[#3b6cf6]/35 text-[#93c5fd]"
@@ -854,10 +1158,11 @@ export default function CommandDeckPage() {
         >
           <Zap size={12} />
           <span>Salt/ORS</span>
-        </button>
+        </motion.button>
 
-        <button
-          onClick={() => handleRitual("creatine", "Creatine 5g")}
+        <motion.button
+          whileTap={{ scale: 0.94 }}
+          onClick={(e) => handleRitual("creatine", "Creatine 5g", { x: e.clientX, y: e.clientY })}
           className={`h-9 px-2 rounded-xl border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
             today.creatineDone
               ? "bg-[#8b5cf6]/15 border-[#8b5cf6]/35 text-[#c4b5fd]"
@@ -866,7 +1171,7 @@ export default function CommandDeckPage() {
         >
           <Pill size={12} />
           <span>Creatine</span>
-        </button>
+        </motion.button>
 
         <div
           className={`h-9 px-2 rounded-xl border text-[11px] font-mono inline-flex items-center justify-center gap-1 ${
@@ -1014,7 +1319,7 @@ export default function CommandDeckPage() {
       )}
 
       {/* 3. TODAY'S GATE WORKOUT CARD */}
-      <section className="rounded-2xl monarch-hero p-5">
+      <section className="rounded-2xl monarch-hero hud-corners p-5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <span
@@ -1075,6 +1380,35 @@ export default function CommandDeckPage() {
           {prescribedPreview.length} exercises
         </p>
 
+        {/* Active Shadow Army Aura Pills */}
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono ${
+              streakSummary.igrisShieldedThisWeek
+                ? "bg-[#f59e0b]/10 border-[#f59e0b]/30 text-[#fbbf24]"
+                : "bg-[#22c55e]/10 border-[#22c55e]/30 text-[#4ade80]"
+            }`}
+          >
+            <Shield size={10} />
+            <span>Igris: {streakSummary.igrisShieldedThisWeek ? "Shield Used" : "Armed"}</span>
+          </span>
+          {store.lowMana && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border bg-[#8b5cf6]/15 border-[#8b5cf6]/35 text-[10px] font-mono text-[#c4b5fd]">
+              Beru: Low Mana
+            </span>
+          )}
+          {store.debloatMode && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border bg-[#f59e0b]/15 border-[#f59e0b]/35 text-[10px] font-mono text-[#fbbf24]">
+              Tusk: De-Bloat
+            </span>
+          )}
+          {bellionUnlocked && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border bg-[#f59e0b]/15 border-[#f59e0b]/40 text-[10px] font-mono text-[#fcd34d]">
+              Bellion: 2x Crit
+            </span>
+          )}
+        </div>
+
         {/* 3-Mode Training Effort Selector */}
         <div className="mt-4 bg-[var(--surface-0)] p-1 rounded-xl grid grid-cols-3 gap-1">
           {(
@@ -1104,8 +1438,15 @@ export default function CommandDeckPage() {
         </div>
 
         {/* Collapsible Change Drawer */}
+        <AnimatePresence initial={false}>
         {switchOpen && (
-          <div className="mt-4 pt-4 border-t border-[var(--border-subtle)] space-y-3">
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.2 }}
+            className="overflow-hidden mt-4 pt-4 border-t border-[var(--border-subtle)] space-y-3"
+          >
             <div>
               <p className="text-[11px] font-medium text-[var(--text-muted)] mb-2">
                 Core weekly rotation
@@ -1244,22 +1585,28 @@ export default function CommandDeckPage() {
                 ))}
               </div>
             </div>
-          </div>
+          </motion.div>
         )}
+        </AnimatePresence>
 
-        <button
-          onClick={() => setCombatOpen(true)}
-          className="mt-4 h-12 w-full rounded-xl bg-[#3b6cf6] hover:bg-[#2a5be6] font-semibold text-sm text-white transition-colors"
+        <motion.button
+          whileTap={{ scale: 0.98 }}
+          onClick={() => {
+            haptic("tick");
+            setCombatOpen(true);
+          }}
+          className="mt-4 h-12 w-full rounded-xl bg-[#3b6cf6] hover:bg-[#2a5be6] font-[family-name:var(--font-rajdhani)] uppercase tracking-wider font-bold text-sm text-white shadow-[0_0_22px_rgba(59,108,246,0.35)] transition-colors"
         >
           {activeResume
             ? `Resume ${splitTitle} (${activeResume.checkedSets}/${activeResume.totalSets})`
             : `Enter ${splitTitle} Gate`}
-        </button>
+        </motion.button>
 
         {/* Quick Workout Modes: 5m No-Skip, Cardio & Rest */}
         <div className="mt-3 grid grid-cols-5 gap-1.5">
-          <button
-            onClick={handleClear5mFloor}
+          <motion.button
+            whileTap={{ scale: 0.94 }}
+            onClick={(e) => handleClear5mFloor({ x: e.clientX, y: e.clientY })}
             className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
               today.survivalFloorCleared
                 ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
@@ -1267,9 +1614,10 @@ export default function CommandDeckPage() {
             }`}
           >
             5m Floor
-          </button>
-          <button
-            onClick={() => handleQuickMove("zone2_jog")}
+          </motion.button>
+          <motion.button
+            whileTap={{ scale: 0.94 }}
+            onClick={(e) => handleQuickMove("zone2_jog", { x: e.clientX, y: e.clientY })}
             className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
               today.movements.some((m) => m.kind === "zone2_jog")
                 ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
@@ -1277,9 +1625,10 @@ export default function CommandDeckPage() {
             }`}
           >
             Jog
-          </button>
-          <button
-            onClick={() => handleQuickMove("brisk_walk")}
+          </motion.button>
+          <motion.button
+            whileTap={{ scale: 0.94 }}
+            onClick={(e) => handleQuickMove("brisk_walk", { x: e.clientX, y: e.clientY })}
             className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
               today.movements.some((m) => m.kind === "brisk_walk")
                 ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
@@ -1287,9 +1636,10 @@ export default function CommandDeckPage() {
             }`}
           >
             Walk
-          </button>
-          <button
-            onClick={() => handleQuickMove("cg_swim")}
+          </motion.button>
+          <motion.button
+            whileTap={{ scale: 0.94 }}
+            onClick={(e) => handleQuickMove("cg_swim", { x: e.clientX, y: e.clientY })}
             className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
               today.movements.some((m) => m.kind === "cg_swim")
                 ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
@@ -1297,8 +1647,9 @@ export default function CommandDeckPage() {
             }`}
           >
             Pool
-          </button>
-          <button
+          </motion.button>
+          <motion.button
+            whileTap={{ scale: 0.94 }}
             onClick={handleToggleRestDay}
             className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
               today.restDay
@@ -1307,7 +1658,7 @@ export default function CommandDeckPage() {
             }`}
           >
             Rest
-          </button>
+          </motion.button>
         </div>
 
         {today.movements.length > 0 && (
@@ -1384,47 +1735,36 @@ export default function CommandDeckPage() {
         </div>
 
         <div className="grid grid-cols-2 gap-2.5">
-          <button
-            onClick={() => setFuelSheetOpen(true)}
+          <motion.button
+            whileTap={{ scale: 0.97 }}
+            onClick={() => {
+              haptic("tick");
+              setFuelSheetOpen(true);
+            }}
             className="h-11 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-sm font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 transition-colors"
           >
             <Plus size={15} />
             <span>Log / build plate</span>
-          </button>
+          </motion.button>
 
-          <button
-            onClick={handleLockDinnerSkip}
-            disabled={today.dinnerSkipped && !dinnerOutMode}
-            className={`h-11 rounded-xl text-sm font-medium flex items-center justify-center gap-1.5 border transition-colors ${
-              today.dinnerSkipped && !dinnerOutMode
-                ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
-                : "bg-[var(--surface-0)] hover:bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            {today.dinnerSkipped && !dinnerOutMode ? (
-              <>
-                <Check size={15} />
-                <span>OMAD sealed</span>
-              </>
-            ) : (
-              <>
-                <Lock size={14} />
-                <span>Close OMAD</span>
-              </>
-            )}
-          </button>
+          <HoldToSealButton
+            sealed={Boolean(today.dinnerSkipped && !dinnerOutMode)}
+            fastingLabel={fastingLabel}
+            onSeal={(coords) => handleLockDinnerSkip(coords)}
+          />
         </div>
 
         {/* Top 3 Quick-Log Pills */}
         <div className="flex flex-wrap gap-2">
           {quickThreePresets.map((preset) => (
-            <button
+            <motion.button
               key={preset.id}
-              onClick={() => handleFoodChip(preset.id)}
+              whileTap={{ scale: 0.94 }}
+              onClick={(e) => handleFoodChip(preset.id, { x: e.clientX, y: e.clientY })}
               className="px-3 py-1.5 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
             >
               {preset.shortLabel}
-            </button>
+            </motion.button>
           ))}
         </div>
 
@@ -1531,7 +1871,7 @@ export default function CommandDeckPage() {
               {activeBook.totalPages && activeBook.totalPages > 0 && (
                 <div className="h-1 rounded-full bg-[var(--surface-0)] overflow-hidden">
                   <div
-                    className="h-full progress-blue transition-all duration-300"
+                    className="h-full progress-blue mana-bar-fill transition-all duration-300"
                     style={{
                       width: `${Math.min(
                         100,
@@ -1544,27 +1884,31 @@ export default function CommandDeckPage() {
             </div>
 
             <div className="grid grid-cols-3 gap-2">
-              <button
-                onClick={() => handleQuickPages(5)}
+              <motion.button
+                whileTap={{ scale: 0.95 }}
+                onClick={(e) => handleQuickPages(5, { x: e.clientX, y: e.clientY })}
                 className="h-10 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-medium text-[var(--text-primary)] transition-colors"
               >
                 +5 pages
-              </button>
-              <button
-                onClick={() => handleQuickPages(10)}
+              </motion.button>
+              <motion.button
+                whileTap={{ scale: 0.95 }}
+                onClick={(e) => handleQuickPages(10, { x: e.clientX, y: e.clientY })}
                 className="h-10 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-medium text-[var(--text-primary)] transition-colors"
               >
                 +10 pages
-              </button>
-              <button
+              </motion.button>
+              <motion.button
+                whileTap={{ scale: 0.95 }}
                 onClick={() => {
+                  haptic("tick");
                   setReadingSheetMode("update");
                   setReadingSheetOpen(true);
                 }}
                 className="h-10 rounded-xl bg-[var(--surface-0)] hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium text-[#60a5fa] transition-colors"
               >
                 Update page
-              </button>
+              </motion.button>
             </div>
 
             {(today.readingLogs ?? []).length > 0 && (
@@ -1601,6 +1945,18 @@ export default function CommandDeckPage() {
       </section>
 
       {/* MODULAR BOTTOM SHEETS */}
+      <DailyQuestModal
+        open={dailyQuestOpen}
+        mode={dailyQuestMode}
+        onClose={() => setDailyQuestOpen(false)}
+        status={dailyQuest}
+        igrisShieldedThisWeek={streakSummary.igrisShieldedThisWeek}
+        waterDone={Boolean(today.waterDone)}
+        electrolytesDone={Boolean(today.electrolytesDone)}
+        creatineDone={Boolean(today.creatineDone)}
+        onActionQuest={handleDailyQuestAction}
+        onToggleRitual={handleRitual}
+      />
       <CombatSheet open={combatOpen} onClose={() => setCombatOpen(false)} />
       <FuelSheet
         open={fuelSheetOpen}

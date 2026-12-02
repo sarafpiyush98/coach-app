@@ -39,3 +39,24 @@ export function getNextHunterRank(
   const next = HUNTER_RANKS[currentIdx + 1];
   return { rank: next, levelsRemaining: next.minLevel - level };
 }
+
+export function rankAuraRgb(rankTitle: string): string {
+  switch (rankTitle) {
+    case "D-Rank":
+      return "6, 182, 212";
+    case "C-Rank":
+      return "59, 108, 246";
+    case "B-Rank":
+      return "99, 102, 241";
+    case "A-Rank":
+      return "139, 92, 246";
+    case "S-Rank":
+      return "245, 158, 11";
+    case "National Level":
+      return "226, 232, 240";
+    case "Shadow Monarch":
+      return "147, 51, 234";
+    default:
+      return "96, 165, 250";
+  }
+}

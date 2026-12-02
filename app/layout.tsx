@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono, Rajdhani } from "next/font/google";
 import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistration";
 import { BottomNav } from "@/components/BottomNav";
+import { SystemFxOverlay } from "@/components/ui/system-fx";
 import { SystemToastContainer } from "@/components/ui/system-toast";
 import "./globals.css";
 
@@ -77,6 +78,7 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col bg-background text-foreground">
         <ServiceWorkerRegistration />
+        <SystemFxOverlay />
         <SystemToastContainer />
         <main className="flex-1 pb-20">{children}</main>
         <BottomNav />

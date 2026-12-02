@@ -1,0 +1,531 @@
+import type {
+  ArenaId,
+  ContextId,
+  DayMealPlan,
+  GateRankId,
+  MealSlot,
+  MesocycleBlockId,
+  SplitId,
+  WeekdayKey,
+} from "../monarch-catalog";
+
+export interface FoodLogEntry {
+  id: string;
+  presetId?: string;
+  timeIso: string;
+  label: string;
+  kcal: number;
+  proteinG: number;
+  carbsG?: number;
+  fatG?: number;
+  multiplier: number;
+  slot?: MealSlot;
+  isAbsRaid?: boolean;
+  isSeal?: boolean;
+  spot?: string;
+}
+
+export interface SavedFoodItem {
+  id: string;
+  label: string;
+  spot?: string;
+  kcal: number;
+  proteinG: number;
+  carbsG?: number;
+  fatG?: number;
+  defaultSlot?: MealSlot;
+  createdAtIso: string;
+}
+
+export type SessionEffort = "easy" | "solid" | "grinder" | "fatigued";
+
+export interface LoggedSetDetail {
+  setNumber: number;
+  weightKg: number;
+  reps: number;
+  restAfterSec?: number;
+}
+
+export interface LoggedExerciseDetail {
+  key: string;
+  name: string;
+  muscleGroup: string;
+  swapped?: boolean;
+  sets: LoggedSetDetail[];
+  bestE1rm: number;
+  tonnageKg: number;
+  allSetsAtCap?: boolean;
+}
+
+export interface WorkoutLogSummary {
+  id: string;
+  timeIso: string;
+  split: SplitId;
+  arena: ArenaId;
+  gateRank: GateRankId;
+  setsCompleted: number;
+  benchWeightKg?: number;
+  benchReps?: number;
+  e1rm?: number;
+  verticalGainM: number;
+  xpAwarded: number;
+  durationMin?: number;
+  totalRestSec?: number;
+  avgRestSec?: number | null;
+  tonnageKg?: number;
+  exercises?: LoggedExerciseDetail[];
+  effort?: SessionEffort;
+  notes?: string;
+}
+
+export type MovementKind =
+  | "steps_10k"
+  | "steps_15k"
+  | "zone2_jog"
+  | "brisk_walk"
+  | "pack_incline"
+  | "cg_swim"
+  | "badminton_1h"
+  | "badminton_2h"
+  | "sunrise_trek";
+
+export interface MovementLogEntry {
+  id: string;
+  timeIso: string;
+  kind: MovementKind;
+  label: string;
+  verticalGainM: number;
+  grantsFlex: boolean;
+  xpAwarded: number;
+}
+
+export type BookStatus = "reading" | "finished" | "paused";
+
+export interface BookItem {
+  id: string;
+  title: string;
+  author?: string;
+  currentPage: number;
+  totalPages?: number;
+  status: BookStatus;
+  startedAtIso: string;
+  finishedAtIso?: string;
+}
+
+export interface ReadingLogEntry {
+  id: string;
+  timeIso: string;
+  bookId: string;
+  bookTitle: string;
+  fromPage: number;
+  toPage: number;
+  pagesDelta: number;
+}
+
+export interface DayRecord {
+  date: string;
+  foods: FoodLogEntry[];
+  workouts: WorkoutLogSummary[];
+  movements: MovementLogEntry[];
+  readingLogs?: ReadingLogEntry[];
+  readingFloorXpAwarded?: boolean;
+  dinnerSkipped: boolean;
+  omadSealedAtIso?: string;
+  dailyQuestSweepXpAwarded?: boolean;
+  dinnerOutMode?: boolean;
+  restDay?: boolean;
+  earlySealXpAwarded: boolean;
+  survivalFloorCleared: boolean;
+  gluttonyRaidAwarded: boolean;
+  activeFlexKcal: number;
+  scaleWeightKg: number | null;
+  bodyFatPct: number | null;
+  bodyWaterPct: number | null;
+  sleepHours?: number | null;
+  swimSportMin?: number;
+  waterLiters?: number;
+  waterDone?: boolean;
+  electrolytesDone?: boolean;
+  creatineDone?: boolean;
+  ritualXpAwarded?: {
+    water?: boolean;
+    electrolytes?: boolean;
+    creatine?: boolean;
+  };
+  samsungSteps: number;
+  hcStepsLive?: boolean;
+  pendingStepReset?: boolean;
+  steps10kAwarded: boolean;
+  steps15kAwarded: boolean;
+}
+
+export interface BenchBest {
+  weightKg: number;
+  reps: number;
+  e1rm: number;
+  updatedAt?: string;
+}
+
+export interface ExerciseProgress {
+  exerciseId: string;
+  lastWeightKg: number;
+  lastReps: number;
+  allSetsAtCap?: boolean;
+  bestWeightKg: number;
+  bestReps: number;
+  bestE1rm: number;
+  lastDate: string;
+  sessionsCount: number;
+}
+
+export interface ActiveSetDraft {
+  weightKg: number;
+  reps: number;
+  done: boolean;
+}
+
+export interface ActiveWorkoutSession {
+  date: string;
+  split: SplitId;
+  arena: ArenaId;
+  gateRank: GateRankId;
+  completedSets: Record<string, boolean[]>;
+  draftLoads?: Record<string, { weightKg: number; reps: number }>;
+  setLogs?: Record<string, ActiveSetDraft[]>;
+  benchWeight: number;
+  benchReps: number;
+  startedAtMs?: number;
+  pausedAtMs?: number | null;
+  totalPausedMs?: number;
+  lastSetAtMs: number | null;
+  activeRestTargetSec?: number | null;
+  lastExerciseId?: string | null;
+  lastSetIdx?: number | null;
+  completedWarmupDrillIds?: string[];
+  completedWarmupSetKeys?: string[];
+  restDurationsSec?: number[];
+  restAfterSetSec?: Record<string, Record<number, number>>;
+}
+
+export interface MonarchPersistedState {
+  epochResetVersion?: string;
+  backfilledDec1BbqNation?: boolean;
+  backfilledDec2Badminton?: boolean;
+  shadowStateResetV1?: boolean;
+  context: ContextId;
+  split: SplitId;
+  arena: ArenaId;
+  gateRank: GateRankId;
+  mesocycleBlock?: MesocycleBlockId;
+  lowMana: boolean;
+  debloatMode: boolean;
+  legacyXp: number;
+  legacyWorkouts: number;
+  earnedXp: number;
+  totalPrs: number;
+  weightEma: number;
+  rawWeight: number;
+  bestWeightEma: number;
+  slainBossIds: string[];
+  bodyFatPct: number | null;
+  bodyWaterPct: number | null;
+  kcalTarget: number;
+  proteinTargetG: number;
+  stepTarget: number;
+  coachBanner: string;
+  dismissedBannerText?: string;
+  ledgerSheetId: string;
+  syncToken: string;
+  lastSyncedAt: string | null;
+  lastAutoContextDate: string | null;
+  pendingSyncDates: string[];
+  benchBest: BenchBest;
+  exerciseLogs: Record<string, ExerciseProgress>;
+  kiliMeters: number;
+  kiliChecklist: Record<string, boolean>;
+  lastDeloadDate: string | null;
+  lateNightsSaved: number;
+  bestActiveStreak: number;
+  bestFastingStreak: number;
+  bestCombo: number;
+  webhookUrl: string;
+  swappedExercises: Record<string, boolean>;
+  activeSession: ActiveWorkoutSession | null;
+  savedFoods: SavedFoodItem[];
+  weeklyMealPlan: Record<WeekdayKey, DayMealPlan>;
+  weeklyMealPlanCustomized: boolean;
+  mealPlanVersion?: number;
+  books: BookItem[];
+  activeBookId: string | null;
+  readingMinPages: number;
+  days: Record<string, DayRecord>;
+}
+
+export interface MonarchActions {
+  hasHydrated: boolean;
+  setHasHydrated: (v: boolean) => void;
+  applyCleanEpochIfNeeded: () => void;
+  applyMigrationsIfNeeded: () => void;
+  dismissCoachBanner: () => void;
+  setContext: (c: ContextId) => void;
+  maybeAutoDetectContext: () => void;
+  setSplit: (s: SplitId) => void;
+  setArena: (a: ArenaId) => void;
+  setGateRank: (g: GateRankId) => void;
+  setMesocycleBlock: (b: MesocycleBlockId) => void;
+  toggleLowMana: () => void;
+  toggleDebloat: () => void;
+  toggleExerciseSwap: (exerciseId: string) => void;
+  syncActiveSession: (patch: Partial<ActiveWorkoutSession> & { reset?: boolean }) => void;
+  setActiveDraftLoad: (exKey: string, weightKg: number, reps: number) => void;
+  setActiveSetLog: (
+    exKey: string,
+    setIdx: number,
+    totalSetsForEx: number,
+    weightKg: number,
+    reps: number
+  ) => void;
+  toggleActiveSet: (meta: {
+    split: SplitId;
+    arena: ArenaId;
+    gateRank: GateRankId;
+    exId: string;
+    setIdx: number;
+    totalSetsForEx: number;
+    restSec?: number;
+  }) => { turnedOn: boolean };
+  toggleWarmupDrill: (drillId: string) => void;
+  toggleWarmupSet: (exId: string, warmupId: string, restSec: number) => { turnedOn: boolean };
+  toggleActiveSessionPause: () => void;
+  startActiveRestTimer: (durationSec: number) => void;
+  extendActiveRestTimer: (deltaSec: number) => void;
+  clearActiveRestTimer: () => void;
+  discardActiveSession: () => void;
+  toggleRestDay: () => { isRest: boolean };
+  toggleDailyRitual: (kind: "water" | "electrolytes" | "creatine") => {
+    done: boolean;
+    xpAwarded: number;
+  };
+  stepWaterLiters: (delta?: number) => {
+    waterLiters: number;
+    waterDone: boolean;
+    xpAwarded: number;
+  };
+  setManualSleepHours: (hours: number | null, targetDateKey?: string) => void;
+  toggleKiliCheck: (id: string) => void;
+  markDeloadWeek: () => void;
+  clearSurvivalFloor: () => { xpAwarded: number; alreadyCleared: boolean };
+  completeGateWorkout: (input: {
+    split: SplitId;
+    arena: ArenaId;
+    gateRank: GateRankId;
+    setsCompleted: number;
+    benchWeightKg?: number;
+    benchReps?: number;
+    loggedExercises?: Array<{
+      key: string;
+      weightKg: number;
+      reps: number;
+      isBench?: boolean;
+      allSetsAtCap?: boolean;
+    }>;
+    verticalGainM?: number;
+    durationMin?: number;
+    totalRestSec?: number;
+    avgRestSec?: number | null;
+    tonnageKg?: number;
+    exerciseDetails?: LoggedExerciseDetail[];
+  }) => {
+    workoutId: string;
+    dateKey: string;
+    xpAwarded: number;
+    isPr: boolean;
+    prsHit: number;
+    newE1rm?: number;
+    nextSplit: SplitId;
+    verticalGainM: number;
+    durationMin: number;
+    totalRestSec: number;
+    avgRestSec: number | null;
+  };
+  setWorkoutEffort: (
+    dateKey: string,
+    workoutId: string,
+    effort: SessionEffort,
+    notes?: string
+  ) => void;
+  logQuickMovement: (
+    kind: MovementKind,
+    targetDateKey?: string
+  ) => { xpAwarded: number; verticalGainM: number };
+  removeMovementEntry: (dateKey: string, entryId: string) => void;
+  logFoodPreset: (
+    presetId: string,
+    multiplier?: number,
+    slot?: MealSlot,
+    targetDateKey?: string
+  ) => {
+    xpAwarded: number;
+    isAbsRaid: boolean;
+    label: string;
+  };
+  logCustomFood: (
+    label: string,
+    kcal: number,
+    proteinG: number,
+    slot?: MealSlot,
+    targetDateKey?: string
+  ) => { xpAwarded: number };
+  logFoodBatch: (
+    items: Array<{
+      presetId?: string;
+      savedFoodId?: string;
+      label: string;
+      kcal: number;
+      proteinG: number;
+      carbsG?: number;
+      fatG?: number;
+      multiplier: number;
+      slot?: MealSlot;
+      spot?: string;
+      isAbsRaid?: boolean;
+      isSeal?: boolean;
+    }>,
+    slot?: MealSlot,
+    targetDateKey?: string
+  ) => {
+    xpAwarded: number;
+    count: number;
+    totalKcal: number;
+    totalProteinG: number;
+    hasAbsRaid: boolean;
+  };
+  repeatYesterdayMeals: () => {
+    xpAwarded: number;
+    count: number;
+    totalKcal: number;
+    totalProteinG: number;
+  };
+  updateFoodEntryMultiplier: (
+    dateKey: string,
+    entryId: string,
+    nextMultiplier: number
+  ) => void;
+  saveCustomFood: (item: {
+    label: string;
+    spot?: string;
+    kcal: number;
+    proteinG: number;
+    defaultSlot?: MealSlot;
+  }) => SavedFoodItem;
+  deleteSavedFood: (id: string) => void;
+  setTodayDinnerOutMode: (enabled: boolean) => void;
+  updateWeeklyPlanDay: (day: WeekdayKey, patch: Partial<DayMealPlan>) => void;
+  resetWeeklyMealPlan: () => void;
+  addBook: (input: {
+    title: string;
+    author?: string;
+    currentPage?: number;
+    totalPages?: number;
+  }) => BookItem;
+  setActiveBook: (bookId: string) => void;
+  updateBookMeta: (
+    bookId: string,
+    patch: { title?: string; author?: string; totalPages?: number; status?: BookStatus }
+  ) => void;
+  deleteBook: (bookId: string) => void;
+  logBookPage: (
+    bookId: string,
+    newPage: number
+  ) => {
+    pagesDelta: number;
+    todayPages: number;
+    floorJustCleared: boolean;
+    xpAwarded: number;
+    finishedBook: boolean;
+  };
+  logBookPagesDelta: (
+    bookId: string,
+    deltaPages: number
+  ) => {
+    pagesDelta: number;
+    todayPages: number;
+    floorJustCleared: boolean;
+    xpAwarded: number;
+    finishedBook: boolean;
+  };
+  removeReadingEntry: (dateKey: string, entryId: string) => void;
+  removeFoodEntry: (dateKey: string, entryId: string) => void;
+  lockDinnerSkip: () => { xpAwarded: number; alreadyLocked: boolean };
+  unlockDinnerSkip: (targetDateKey?: string) => void;
+  claimDailyQuestSweep: () => { xpAwarded: number; alreadyClaimed: boolean };
+  logScaleWeight: (
+    kg: number,
+    bodyFatPct?: number | null,
+    bodyWaterPct?: number | null,
+    targetDateKey?: string
+  ) => { ema: number; raw: number };
+  setSamsungSteps: (steps: number, allowLower?: boolean) => { xpAwarded: number; verticalGainM: number };
+  setWebhookUrl: (url: string) => void;
+  setLedgerSheetId: (id: string) => void;
+  setSyncToken: (token: string) => void;
+  setTargets: (patch: {
+    kcalTarget?: number;
+    proteinTargetG?: number;
+    stepTarget?: number;
+    readingMinPages?: number;
+  }) => void;
+  syncWithLedger: () => Promise<{ ok: boolean; message: string }>;
+  backupSnapshotToLedger: () => Promise<{ ok: boolean; message: string }>;
+  restoreSnapshotFromLedger: () => Promise<{ ok: boolean; message: string }>;
+  exportJson: () => string;
+  importJson: (raw: string) => { ok: boolean; error?: string };
+}
+
+export type MonarchStore = MonarchPersistedState & MonarchActions;
+
+export interface WeeklyTrainingSummary {
+  completedThisWeek: Partial<Record<SplitId, number>>;
+  coreDoneCount: number;
+  weeklyMinTarget: number;
+  bonusDoneCount: number;
+  totalSessionsThisWeek: number;
+  nextCoreSplit: SplitId;
+}
+
+export type DailyQuestId = "gate" | "protein" | "omad" | "reading" | "steps";
+
+export interface DailyQuestItem {
+  id: DailyQuestId;
+  label: string;
+  progress: string;
+  done: boolean;
+}
+
+export interface DailyQuestStatus {
+  items: DailyQuestItem[];
+  completedCount: number;
+  totalCount: number;
+  allDone: boolean;
+}
+
+export interface FrequentFoodItem {
+  key: string;
+  presetId?: string;
+  label: string;
+  spot?: string;
+  kcal: number;
+  proteinG: number;
+  carbsG?: number;
+  fatG?: number;
+  count: number;
+}
+
+export interface AmbientShadowDirective {
+  soldier: "Tusk" | "Greed" | "Beru" | "Igris";
+  color: string;
+  title: string;
+  message: string;
+  actionLabel?: string;
+  actionKind?: "seal_whey" | "lock_skip" | "floor_5m" | "debloat_food";
+}

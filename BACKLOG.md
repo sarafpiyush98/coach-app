@@ -1,42 +1,43 @@
 # Monarch Prioritized Backlog (`BACKLOG.md`)
 
-**Baseline Audited:** `v3.3.1` (`3a209c9`) -> hotfixed in `v3.3.2` (`4718ff3`) across web + Android APK + `412x915` headless Chrome mobile renders.
-**Verification Status:** All P0 and P1 findings below were cross-verified directly against source lines, `412x915` screenshots, and APK archive contents. No app feature code has been modified for these items yet (except the resolved `v3.3.2` P0 APK hotfix noted below).
+**Baseline Audited:** `v3.3.1` (`3a209c9`) -> hotfixed in `v3.3.2` (`4718ff3`) -> `412px` layout + theme polish & effortless 1-tap `FuelSheet` shipped in `v3.4.0`.
+**Verification Status:** All P0 and P1 findings below were cross-verified directly against source lines, `412x915` screenshots, and APK archive contents. Items resolved in `v3.3.2` and `v3.4.0` are marked below.
 
 ---
 
 ## Executive Scorecard
 
-| Severity | Open Count | Resolved in `v3.3.2` | Core Theme |
+| Severity | Open Count | Resolved (`v3.3.2` / `v3.4.0`) | Core Theme |
 | :--- | :---: | :---: | :--- |
-| **P0 Breakage** | **7** | **1** (APK `_next/` asset strip) | `412px` horizontal overflow clipping `Status` nav, Android Back exiting app, midnight workout wipe, Penalty streak evaporation, sync race, IDB stale overwrite, post-workout modal pile-up |
-| **P1 High Friction / Logic** | **13** | **0** | Accidental unguarded `Reset` / `Finish Gate`, swap `progKey` mismatch, OMAD `lateNightsSaved` / VIT double-count, XP leaks on delete, inexact lockscreen rest alarm, Sport/Badminton buried under `MARCH` |
+| **P0 Breakage** | **6** | **2** (APK `_next/` asset strip, `412px` overflow `B-P0-01`) | Android Back exiting app, midnight workout wipe, Penalty streak evaporation, sync race, IDB stale overwrite, post-workout modal pile-up |
+| **P1 High Friction / Logic** | **12** | **1** (Staples + Huel + `salsa-stack` `B-P1-06`, plus `FuelSheet` 1-tap redesign) | Accidental unguarded `Reset` / `Finish Gate`, swap `progKey` mismatch, `lateNightsSaved` / VIT double-count, XP leaks on delete, inexact lockscreen rest alarm, Sport/Badminton buried under `MARCH` |
 | **P2 Design / Theme Fail** | **6** | **0** | Hardcoded cobalt blue breaking `blood_igris` / `shadow_violet` / `white_flame`, white-on-silver CTA contrast, sub-44px gym tap targets, `/status` wall-of-cards, Day-0 `0%` empty states |
 | **P3 Underutilized / Debt** | **8** | **0** | Gold Passes / Titles / Shadows / Iron Trials / Reading disconnected from combat (**Amplify**), dead `supabase-schema.sql` / `lib/stats.ts` / BLE fallback (**Cut**), monolith files |
 
 ### Top 5 Urgent Fixes First
-1. **`B-P0-01`**: `412px` horizontal overflow across `/`, `/log`, `/raids`, `/status` pushes `Status` nav tab completely off-screen (`home_412x915.png` through `status_412x915.png`).
-2. **`B-P0-02`**: Android Back swipe exits APK or leaves open sheet behind page history (`MainActivity.kt:77-89`).
-3. **`B-P0-03`**: Midnight (`00:00`) silently wipes an active late-night workout session (`combat-sheet.tsx:168-180`), and Penalty Quest "Streak restored" evaporates the next midnight (`selectors.ts:562`).
-4. **`B-P0-05`**: `syncWithLedger` unconditionally sets `pendingSyncDates: []` (`monarch-store.ts:2982`), dropping edits made while sync is in flight; debounced IDB writes can lose the final tap on Android kill (`monarch-store.ts:78-189`).
-5. **`B-P0-07`**: Post-workout `GateCleared` + `LevelUp` + `DailyQuest` + `Arise` modals stack simultaneously (`system-fx.tsx`, `page.tsx:295-310`).
+1. **`B-P0-02`**: Android Back swipe exits APK or leaves open sheet behind page history (`MainActivity.kt:77-89`).
+2. **`B-P0-03`**: Midnight (`00:00`) silently wipes an active late-night workout session (`combat-sheet.tsx:168-180`), and Penalty Quest "Streak restored" evaporates the next midnight (`selectors.ts:562`).
+3. **`B-P0-05`**: `syncWithLedger` unconditionally sets `pendingSyncDates: []` (`monarch-store.ts:2982`), dropping edits made while sync is in flight; debounced IDB writes can lose the final tap on Android kill (`monarch-store.ts:78-189`).
+4. **`B-P0-07`**: Post-workout `GateCleared` + `LevelUp` + `DailyQuest` + `Arise` modals stack simultaneously (`system-fx.tsx`, `page.tsx:295-310`).
+5. **`B-P0-04`**: Penalty Quest "Streak Restored" evaporates at midnight next day (`selectors.ts:545-564`).
 
 ---
 
-## Recently Resolved (Shipped in `v3.3.2`, commit `4718ff3`)
+## Recently Resolved (Shipped in `v3.3.2` & `v3.4.0`)
 
-- **RESOLVED - APK `_next/` Assets Stripped + Older OTA Bundle Taking Precedence:** AAPT2's default `ignoreAssetsPattern` stripped `assets/www/_next/`, leaving the APK with an unstyled white/raw text screen. Fixed via explicit `ignoreAssetsPattern` in `android/app/build.gradle.kts`, CORS header + cache clear in `MainActivity.kt`, and `storedActiveCode < BuildConfig.VERSION_CODE` purge in `OtaUpdater.kt` (verified `APK_CSS=1`, `APK_JS=25`, `APK_WOFF2=5` inside `Monarch-v3.3.2.apk`). Remaining OTA hardening items remain open under `B-P1-12` and `B-P1-13`.
+- **RESOLVED in `v3.4.0` - `B-P0-01` (`412px` Horizontal Overflow):** Fixed horizontal overflow on `html`/`body`/`<main>`, `BottomNav` item sizing (`flex-1 min-w-0`), grid children `min-w-0`, and dense headers across `/`, `/log`, `/raids`, and `/status` so the `Status` nav tab and all cards fit cleanly at `412x915`.
+- **RESOLVED in `v3.4.0` - `B-P1-06` + `FuelSheet` 1-Tap Effortless Food Logger Redesign:** Added verified `huel_black` (400 kcal / 40g P) and `huel_white` (400 kcal / 30g P) presets, included core daily staples (`huel_black`, `whey_skyr_seal`, `eggs_4_whole`, `whey_1x`, `skyr_200g`, `chicken_breast_200g`) in `getPresetsForContext`, fixed `salsa-stack` toast/manifest macros (`470 kcal · 50g P`), upgraded `FuelCard` to 4 quick pills + non-unsealing `OMAD sealed ✓` pill + `+ Log Food` CTA + spacious tap targets, and redesigned `FuelSheet` around a 2-row sticky header, unified smart search with inline macro-line parsing + zero-match quick fallback, auto-inferred meal slots, 1-tap instant logging with active `- / qty / +` steppers, theme tokens, and a sticky logged footer with `Undo` + `Done`.
+- **RESOLVED in `v3.3.2` - APK `_next/` Assets Stripped + Older OTA Bundle Taking Precedence:** AAPT2's default `ignoreAssetsPattern` stripped `assets/www/_next/`, leaving the APK with an unstyled white/raw text screen. Fixed via explicit `ignoreAssetsPattern` in `android/app/build.gradle.kts`, CORS header + cache clear in `MainActivity.kt`, and `storedActiveCode < BuildConfig.VERSION_CODE` purge in `OtaUpdater.kt` (verified `APK_CSS=1`, `APK_JS=25`, `APK_WOFF2=5` inside `Monarch-v3.3.2.apk`). Remaining OTA hardening items remain open under `B-P1-12` and `B-P1-13`.
 
 ---
 
 ## P0 - Breakages, Bugs & Logic Faults
 
-### `B-P0-01` | Mobile `412px` Horizontal Overflow Clips All 4 Pages & Pushes `Status` Nav Tab Off-Screen
+### `B-P0-01` | Mobile `412px` Horizontal Overflow Clips All 4 Pages & Pushes `Status` Nav Tab Off-Screen - **RESOLVED in `v3.4.0`**
 - **Category:** Design/Theme
 - **Evidence:** Live `412x915` screenshots (`home_412x915.png`, `raids_412x915.png`, `log_412x915.png`, `status_412x915.png`); `app/globals.css:171-183`; `app/layout.tsx:80-94`; `components/BottomNav.tsx:24-36`; `components/deck/GateCard.tsx:200-224`; `app/page.tsx:684-758`; `app/log/page.tsx:481-513, 583-598, 663`; `app/raids/page.tsx:239-270`; `app/status/page.tsx:476-504, 640-723`
-- **Impact / Repro:** At `412x915` (S25 Ultra viewport), missing `overflow-x-hidden` on `html`/`body`/`<main>` plus un-shrunk grid tracks (`GateCard` `grid-cols-3` `"Low Mana RIR2"` `whitespace-nowrap`, `Status` `grid-cols-5`, un-wrapped `Log` header/legend) stretch document width past `412px`. Because `BottomNav` is `fixed left-0 right-0`, the **Status tab disappears off the right edge** on every route, and right-side UI elements clip.
-- **Fix:** Add `overflow-x-hidden` on `html`, `body`, and `<main>`, apply `flex-1 min-w-0 px-1` on `BottomNav` items, add `min-w-0` + `truncate` on all CSS grid children, and allow clean `flex-wrap` on dense headers/legends.
-- **Effort:** M | **Sprint:** `v3.3.3`
+- **Resolution (`v3.4.0`):** Added `overflow-x-hidden` on `html`, `body`, and `<main>`, updated `BottomNav` items with `flex-1 min-w-0 px-1`, added `min-w-0` + `truncate` on CSS grid children, and enabled `flex-wrap` on dense headers/legends.
+- **Effort:** M | **Status:** Resolved in `v3.4.0`
 
 ### `B-P0-02` | Android Back Gesture Exits APK or Pops History Behind Open Sheets
 - **Category:** UX Friction
@@ -119,12 +120,11 @@
 - **Fix:** Separate mode toggle from sealed badge (`OMAD` lock/unlock uses explicit `Hold` or confirm), derive `omadSeals` solely from `days[].dinnerSkipped`, restrict `totalPrs`/crit bonuses to primary weighted lifts, and normalize `DSC` sweeps (`+1`).
 - **Effort:** S | **Sprint:** `v3.3.3`
 
-### `B-P1-06` | `Salsa Egg + Chicken` Shortcut Misquotes Macros & Everyday Staples Missing From `FuelCard` / `For You`
+### `B-P1-06` | `Salsa Egg + Chicken` Shortcut Misquotes Macros & Everyday Staples Missing From `FuelCard` / `For You` - **RESOLVED in `v3.4.0`**
 - **Category:** UX Friction
-- **Evidence:** `app/page.tsx:363-371` vs `lib/monarch-catalog.ts:3687-3695` (`470 kcal · 50g P` toasted as `680 kcal · 65g P`); `public/manifest.json:21`; `lib/monarch-catalog.ts:4735-4748`; `components/deck/FuelCard.tsx:193-197`
-- **Impact / Repro:** Home staples (`Eggs`, `1x Whey`, `Skyr`) are filtered out of `getPresetsForContext` (`!category || category === "spot"`), forcing 5 taps through `All Dishes` for everyday home protein. S25 `salsa-stack` shortcut reports stale macro numbers in toast/manifest.
-- **Fix:** Fix `salsa-stack` copy (`470 kcal · 50g P`) and include core staples (`eggs_4_whole`, `whey_1x`, `skyr_200g`, `chicken_breast_200g`) in `For You` and `FuelCard` quick chips.
-- **Effort:** S | **Sprint:** `v3.4`
+- **Evidence:** `app/page.tsx:363-371` vs `lib/monarch-catalog.ts:3687-3695` (`470 kcal · 50g P` toasted as `680 kcal · 65g P`); `public/manifest.json:21`; `lib/monarch-catalog.ts:4735-4748`; `components/deck/FuelCard.tsx:193-197`; `components/fuel-sheet.tsx`
+- **Resolution (`v3.4.0`):** Fixed `salsa-stack` copy (`470 kcal · 50g P`) in `app/page.tsx` and `public/manifest.json`, added `huel_black` and `huel_white` presets, included core daily staples (`huel_black`, `whey_skyr_seal`, `eggs_4_whole`, `whey_1x`, `skyr_200g`, `chicken_breast_200g`) in `getPresetsForContext` and `FuelCard` 4-pill quick bar, and redesigned `FuelSheet` for 1-tap instant logging.
+- **Effort:** S | **Status:** Resolved in `v3.4.0`
 
 ### `B-P1-07` | Deleting Food/Movement/Reading Fails to Revert XP, `steps10kAwarded`, or Gate Flags
 - **Category:** Math/Balance

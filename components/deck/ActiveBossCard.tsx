@@ -238,7 +238,7 @@ export function ActiveBossCard({
   return (
     <section
       aria-label="Active Dungeon Boss Encounter"
-      className="rounded-2xl system-window hud-corners p-4 space-y-3.5"
+      className="rounded-2xl system-window hud-corners p-4 space-y-3.5 min-w-0 max-w-full"
     >
       {/* Top Eyebrow & Rank Badge */}
       <div className="flex items-center justify-between gap-2 min-w-0">
@@ -272,9 +272,9 @@ export function ActiveBossCard({
       </div>
 
       {/* Segmented Boss HP Bar */}
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
-          <span className="text-[#fca5a5] font-semibold truncate">
+      <div className="space-y-1.5 min-w-0">
+        <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums min-w-0">
+          <span className="text-[#fca5a5] font-semibold truncate min-w-0">
             {raid.currentBossHpRemaining.toLocaleString()} /{" "}
             {raid.currentBoss.hpMax.toLocaleString()} HP
           </span>
@@ -302,8 +302,8 @@ export function ActiveBossCard({
       </div>
 
       {/* Weakness & Armor Break Strip */}
-      <div className="flex items-center justify-between gap-2 flex-wrap text-[11px]">
-        <span className="text-[var(--text-secondary)] truncate min-w-0">
+      <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] min-w-0">
+        <span className="text-[var(--text-secondary)] truncate min-w-0 max-w-full">
           <span className="text-[var(--text-muted)]">Weakness:</span>{" "}
           <span className="text-[var(--text-primary)] font-medium">
             {raid.currentBoss.weakness}
@@ -323,9 +323,9 @@ export function ActiveBossCard({
       </div>
 
       {/* Strike Preview & Change Split Pill */}
-      <div className="space-y-2 pt-0.5">
-        <div className="flex items-center justify-between gap-2 text-[11px]">
-          <span className="font-mono tabular-nums text-[var(--text-secondary)] truncate min-w-0">
+      <div className="space-y-2 pt-0.5 min-w-0">
+        <div className="flex items-center justify-between gap-2 text-[11px] min-w-0">
+          <span className="font-mono tabular-nums text-[var(--text-secondary)] truncate min-w-0 flex-1">
             Loadout: <span className="text-[var(--text-primary)] font-semibold">{splitTitle}</span>
             {" · "}
             <span style={{ color: "var(--sys-accent)" }}>
@@ -336,7 +336,7 @@ export function ActiveBossCard({
           <button
             type="button"
             onClick={onToggleChangeSplit}
-            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[10px] font-semibold transition-colors"
+            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[10px] font-semibold transition-colors whitespace-nowrap"
             style={{
               backgroundColor: "rgba(var(--sys-rgb), 0.1)",
               borderColor: "rgba(var(--sys-rgb), 0.32)",
@@ -355,7 +355,7 @@ export function ActiveBossCard({
             haptic("tick");
             onEnterGate();
           }}
-          className="h-12 w-full rounded-xl font-[family-name:var(--font-rajdhani)] uppercase tracking-wider font-bold text-sm text-white inline-flex items-center justify-center gap-2 px-3 transition-all border"
+          className="h-12 w-full min-w-0 max-w-full overflow-hidden rounded-xl font-[family-name:var(--font-rajdhani)] uppercase tracking-wider font-bold text-sm text-white inline-flex items-center justify-center gap-2 px-3 transition-all border"
           style={{
             background:
               "linear-gradient(90deg, rgba(var(--sys-accent-2-rgb), 0.92), rgba(var(--sys-rgb), 0.85))",
@@ -365,7 +365,7 @@ export function ActiveBossCard({
           }}
         >
           <Swords size={15} className="shrink-0" />
-          <span className="truncate">
+          <span className="truncate min-w-0">
             {activeResume
               ? `RESUME STRIKE (${activeResume.checkedSets}/${activeResume.totalSets} sets)`
               : `STRIKE · ENTER ${splitTitle} (~${estDamage.toLocaleString()} DMG)`}

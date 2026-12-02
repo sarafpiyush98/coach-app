@@ -94,7 +94,7 @@ export function GateCard({
   }
 
   return (
-    <section className="rounded-2xl sys-panel p-4 space-y-3">
+    <section className="rounded-2xl sys-panel p-4 space-y-3 min-w-0 overflow-hidden">
       <div className="flex items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
           <span className="sys-eyebrow shrink-0">TACTICAL LOADOUT</span>
@@ -210,7 +210,7 @@ export function GateCard({
             <button
               key={mode.id}
               onClick={() => store.setGateRank(mode.id)}
-              className={`py-2 px-1 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+              className={`py-2 px-1 rounded-lg text-[10.5px] sm:text-[11px] font-medium transition-colors min-w-0 truncate ${
                 active
                   ? mode.id === "low_mana_rir2"
                     ? "bg-[#8b5cf6]/25 text-[#c4b5fd] border border-[#8b5cf6]/45"
@@ -247,15 +247,15 @@ export function GateCard({
                     <button
                       key={sp.id}
                       onClick={() => store.setSplit(sp.id)}
-                      className={`py-2 px-1.5 rounded-xl text-xs font-medium border flex flex-col items-center gap-0.5 transition-colors ${
+                      className={`py-2 px-1 rounded-xl text-[11px] sm:text-xs font-medium border flex flex-col items-center gap-0.5 min-w-0 transition-colors ${
                         isSelected
                           ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--text-primary)]"
                           : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
                       }`}
                     >
-                      <span className="flex items-center gap-1">
-                        {doneCount > 0 && <Check size={11} className="text-[#4ade80]" />}
-                        {formatSplitTitle(sp.id)}
+                      <span className="flex items-center justify-center gap-1 max-w-full min-w-0">
+                        {doneCount > 0 && <Check size={11} className="text-[#4ade80] shrink-0" />}
+                        <span className="truncate">{formatSplitTitle(sp.id)}</span>
                       </span>
                       {isNext && (
                         <span className="text-[10px]" style={{ color: "var(--sys-accent)" }}>
@@ -385,7 +385,7 @@ export function GateCard({
         <motion.button
           whileTap={{ scale: 0.94 }}
           onClick={(e) => onClear5mFloor({ x: e.clientX, y: e.clientY })}
-          className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
+          className={`h-9 px-1.5 rounded-xl text-[10.5px] sm:text-[11px] font-medium border transition-colors min-w-0 truncate ${
             today.survivalFloorCleared
               ? "bg-[#22c55e]/15 border-[#22c55e]/40 text-[#4ade80]"
               : "bg-[var(--surface-0)]/85 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -396,7 +396,7 @@ export function GateCard({
         <motion.button
           whileTap={{ scale: 0.94 }}
           onClick={(e) => onQuickMove("zone2_jog", { x: e.clientX, y: e.clientY })}
-          className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
+          className={`h-9 px-1.5 rounded-xl text-[10.5px] sm:text-[11px] font-medium border transition-colors min-w-0 truncate ${
             today.movements.some((m) => m.kind === "zone2_jog")
               ? "bg-[#22c55e]/15 border-[#22c55e]/40 text-[#4ade80]"
               : "bg-[var(--surface-0)]/85 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -407,7 +407,7 @@ export function GateCard({
         <motion.button
           whileTap={{ scale: 0.94 }}
           onClick={(e) => onQuickMove("brisk_walk", { x: e.clientX, y: e.clientY })}
-          className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
+          className={`h-9 px-1.5 rounded-xl text-[10.5px] sm:text-[11px] font-medium border transition-colors min-w-0 truncate ${
             today.movements.some((m) => m.kind === "brisk_walk")
               ? "bg-[#22c55e]/15 border-[#22c55e]/40 text-[#4ade80]"
               : "bg-[var(--surface-0)]/85 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -418,7 +418,7 @@ export function GateCard({
         <motion.button
           whileTap={{ scale: 0.94 }}
           onClick={(e) => onQuickMove("cg_swim", { x: e.clientX, y: e.clientY })}
-          className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
+          className={`h-9 px-1.5 rounded-xl text-[10.5px] sm:text-[11px] font-medium border transition-colors min-w-0 truncate ${
             today.movements.some((m) => m.kind === "cg_swim")
               ? "bg-[#22c55e]/15 border-[#22c55e]/40 text-[#4ade80]"
               : "bg-[var(--surface-0)]/85 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -429,7 +429,7 @@ export function GateCard({
         <motion.button
           whileTap={{ scale: 0.94 }}
           onClick={handleToggleRestDay}
-          className={`h-9 px-1 rounded-xl text-[11px] font-medium border transition-colors truncate ${
+          className={`h-9 px-1.5 rounded-xl text-[10.5px] sm:text-[11px] font-medium border transition-colors min-w-0 truncate ${
             today.restDay
               ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--sys-accent)]"
               : "bg-[var(--surface-0)]/85 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"

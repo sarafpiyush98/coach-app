@@ -234,10 +234,10 @@ export default function RaidsPage() {
   const showVesselMass = filterTab === "all" || filterTab === "vessel";
 
   return (
-    <div className="max-w-lg mx-auto px-5 pt-6 pb-24 space-y-5">
+    <div className="max-w-lg mx-auto px-4 sm:px-5 pt-6 pb-24 space-y-5">
       {/* HEADER */}
-      <header className="flex items-center justify-between gap-2 min-w-0">
-        <div className="min-w-0">
+      <header className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+        <div className="min-w-0 flex-1">
           <h1 className="font-[family-name:var(--font-rajdhani)] text-xl font-bold uppercase tracking-wider text-[var(--text-primary)] truncate">
             Dungeon Gates &amp; Iron Trials
           </h1>
@@ -290,7 +290,7 @@ export default function RaidsPage() {
                 haptic("tick");
                 setFilterTab(tab.id);
               }}
-              className={`h-8 px-2 rounded-xl font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-wider transition-all truncate ${
+              className={`h-8 px-1.5 sm:px-2 rounded-xl font-[family-name:var(--font-rajdhani)] text-[10px] sm:text-[11px] font-bold uppercase tracking-wider transition-all min-w-0 truncate ${
                 active
                   ? "text-white border"
                   : "text-[var(--text-muted)] hover:text-[var(--text-secondary)] border border-transparent"
@@ -315,9 +315,9 @@ export default function RaidsPage() {
       {showDungeonAndTrials && (
         <section
           aria-label="Active Dungeon Boss and Demon Castle"
-          className="rounded-2xl system-window hud-corners p-4 space-y-3.5"
+          className="rounded-2xl system-window hud-corners p-4 space-y-3.5 min-w-0 max-w-full"
         >
-          <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center justify-between gap-2 flex-wrap min-w-0">
             <span className="sys-eyebrow truncate min-w-0">
               [ ! DUNGEON GATE · FLOOR {dungeonRaid.demonCastleFloor}/100 ]
             </span>
@@ -371,20 +371,20 @@ export default function RaidsPage() {
           </div>
 
           {/* Damage & Zone-2 Telemetry */}
-          <div className="grid grid-cols-3 gap-2 font-mono tabular-nums">
-            <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
-              <div className="text-[9px] text-[var(--text-muted)] uppercase">TODAY DMG</div>
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-2 font-mono tabular-nums">
+            <div className="p-2 sm:p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0 overflow-hidden">
+              <div className="text-[9px] text-[var(--text-muted)] uppercase truncate">TODAY DMG</div>
               <div className="text-sm font-bold text-[#fca5a5] mt-0.5 truncate">
                 {dungeonRaid.todayDamageDealt.toLocaleString()}
               </div>
             </div>
-            <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
-              <div className="text-[9px] text-[var(--text-muted)] uppercase">CAMPAIGN DMG</div>
+            <div className="p-2 sm:p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0 overflow-hidden">
+              <div className="text-[9px] text-[var(--text-muted)] uppercase truncate">CAMPAIGN DMG</div>
               <div className="text-sm font-bold text-[var(--sys-accent)] mt-0.5 truncate">
                 {dungeonRaid.totalDamageDealt.toLocaleString()}
               </div>
             </div>
-            <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
+            <div className="p-2 sm:p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0 overflow-hidden">
               <div className="flex items-center justify-between gap-1 text-[9px] text-[var(--text-muted)] uppercase">
                 <span className="inline-flex items-center gap-0.5 truncate">
                   <Activity size={9} className="text-[#22c55e] shrink-0" /> ZONE-2
@@ -424,12 +424,12 @@ export default function RaidsPage() {
           </div>
 
           {/* 9-Boss Demon Castle Gauntlet Strip */}
-          <div className="pt-1 space-y-2">
-            <div className="flex items-center justify-between gap-2 text-[10px]">
-              <span className="font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.14em] text-[var(--text-secondary)]">
+          <div className="pt-1 space-y-2 min-w-0">
+            <div className="flex items-center justify-between gap-2 flex-wrap text-[10px] min-w-0">
+              <span className="font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.14em] text-[var(--text-secondary)] truncate">
                 Demon Castle Gauntlet (10F-100F)
               </span>
-              <span className="font-mono tabular-nums text-[#fbbf24]">
+              <span className="font-mono tabular-nums text-[#fbbf24] shrink-0">
                 Banked: {dungeonRaid.bossSlayGoldTotal.toLocaleString()} G
               </span>
             </div>
@@ -441,7 +441,7 @@ export default function RaidsPage() {
                 return (
                   <div
                     key={boss.id}
-                    className={`p-2 rounded-xl border min-w-0 transition-colors ${
+                    className={`p-2 rounded-xl border min-w-0 overflow-hidden transition-colors ${
                       isSlain
                         ? "bg-[#22c55e]/12 border-[#22c55e]/45 text-[#4ade80] s-tier-glint"
                         : isEngaged
@@ -492,12 +492,13 @@ export default function RaidsPage() {
 
       {/* SECTION B: THE 4 IRON TRIALS (MULTI-LIFT STRENGTH BOSSES) */}
       {showDungeonAndTrials && (
-        <section aria-label="The 4 Iron Trials" className="space-y-3">
-          <div className="flex items-center justify-between gap-2 px-0.5">
-            <span className="sys-eyebrow flex items-center gap-1.5">
-              <Swords size={12} /> IRON TRIALS · 4 MULTI-LIFT BOSSES
+        <section aria-label="The 4 Iron Trials" className="space-y-3 min-w-0">
+          <div className="flex items-center justify-between gap-2 px-0.5 min-w-0">
+            <span className="sys-eyebrow flex items-center gap-1.5 min-w-0 truncate">
+              <Swords size={12} className="shrink-0" />
+              <span className="truncate">IRON TRIALS · 4 MULTI-LIFT BOSSES</span>
             </span>
-            <span className="font-mono tabular-nums text-[10px] text-[var(--text-muted)]">
+            <span className="font-mono tabular-nums text-[10px] text-[var(--text-muted)] shrink-0">
               {ironTrials.filter((t) => t.cleared).length}/4 Cleared
             </span>
           </div>
@@ -519,10 +520,10 @@ export default function RaidsPage() {
                       ? { "--hud-corner-color": "rgba(34, 197, 94, 0.72)" } as React.CSSProperties
                       : { "--hud-corner-color": "rgba(245, 158, 11, 0.65)" } as React.CSSProperties
                   }
-                  className="rounded-2xl sys-panel hud-corners p-4 space-y-2.5"
+                  className="rounded-2xl sys-panel hud-corners p-4 space-y-2.5 min-w-0 max-w-full"
                 >
                   <div className="flex items-start justify-between gap-2 min-w-0">
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-[0.14em] text-[#fbbf24] truncate">
                         {trial.title} · {trial.liftLabel}
                       </p>
@@ -573,14 +574,14 @@ export default function RaidsPage() {
                     {trial.waves.map((wave) => (
                       <div
                         key={wave.label}
-                        className={`py-1.5 px-1 rounded-lg border text-center min-w-0 ${
+                        className={`py-1.5 px-1 rounded-lg border text-center min-w-0 overflow-hidden ${
                           wave.cleared
                             ? "bg-[#f59e0b]/15 border-[#f59e0b]/50 text-[#fcd34d] font-semibold"
                             : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-muted)]"
                         }`}
                       >
                         <div className="truncate">{wave.label}</div>
-                        <div className="text-[9px] opacity-85">
+                        <div className="text-[9px] opacity-85 truncate">
                           {wave.cleared ? "SLAIN ✓" : "WAVE"}
                         </div>
                       </div>
@@ -603,10 +604,10 @@ export default function RaidsPage() {
       {showVesselMass && (
         <section
           aria-label="Vessel Mass Raid"
-          className="rounded-2xl sys-panel hud-corners p-4 space-y-3.5"
+          className="rounded-2xl sys-panel hud-corners p-4 space-y-3.5 min-w-0 max-w-full"
         >
           <div className="flex items-start justify-between gap-2 min-w-0">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <p className="sys-eyebrow truncate">
                 [ ! VESSEL MASS RAID · ALPHA 0.14 TREND ]
               </p>
@@ -741,39 +742,40 @@ export default function RaidsPage() {
       {/* SECTION D: GREED VAULT + CLICKABLE 28-DAY CHRONICLE MATRIX */}
       {(filterTab === "all" || filterTab === "vessel") && (
         <>
-          <section className="rounded-2xl sys-panel p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[#c4b5fd]">
+          <section className="rounded-2xl sys-panel p-4 min-w-0 overflow-hidden">
+            <div className="flex items-center justify-between gap-2 flex-wrap mb-3 min-w-0">
+              <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[#c4b5fd] truncate">
                 GREED VAULT · OMAD FAST DIVIDENDS
               </p>
-              <CheckCircle2 size={14} className="text-[#8b5cf6]" />
+              <CheckCircle2 size={14} className="text-[#8b5cf6] shrink-0" />
             </div>
-            <div className="grid grid-cols-3 gap-2 text-center font-mono tabular-nums">
-              <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
+            <div className="grid grid-cols-3 gap-1.5 sm:gap-2 text-center font-mono tabular-nums">
+              <div className="p-2 sm:p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0 overflow-hidden">
                 <div className="text-base font-bold text-[#c4b5fd] truncate">
                   {store.lateNightsSaved}
                 </div>
-                <div className="text-[9px] text-[var(--text-muted)]">OMAD SEALED</div>
+                <div className="text-[9px] text-[var(--text-muted)] truncate">OMAD SEALED</div>
               </div>
-              <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
+              <div className="p-2 sm:p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0 overflow-hidden">
                 <div className="text-base font-bold text-[#4ade80] truncate">
                   {estKcalAvoided.toLocaleString()}
                 </div>
-                <div className="text-[9px] text-[var(--text-muted)]">KCAL SAVED</div>
+                <div className="text-[9px] text-[var(--text-muted)] truncate">KCAL SAVED</div>
               </div>
-              <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
+              <div className="p-2 sm:p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0 overflow-hidden">
                 <div className="text-base font-bold text-[#f59e0b] truncate">
                   Rs {estRupeesSaved.toLocaleString()}
                 </div>
-                <div className="text-[9px] text-[var(--text-muted)]">SWIGGY SAVED</div>
+                <div className="text-[9px] text-[var(--text-muted)] truncate">SWIGGY SAVED</div>
               </div>
             </div>
           </section>
 
-          <section className="rounded-2xl sys-panel p-4">
-            <div className="flex items-center justify-between gap-2 mb-2.5">
-              <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[var(--text-secondary)] flex items-center gap-1.5">
-                <Shield size={13} style={{ color: "var(--sys-accent)" }} /> 28-DAY NO-SKIP MATRIX
+          <section className="rounded-2xl sys-panel p-4 min-w-0 overflow-hidden">
+            <div className="flex items-center justify-between gap-2 flex-wrap mb-2.5 min-w-0">
+              <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[var(--text-secondary)] flex items-center gap-1.5 min-w-0 truncate">
+                <Shield size={13} className="shrink-0" style={{ color: "var(--sys-accent)" }} />
+                <span className="truncate">28-DAY NO-SKIP MATRIX</span>
               </p>
               <span className="font-mono tabular-nums text-[10px] text-[var(--text-muted)] shrink-0">
                 {store.legacyWorkouts} prior CG sessions
@@ -785,7 +787,7 @@ export default function RaidsPage() {
                   key={cell.key}
                   href={`/log?date=${cell.key}`}
                   title={`Inspect ${cell.key} in Hunter's Chronicle`}
-                  className={`h-7 rounded-lg border flex items-center justify-center font-mono tabular-nums text-[9px] transition-colors ${
+                  className={`h-7 min-w-0 rounded-lg border flex items-center justify-center font-mono tabular-nums text-[9px] transition-colors ${
                     cell.workout && cell.seal
                       ? "bg-[#22c55e]/20 border-[#22c55e]/50 text-[#4ade80]"
                       : cell.active

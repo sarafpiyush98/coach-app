@@ -1,12 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   BookmarkPlus,
+  Calendar,
   Check,
+  ChevronDown,
   Minus,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
@@ -18,37 +21,44 @@ import {
   evaluateFoodViability,
   FOOD_PRESETS,
   getPresetsForContext,
+  type FoodPreset,
   type FoodTier,
   type MealSlot,
 } from "@/lib/monarch-catalog";
 import {
-  computeWeeklyAvgKcal,
   createEmptyDay,
   EPOCH_START_DATE,
   getDailyTotals,
   getFrequentFoodKeys,
   useMonarchStore,
+  type FoodLogEntry,
+  type SavedFoodItem,
 } from "@/lib/monarch-store";
 import { useTodayKey } from "@/lib/use-today-key";
 import { shiftDateKey } from "@/lib/weight-engine";
 import { playQuestComplete, playShadowArise, playSystemPing } from "@/lib/sounds";
 
-type FuelTab = "for_you" | "all" | "saved" | "new";
+type FuelTab = "quick" | "saved" | "custom";
 
-interface PlateItem {
-  key: string;
-  presetId?: string;
-  savedFoodId?: string;
-  label: string;
-  spot?: string;
-  kcal: number;
-  proteinG: number;
-  carbsG?: number;
-  fatG?: number;
-  multiplier: number;
-  isAbsRaid?: boolean;
-  isSeal?: boolean;
-}
+type CatalogFilter = "All" | "Huel" | "Hebe's" | "Whey" | "Eggs" | "Tandoori";
+
+const CATALOG_FILTERS: CatalogFilter[] = [
+  "All",
+  "Huel",
+  "Hebe's",
+  "Whey",
+  "Eggs",
+  "Tandoori",
+];
+
+const QUICK_STAPLE_CARDS: Array<{ id: string; title: string }> = [
+  { id: "huel_black", title: "Huel Black" },
+  { id: "whey_skyr_seal", title: "2x Whey + Skyr" },
+  { id: "whey_1x", title: "1x Whey" },
+  { id: "eggs_4_whole", title: "4 Whole Eggs" },
+  { id: "skyr_200g", title: "Skyr 200g" },
+  { id: "chicken_breast_200g", title: "Grilled Chicken" },
+];
 
 const ROUGH_LOG_PRESETS: Array<{
   key: string;
@@ -57,11 +67,24 @@ const ROUGH_LOG_PRESETS: Array<{
   proteinG: number;
   isSeal?: boolean;
 }> = [
-  { key: "rough:light_p", label: "Light P Meal", kcal: 450, proteinG: 35 },
-  { key: "rough:home_cafe", label: "Home/Cafe Meal", kcal: 700, proteinG: 30 },
-  { key: "rough:heavy", label: "Heavy Meal", kcal: 1100, proteinG: 35 },
+  { key: "rough:light_p", label: "Light High-P", kcal: 450, proteinG: 35 },
+  { key: "rough:normal", label: "Normal Meal", kcal: 700, proteinG: 30 },
+  { key: "rough:heavy", label: "Heavy/Out", kcal: 1100, proteinG: 35 },
   { key: "rough:rescue", label: "Protein Rescue", kcal: 380, proteinG: 70, isSeal: true },
 ];
+
+const KCAL_CHIPS = [300, 500, 700, 900];
+const PROTEIN_CHIPS = [20, 35, 50, 65];
+
+const DAILY_STAPLE_RANK_IDS = new Set([
+  "huel_black",
+  "huel_white",
+  "whey_skyr_seal",
+  "eggs_4_whole",
+  "whey_1x",
+  "skyr_200g",
+  "chicken_breast_200g",
+]);
 
 function parseMacroLineText(raw: string): {
   label: string;
@@ -72,7 +95,10 @@ function parseMacroLineText(raw: string): {
   if (!trimmed) return null;
 
   if (trimmed.includes("|")) {
-    const parts = trimmed.split("|").map((p) => p.trim()).filter(Boolean);
+    const parts = trimmed
+      .split("|")
+      .map((p) => p.trim())
+      .filter(Boolean);
     if (parts.length >= 3) {
       const kcalMatch = parts[1].match(/\d+/);
       const pMatch = parts[2].match(/\d+/);
@@ -99,19 +125,12 @@ function parseMacroLineText(raw: string): {
   return null;
 }
 
-const SLOT_OPTIONS: { id: MealSlot; label: string }[] = [
-  { id: "lunch", label: "OMAD Main" },
-  { id: "seal", label: "Protein Seal" },
-  { id: "dinner", label: "Dinner Out" },
-  { id: "primer", label: "Extra / AM" },
-];
-
 export function tierBadgeStyle(tier: FoodTier): string {
   if (tier === "S") {
     return "bg-[#22c55e]/15 text-[#4ade80] border border-[#22c55e]/35";
   }
   if (tier === "A") {
-    return "bg-[#3b6cf6]/15 text-[#60a5fa] border border-[#3b6cf6]/35";
+    return "bg-[rgba(var(--sys-rgb),0.15)] text-[var(--sys-accent)] border border-[rgba(var(--sys-rgb),0.35)]";
   }
   if (tier === "B") {
     return "bg-[#f59e0b]/15 text-[#fbbf24] border border-[#f59e0b]/35";
@@ -131,16 +150,40 @@ export function tierBadgeStyle(tier: FoodTier): string {
   return "bg-[var(--surface-3)] text-[var(--text-secondary)] border border-[var(--border-subtle)]";
 }
 
-function defaultSlotForClock(dinnerOutMode?: boolean): MealSlot {
+function inferMealSlot(opts: {
+  isSeal?: boolean;
+  dinnerOutMode?: boolean;
+}): MealSlot {
+  if (opts.isSeal) return "seal";
   const hr = new Date().getHours();
-  if (dinnerOutMode && hr >= 17) return "dinner";
+  if (opts.dinnerOutMode && hr >= 17) return "dinner";
   return "lunch";
+}
+
+function stripMultiplierSuffix(label: string): string {
+  return label.replace(/\s*\(\d+(?:\.\d+)?x\)$/, "").trim();
+}
+
+function findLatestMatchingEntry(
+  foods: FoodLogEntry[],
+  opts: { presetId?: string; roughLabel?: string }
+): FoodLogEntry | undefined {
+  for (let i = foods.length - 1; i >= 0; i -= 1) {
+    const f = foods[i];
+    if (opts.presetId && f.presetId === opts.presetId) {
+      return f;
+    }
+    if (opts.roughLabel && stripMultiplierSuffix(f.label) === opts.roughLabel) {
+      return f;
+    }
+  }
+  return undefined;
 }
 
 export function FuelSheet({
   open,
   onClose,
-  initialTab = "for_you",
+  initialTab = "quick",
 }: {
   open: boolean;
   onClose: () => void;
@@ -148,7 +191,13 @@ export function FuelSheet({
 }) {
   return (
     <AnimatePresence>
-      {open && <FuelSheetBody key={initialTab} onClose={onClose} initialTab={initialTab} />}
+      {open && (
+        <FuelSheetBody
+          key={initialTab}
+          onClose={onClose}
+          initialTab={initialTab}
+        />
+      )}
     </AnimatePresence>
   );
 }
@@ -168,14 +217,23 @@ function FuelSheetBody({
   const yesterdayKey = shiftDateKey(todayKey, -1);
   const canPickYesterday = yesterdayKey >= EPOCH_START_DATE;
   const [targetDateKey, setTargetDateKey] = useState<string>(todayKey);
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
   const isBackfill = targetDateKey !== todayKey;
 
   const targetDay = store.days[targetDateKey] ?? createEmptyDay(targetDateKey);
-  const totals = getDailyTotals(targetDay, store.kcalTarget, store.proteinTargetG);
-  const weeklyAvgKcal = useMemo(() => computeWeeklyAvgKcal(store.days), [store.days]);
-  const frequentFoods = useMemo(() => getFrequentFoodKeys(store.days), [store.days]);
+  const totals = getDailyTotals(
+    targetDay,
+    store.kcalTarget,
+    store.proteinTargetG
+  );
+  const frequentFoods = useMemo(
+    () => getFrequentFoodKeys(store.days),
+    [store.days]
+  );
   const yesterdayNonRaidCount = useMemo(
-    () => (store.days[yesterdayKey]?.foods ?? []).filter((f) => !f.isAbsRaid).length,
+    () =>
+      (store.days[yesterdayKey]?.foods ?? []).filter((f) => !f.isAbsRaid)
+        .length,
     [store.days, yesterdayKey]
   );
   const showLowFatWarning = Boolean(
@@ -184,160 +242,150 @@ function FuelSheetBody({
   );
 
   const [tab, setTab] = useState<FuelTab>(initialTab);
-  const [slot, setSlot] = useState<MealSlot>(() =>
-    defaultSlotForClock(targetDay.dinnerOutMode)
-  );
   const [query, setQuery] = useState("");
-  const [plate, setPlate] = useState<PlateItem[]>([]);
+  const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>("All");
 
-  // Custom / Viability form
+  // Zero-match inline fallback quick values
+  const [fallbackKcal, setFallbackKcal] = useState<number | null>(null);
+  const [fallbackProtein, setFallbackProtein] = useState<number | null>(null);
+
+  // Custom tab state
   const [macroLineInput, setMacroLineInput] = useState("");
   const [customLabel, setCustomLabel] = useState("");
   const [customSpot, setCustomSpot] = useState("");
   const [customKcal, setCustomKcal] = useState("");
   const [customProtein, setCustomProtein] = useState("");
 
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.isComposing) return;
+      if (e.key === "Escape") {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   const contextPresets = useMemo(
     () => getPresetsForContext(store.context),
     [store.context]
   );
+  const contextPresetIds = useMemo(
+    () => new Set(contextPresets.map((p) => p.id)),
+    [contextPresets]
+  );
 
-  const savedFoods = useMemo(() => store.savedFoods ?? [], [store.savedFoods]);
+  const savedFoods = useMemo(
+    () => store.savedFoods ?? [],
+    [store.savedFoods]
+  );
 
-  const allSortedPresets = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = FOOD_PRESETS.filter((p) => {
-      if (!q) return true;
-      return (
-        p.shortLabel.toLowerCase().includes(q) ||
-        p.spot.toLowerCase().includes(q) ||
-        p.note.toLowerCase().includes(q)
-      );
-    });
-    if (slot === "dinner") {
-      return [...list].sort((a, b) => {
-        const aDinner = a.category === "dinner_dish" ? 0 : 1;
-        const bDinner = b.category === "dinner_dish" ? 0 : 1;
-        return aDinner - bDinner;
+  const frequentPresetIds = useMemo(
+    () =>
+      new Set(
+        frequentFoods.map((f) => f.presetId).filter((id): id is string => Boolean(id))
+      ),
+    [frequentFoods]
+  );
+
+  // Catalog items for Quick tab (Spots & Catalog)
+  const catalogPresets = useMemo(() => {
+    const orderedBase = [
+      ...contextPresets,
+      ...FOOD_PRESETS.filter((p) => !contextPresetIds.has(p.id)),
+    ];
+    if (catalogFilter === "All") return orderedBase;
+    const token =
+      catalogFilter === "Eggs"
+        ? "egg"
+        : catalogFilter === "Hebe's"
+          ? "hebe"
+          : catalogFilter.toLowerCase();
+    return orderedBase.filter(
+      (p) =>
+        p.shortLabel.toLowerCase().includes(token) ||
+        p.spot.toLowerCase().includes(token) ||
+        p.note.toLowerCase().includes(token)
+    );
+  }, [contextPresets, contextPresetIds, catalogFilter]);
+
+  const trimmedQuery = query.trim();
+  const isSearching = trimmedQuery.length > 0;
+  const parsedQueryMacro = useMemo(
+    () => parseMacroLineText(query),
+    [query]
+  );
+
+  type SearchResultItem =
+    | { kind: "preset"; preset: FoodPreset; rank: number }
+    | { kind: "saved"; saved: SavedFoodItem; rank: number };
+
+  const unifiedSearchResults = useMemo<SearchResultItem[]>(() => {
+    const q = trimmedQuery.toLowerCase();
+    if (!q) return [];
+
+    const results: SearchResultItem[] = [];
+
+    for (const saved of savedFoods) {
+      const hay = `${saved.label} ${saved.spot ?? ""}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+      const isFreq = frequentPresetIds.has(saved.id);
+      results.push({
+        kind: "saved",
+        saved,
+        rank: isFreq ? 0 : 1,
       });
     }
-    return list;
-  }, [query, slot]);
 
-  const filteredForYou = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return contextPresets.filter((p) => {
-      if (!q) return true;
-      return (
-        p.shortLabel.toLowerCase().includes(q) ||
-        p.spot.toLowerCase().includes(q) ||
-        p.note.toLowerCase().includes(q)
-      );
-    });
-  }, [contextPresets, query]);
+    for (const preset of FOOD_PRESETS) {
+      const hay = `${preset.shortLabel} ${preset.spot} ${preset.note}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+      let rank = 3;
+      if (frequentPresetIds.has(preset.id)) {
+        rank = 0;
+      } else if (
+        DAILY_STAPLE_RANK_IDS.has(preset.id) ||
+        preset.category === "staple"
+      ) {
+        rank = 1;
+      } else if (preset.contexts.includes(store.context)) {
+        rank = 2;
+      }
+      results.push({ kind: "preset", preset, rank });
+    }
 
-  const filteredSaved = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return savedFoods.filter((item) => {
-      if (!q) return true;
-      return (
-        item.label.toLowerCase().includes(q) ||
-        (item.spot ?? "").toLowerCase().includes(q)
-      );
-    });
-  }, [savedFoods, query]);
-
-  const plateSummary = useMemo(() => {
-    const kcal = plate.reduce(
-      (acc, item) => acc + Math.round(item.kcal * item.multiplier),
-      0
-    );
-    const proteinG = plate.reduce(
-      (acc, item) => acc + Math.round(item.proteinG * item.multiplier),
-      0
-    );
-    const viability = evaluateFoodViability(kcal, proteinG);
-    return {
-      kcal,
-      proteinG,
-      viability,
-      afterKcal: totals.kcal + kcal,
-      afterProtein: totals.proteinG + proteinG,
-    };
-  }, [plate, totals.kcal, totals.proteinG]);
+    results.sort((a, b) => a.rank - b.rank);
+    return results;
+  }, [trimmedQuery, savedFoods, frequentPresetIds, store.context]);
 
   const customKcalNum = Math.max(0, Number(customKcal) || 0);
   const customProteinNum = Math.max(0, Number(customProtein) || 0);
-  const hasCustomInput = customKcal.trim() !== "" || customProtein.trim() !== "";
+  const hasCustomInput =
+    customKcal.trim() !== "" || customProtein.trim() !== "";
   const liveViability = useMemo(
     () => evaluateFoodViability(customKcalNum, customProteinNum),
     [customKcalNum, customProteinNum]
   );
 
-  function addOrBumpPlate(item: Omit<PlateItem, "multiplier">) {
-    playSystemPing();
-    setPlate((prev) => {
-      const idx = prev.findIndex((p) => p.key === item.key);
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = {
-          ...next[idx],
-          multiplier: Math.round((next[idx].multiplier + 0.5) * 100) / 100,
-        };
-        return next;
-      }
-      return [...prev, { ...item, multiplier: 1 }];
+  function logPresetInstant(
+    presetId: string,
+    opts?: { isSeal?: boolean; coords?: { x?: number; y?: number } }
+  ) {
+    const slot = inferMealSlot({
+      isSeal: opts?.isSeal,
+      dinnerOutMode: targetDay.dinnerOutMode,
     });
-  }
-
-  function stepPlateItem(key: string, delta: number) {
-    setPlate((prev) =>
-      prev
-        .map((item) => {
-          if (item.key !== key) return item;
-          const nextMult = Math.round((item.multiplier + delta) * 100) / 100;
-          return { ...item, multiplier: nextMult };
-        })
-        .filter((item) => item.multiplier > 0)
-    );
-  }
-
-  function getPlateQty(key: string): number {
-    return plate.find((p) => p.key === key)?.multiplier ?? 0;
-  }
-
-  function handleSaveComboToLibrary() {
-    if (plate.length === 0) return;
-    const comboLabel =
-      plate.length === 1
-        ? plate[0].label
-        : `${plate
-            .slice(0, 2)
-            .map((p) => p.label.split("(")[0].trim())
-            .join(" + ")}${plate.length > 2 ? ` +${plate.length - 2}` : ""}`;
-    store.saveCustomFood({
-      label: comboLabel,
-      spot: "Saved Plate Combo",
-      kcal: plateSummary.kcal,
-      proteinG: plateSummary.proteinG,
-      defaultSlot: slot,
-    });
-    playQuestComplete();
-    addToast({
-      title: "COMBO SAVED TO MY FOODS",
-      message: `${comboLabel} (${plateSummary.viability.tier}-Tier · ${plateSummary.proteinG}g P / ${plateSummary.kcal} kcal)`,
-      variant: "success",
-      duration: 2400,
-    });
-  }
-
-  function handleLogPlate(coords?: { x?: number; y?: number }) {
-    if (plate.length === 0) return;
-    const res = store.logFoodBatch(plate, slot, targetDateKey);
-    const dateSuffix = isBackfill ? ` on ${targetDateKey}` : "";
-    if (res.hasAbsRaid) {
+    const res = store.logFoodPreset(presetId, 1, slot, targetDateKey);
+    if (res.label === "Unknown") return;
+    if (res.isAbsRaid) {
       playShadowArise();
-      spawnFloat({ text: `RAID +${res.xpAwarded} XP`, tone: "gold", x: coords?.x, y: coords?.y });
+      spawnFloat({
+        text: `RAID +${res.xpAwarded} XP`,
+        tone: "gold",
+        x: opts?.coords?.x,
+        y: opts?.coords?.y,
+      });
       addToast({
         title: `RAID LOGGED${isBackfill ? ` (${targetDateKey})` : ""} (+75 XP RAID)`,
         message: "OMAD window auto-sealed cleanly.",
@@ -345,73 +393,105 @@ function FuelSheetBody({
       });
     } else {
       playQuestComplete();
-      spawnFloat({ text: `+${res.xpAwarded} XP`, tone: "green", x: coords?.x, y: coords?.y });
-      addToast({
-        title:
-          res.count === 1
-            ? `${plate[0].label.toUpperCase()} LOGGED${dateSuffix.toUpperCase()}`
-            : `${res.count} DISHES LOGGED (${slot.toUpperCase()}${dateSuffix})`,
-        message: `+${res.totalProteinG}g P · +${res.totalKcal} kcal · +${res.xpAwarded} XP`,
-        variant: "success",
-        duration: 2500,
+      spawnFloat({
+        text: `+${res.xpAwarded} XP`,
+        tone: "green",
+        x: opts?.coords?.x,
+        y: opts?.coords?.y,
       });
     }
-    setPlate([]);
-    setQuery("");
-    onClose();
   }
 
-  function handleSaveCustom(mode: "save_only" | "save_and_plate") {
-    if (!customLabel.trim()) return;
-    const saved = store.saveCustomFood({
-      label: customLabel.trim(),
-      spot: customSpot.trim() || undefined,
-      kcal: customKcalNum,
-      proteinG: customProteinNum,
-      defaultSlot: slot,
-    });
+  function logSavedInstant(
+    saved: SavedFoodItem,
+    coords?: { x?: number; y?: number }
+  ) {
+    const slot =
+      saved.defaultSlot ??
+      inferMealSlot({
+        isSeal: false,
+        dinnerOutMode: targetDay.dinnerOutMode,
+      });
+    const res = store.logFoodPreset(saved.id, 1, slot, targetDateKey);
+    if (res.label === "Unknown") return;
     playQuestComplete();
-    if (mode === "save_and_plate") {
-      addOrBumpPlate({
-        key: `saved:${saved.id}`,
-        savedFoodId: saved.id,
-        label: saved.label,
-        spot: saved.spot,
-        kcal: saved.kcal,
-        proteinG: saved.proteinG,
-        isSeal: slot === "seal",
-      });
-      setTab("saved");
-    } else {
-      addToast({
-        title: "DISH SAVED TO MY FOODS",
-        message: `${saved.label} (${liveViability.tier}-Tier · ${saved.proteinG}g P / ${saved.kcal} kcal)`,
-        variant: "success",
-        duration: 2200,
-      });
-      setTab("saved");
-    }
-    setCustomLabel("");
-    setCustomSpot("");
-    setCustomKcal("");
-    setCustomProtein("");
+    spawnFloat({
+      text: `+${res.xpAwarded} XP`,
+      tone: "green",
+      x: coords?.x,
+      y: coords?.y,
+    });
   }
 
-  function handleParseMacroLine() {
-    const parsed = parseMacroLineText(macroLineInput);
-    if (!parsed) {
+  function logCustomInstant(
+    label: string,
+    kcal: number,
+    proteinG: number,
+    opts?: {
+      isSeal?: boolean;
+      coords?: { x?: number; y?: number };
+      saveToo?: boolean;
+      spot?: string;
+    }
+  ) {
+    const cleanLabel = label.trim() || "Custom Meal";
+    const cleanKcal = Math.max(0, Math.round(kcal));
+    const cleanProtein = Math.max(0, Math.round(proteinG));
+    const slot = inferMealSlot({
+      isSeal: opts?.isSeal,
+      dinnerOutMode: targetDay.dinnerOutMode,
+    });
+
+    if (opts?.saveToo) {
+      const saved = store.saveCustomFood({
+        label: cleanLabel,
+        spot: opts.spot?.trim() || undefined,
+        kcal: cleanKcal,
+        proteinG: cleanProtein,
+        defaultSlot: slot,
+      });
+      const res = store.logFoodPreset(saved.id, 1, slot, targetDateKey);
+      playQuestComplete();
+      spawnFloat({
+        text: `+${res.xpAwarded} XP`,
+        tone: "green",
+        x: opts?.coords?.x,
+        y: opts?.coords?.y,
+      });
       addToast({
-        title: "COULD NOT PARSE LINE",
-        message: 'Try "Chicken Bowl | 650 | 45P" or "Chicken Bowl 650 kcal 45g".',
-        variant: "warning",
-        duration: 2400,
+        title: "SAVED & LOGGED",
+        message: `${saved.label} (${cleanProtein}g P · ${cleanKcal} kcal)`,
+        variant: "success",
+        duration: 2000,
       });
       return;
     }
-    setCustomLabel(parsed.label);
-    setCustomKcal(parsed.kcal);
-    setCustomProtein(parsed.protein);
+
+    const res = store.logCustomFood(
+      cleanLabel,
+      cleanKcal,
+      cleanProtein,
+      slot,
+      targetDateKey
+    );
+    playQuestComplete();
+    spawnFloat({
+      text: `+${res.xpAwarded} XP`,
+      tone: "green",
+      x: opts?.coords?.x,
+      y: opts?.coords?.y,
+    });
+  }
+
+  function stepLoggedEntry(entry: FoodLogEntry, delta: number) {
     playSystemPing();
+    const currentMult = entry.multiplier && entry.multiplier > 0 ? entry.multiplier : 1;
+    const nextMult = Math.round((currentMult + delta) * 100) / 100;
+    if (nextMult <= 0) {
+      store.removeFoodEntry(targetDateKey, entry.id);
+      return;
+    }
+    store.updateFoodEntryMultiplier(targetDateKey, entry.id, nextMult);
   }
 
   function handleRepeatYesterday() {
@@ -423,13 +503,268 @@ function FuelSheetBody({
       title: `REPEATED ${res.count} MEAL${res.count === 1 ? "" : "S"} FROM YESTERDAY`,
       message: `+${res.totalProteinG}g P · +${res.totalKcal} kcal · +${res.xpAwarded} XP`,
       variant: "success",
-      duration: 2500,
+      duration: 2400,
     });
-    onClose();
   }
 
-  const remainingKcal = Math.max(0, totals.targetKcal - totals.kcal);
-  const remainingProtein = Math.max(0, totals.targetProteinG - totals.proteinG);
+  function handleParseMacroLine() {
+    const parsed = parseMacroLineText(macroLineInput);
+    if (!parsed) {
+      addToast({
+        title: "COULD NOT PARSE LINE",
+        message: 'Try "Chicken Bowl | 650 | 45P" or "Dosa 350 10p".',
+        variant: "warning",
+        duration: 2400,
+      });
+      return;
+    }
+    setCustomLabel(parsed.label);
+    setCustomKcal(parsed.kcal);
+    setCustomProtein(parsed.protein);
+    playSystemPing();
+  }
+
+  function handleUndoLastLogged() {
+    if (targetDay.foods.length === 0) return;
+    const last = targetDay.foods[targetDay.foods.length - 1];
+    store.removeFoodEntry(targetDateKey, last.id);
+    playSystemPing();
+  }
+
+  const proteinPct = Math.min(
+    100,
+    Math.round((totals.proteinG / Math.max(1, totals.targetProteinG)) * 100)
+  );
+  const kcalPct = Math.min(
+    100,
+    Math.round((totals.kcal / Math.max(1, totals.targetKcal)) * 100)
+  );
+
+  const effectiveFallbackKcal = fallbackKcal ?? 500;
+  const effectiveFallbackProtein = fallbackProtein ?? 30;
+
+  function renderPresetRow(preset: FoodPreset) {
+    const matchedEntry = findLatestMatchingEntry(targetDay.foods, {
+      presetId: preset.id,
+    });
+    const viability = evaluateFoodViability(
+      preset.kcal,
+      preset.proteinG,
+      preset.tags
+    );
+    const isSeal = preset.tags.includes("seal");
+
+    return (
+      <div
+        key={preset.id}
+        className={`p-3 rounded-xl border transition-colors ${
+          matchedEntry
+            ? "bg-[var(--surface-2)]"
+            : viability.tier === "S"
+              ? "bg-[var(--surface-2)] s-tier-glint"
+              : "bg-[var(--surface-2)] border-transparent hover:border-[var(--border-subtle)]"
+        }`}
+        style={
+          matchedEntry
+            ? {
+                backgroundColor: "rgba(var(--sys-rgb), 0.1)",
+                borderColor: "rgba(var(--sys-rgb), 0.45)",
+              }
+            : undefined
+        }
+      >
+        <div className="flex items-center justify-between gap-2.5 min-w-0">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold shrink-0 ${tierBadgeStyle(
+                  viability.tier
+                )}`}
+              >
+                {viability.tier}
+              </span>
+              <p className="text-sm font-medium text-[var(--text-primary)] truncate">
+                {preset.shortLabel}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 mt-0.5 flex-wrap min-w-0">
+              <p className="text-[11px] text-[var(--text-muted)] truncate">
+                {preset.spot}
+                {preset.carbsG !== undefined && preset.fatG !== undefined
+                  ? ` · ${preset.proteinG}P / ${preset.carbsG}C / ${preset.fatG}F`
+                  : ` · ${viability.label}`}
+              </p>
+              {preset.macroSource && (
+                <span
+                  className={`px-1.5 py-0.2 rounded text-[9px] font-mono shrink-0 ${
+                    preset.macroSource === "verified"
+                      ? "bg-[#22c55e]/15 text-[#4ade80]"
+                      : "bg-[#f59e0b]/15 text-[#fbbf24]"
+                  }`}
+                >
+                  {preset.macroSource === "verified" ? "Verified" : "Est."}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="text-right font-mono tabular-nums text-xs">
+              <div className="text-[var(--text-primary)] font-semibold">
+                {preset.proteinG}g P
+              </div>
+              <div className="text-[var(--text-secondary)]">
+                {preset.kcal} kcal
+              </div>
+            </div>
+
+            {matchedEntry ? (
+              <div
+                className="flex items-center gap-1 bg-[var(--surface-0)] rounded-lg p-1 border"
+                style={{ borderColor: "rgba(var(--sys-rgb), 0.45)" }}
+              >
+                <button
+                  type="button"
+                  onClick={() => stepLoggedEntry(matchedEntry, -0.5)}
+                  className="w-7 h-7 rounded flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  aria-label={`Decrease ${preset.shortLabel}`}
+                >
+                  <Minus size={13} />
+                </button>
+                <span className="font-mono text-xs font-semibold text-[var(--text-primary)] px-1 min-w-[26px] text-center">
+                  {matchedEntry.multiplier || 1}x
+                </span>
+                <button
+                  type="button"
+                  onClick={() => stepLoggedEntry(matchedEntry, 0.5)}
+                  className="w-7 h-7 rounded flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  aria-label={`Increase ${preset.shortLabel}`}
+                >
+                  <Plus size={13} />
+                </button>
+              </div>
+            ) : (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.93 }}
+                onClick={(e) =>
+                  logPresetInstant(preset.id, {
+                    isSeal,
+                    coords: { x: e.clientX, y: e.clientY },
+                  })
+                }
+                className="min-h-[38px] px-3 rounded-lg bg-[var(--surface-0)] hover:bg-[var(--surface-3)] text-[var(--text-primary)] text-xs font-semibold inline-flex items-center gap-1 border border-[var(--border-subtle)] transition-colors"
+              >
+                <Plus size={13} />
+                <span>Log</span>
+              </motion.button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  function renderSavedRow(item: SavedFoodItem) {
+    const matchedEntry = findLatestMatchingEntry(targetDay.foods, {
+      presetId: item.id,
+    });
+    const viability = evaluateFoodViability(item.kcal, item.proteinG);
+
+    return (
+      <div
+        key={item.id}
+        className="p-3 rounded-xl border transition-colors bg-[var(--surface-2)]"
+        style={
+          matchedEntry
+            ? {
+                backgroundColor: "rgba(var(--sys-rgb), 0.1)",
+                borderColor: "rgba(var(--sys-rgb), 0.45)",
+              }
+            : { borderColor: "transparent" }
+        }
+      >
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold shrink-0 ${tierBadgeStyle(
+                  viability.tier
+                )}`}
+              >
+                {viability.tier}
+              </span>
+              <p className="text-sm font-medium text-[var(--text-primary)] truncate">
+                {item.label}
+              </p>
+            </div>
+            <p className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
+              {item.spot || "My Saved Foods"} · {viability.proteinPer100Kcal}g P/100 kcal
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="text-right font-mono tabular-nums text-xs mr-0.5">
+              <div className="text-[var(--text-primary)] font-semibold">
+                {item.proteinG}g P
+              </div>
+              <div className="text-[var(--text-secondary)]">
+                {item.kcal} kcal
+              </div>
+            </div>
+
+            {matchedEntry ? (
+              <div
+                className="flex items-center gap-1 bg-[var(--surface-0)] rounded-lg p-1 border"
+                style={{ borderColor: "rgba(var(--sys-rgb), 0.45)" }}
+              >
+                <button
+                  type="button"
+                  onClick={() => stepLoggedEntry(matchedEntry, -0.5)}
+                  className="w-7 h-7 rounded flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  aria-label={`Decrease ${item.label}`}
+                >
+                  <Minus size={13} />
+                </button>
+                <span className="font-mono text-xs font-semibold text-[var(--text-primary)] px-1 min-w-[26px] text-center">
+                  {matchedEntry.multiplier || 1}x
+                </span>
+                <button
+                  type="button"
+                  onClick={() => stepLoggedEntry(matchedEntry, 0.5)}
+                  className="w-7 h-7 rounded flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  aria-label={`Increase ${item.label}`}
+                >
+                  <Plus size={13} />
+                </button>
+              </div>
+            ) : (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.93 }}
+                onClick={(e) =>
+                  logSavedInstant(item, { x: e.clientX, y: e.clientY })
+                }
+                className="min-h-[38px] px-3 rounded-lg bg-[var(--surface-0)] hover:bg-[var(--surface-3)] text-[var(--text-primary)] text-xs font-semibold inline-flex items-center gap-1 border border-[var(--border-subtle)] transition-colors"
+              >
+                <Plus size={13} />
+                <span>Log</span>
+              </motion.button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => store.deleteSavedFood(item.id)}
+              className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[#ef4444] hover:bg-[var(--surface-0)] transition-colors"
+              aria-label={`Delete ${item.label}`}
+            >
+              <Trash2 size={14} />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <motion.div
@@ -445,186 +780,241 @@ function FuelSheetBody({
         animate={{ y: 0, opacity: 1 }}
         exit={{ y: 36, opacity: 0 }}
         transition={{ type: "spring", stiffness: 360, damping: 32 }}
-        className="w-full max-w-lg rounded-t-3xl sm:rounded-2xl bg-[var(--surface-1)] border border-[var(--border-accent)] flex flex-col max-h-[88vh] overflow-hidden shadow-2xl"
+        className="w-full max-w-lg rounded-t-3xl sm:rounded-2xl bg-[var(--surface-1)] border border-[var(--border-accent)] flex flex-col max-h-[90vh] overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Sticky Header */}
-        <div className="px-5 pt-5 pb-3 border-b border-[var(--border-subtle)] space-y-3 shrink-0">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-base font-semibold text-[var(--text-primary)]">
-                Log meal &amp; build plate
-              </h3>
-              <div className="flex items-center gap-2 flex-wrap">
-                <p
-                  className={`text-[11px] font-mono tabular-nums ${
-                    isBackfill ? "text-[#93c5fd]" : "text-[var(--text-muted)]"
-                  }`}
-                >
-                  {isBackfill
-                    ? `Backfilling ${targetDateKey} · Logged: ${totals.proteinG}g P · ${totals.kcal} kcal`
-                    : `Left today: ${remainingProtein}g P · ${remainingKcal} kcal${
-                        weeklyAvgKcal !== null ? ` · 7d avg ${weeklyAvgKcal}` : ""
-                      }`}
-                </p>
+        {/* Compact 2-Row Sticky Header */}
+        <div className="px-4 pt-4 pb-3 border-b border-[var(--border-subtle)] space-y-2.5 shrink-0">
+          {/* Row 1: Macro Progress Summary + Date Pill + Close */}
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                <span className="text-xs font-mono tabular-nums font-semibold text-[var(--text-primary)]">
+                  {totals.proteinG}/{totals.targetProteinG}g P
+                </span>
+                <span className="text-[var(--text-muted)] text-xs">·</span>
+                <span className="text-xs font-mono tabular-nums text-[var(--text-secondary)]">
+                  {totals.kcal}/{totals.targetKcal} kcal
+                </span>
                 {showLowFatWarning && (
-                  <span className="px-2 py-0.5 rounded-full bg-[#f59e0b]/15 border border-[#f59e0b]/35 text-[#fbbf24] text-[10px] font-mono">
-                    Low Fat ({totals.fatG}g / 40g)
+                  <span className="px-1.5 py-0.5 rounded-full bg-[#f59e0b]/15 border border-[#f59e0b]/35 text-[#fbbf24] text-[10px] font-mono">
+                    Low Fat
                   </span>
                 )}
               </div>
-            </div>
-            <button
-              onClick={onClose}
-              className="w-8 h-8 rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              aria-label="Close fuel sheet"
-            >
-              <X size={16} />
-            </button>
-          </div>
-
-          {/* Target Date Switcher (Today | Yesterday | Custom Date) */}
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setTargetDateKey(todayKey)}
-              className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors ${
-                targetDateKey === todayKey
-                  ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd]"
-                  : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              Today
-            </button>
-            <button
-              type="button"
-              disabled={!canPickYesterday}
-              onClick={() => setTargetDateKey(yesterdayKey)}
-              className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors disabled:opacity-40 ${
-                targetDateKey === yesterdayKey
-                  ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd]"
-                  : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              Yesterday
-            </button>
-            <input
-              type="date"
-              aria-label="Log meal date"
-              min={EPOCH_START_DATE}
-              max={todayKey}
-              value={targetDateKey}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v && v >= EPOCH_START_DATE && v <= todayKey) {
-                  setTargetDateKey(v);
-                }
-              }}
-              className="ml-auto h-7 px-2 rounded-lg bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-secondary)] focus:outline-none focus:border-[var(--border-accent)]"
-            />
-          </div>
-
-          {/* Slot Selector */}
-          <div className="grid grid-cols-4 gap-1 bg-[var(--surface-0)] p-1 rounded-xl">
-            {SLOT_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                onClick={() => setSlot(opt.id)}
-                className={`py-1.5 px-1 rounded-lg text-[11px] sm:text-xs font-medium whitespace-nowrap transition-colors ${
-                  slot === opt.id
-                    ? "bg-[var(--surface-2)] text-[var(--text-primary)]"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Navigation Tabs */}
-          <div className="grid grid-cols-4 gap-1.5">
-            {(
-              [
-                { id: "for_you", label: "For You" },
-                { id: "all", label: "All Dishes" },
-                { id: "saved", label: `Saved (${savedFoods.length})` },
-                { id: "new", label: "+ New" },
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.id}
-                onClick={() => setTab(t.id)}
-                className={`h-8 rounded-lg text-[11px] sm:text-xs font-medium transition-colors truncate px-1 ${
-                  tab === t.id
-                    ? "bg-[#3b6cf6] text-white"
-                    : "bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Search input + quick spot chip on list tabs */}
-          {tab !== "new" && (
-            <div className="space-y-2">
-              <div className="relative">
-                <Search
-                  size={14}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
-                />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={
-                    tab === "all"
-                      ? "Search Hebe's, tandoori, eggs, salad, nuts, whey..."
-                      : "Filter dishes or spots (try Hebe's)..."
-                  }
-                  className="w-full h-9 pl-8 pr-8 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-accent)]"
-                />
-                {query && (
-                  <button
-                    onClick={() => setQuery("")}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    aria-label="Clear search"
-                  >
-                    <X size={13} />
-                  </button>
-                )}
-              </div>
-              {(tab === "for_you" || tab === "all") && (
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                  {["Hebe's", "BBQ", "Whey", "Egg", "Tandoori"].map((chip) => {
-                    const active = query.toLowerCase() === chip.toLowerCase();
-                    return (
-                      <button
-                        key={chip}
-                        type="button"
-                        onClick={() => setQuery(active ? "" : chip)}
-                        className={`px-2.5 py-1 rounded-full text-[11px] font-medium border shrink-0 transition-colors ${
-                          active
-                            ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd]"
-                            : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                        }`}
-                      >
-                        {chip}
-                      </button>
-                    );
-                  })}
+              <div className="flex items-center gap-1.5">
+                <div className="h-1.5 flex-1 rounded-full bg-[var(--surface-0)] overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${proteinPct}%`,
+                      background:
+                        "linear-gradient(90deg, var(--sys-accent-2), var(--sys-accent))",
+                    }}
+                  />
                 </div>
-              )}
+                <div className="h-1.5 w-16 rounded-full bg-[var(--surface-0)] overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      totals.kcal > totals.targetKcal + 150
+                        ? "bg-[#ef4444]"
+                        : "bg-[#22c55e]/80"
+                    }`}
+                    style={{ width: `${kcalPct}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setDatePickerOpen((v) => !v)}
+                className="h-8 px-2.5 rounded-full text-[11px] font-mono font-medium border inline-flex items-center gap-1 transition-colors"
+                style={
+                  isBackfill || datePickerOpen
+                    ? {
+                        backgroundColor: "rgba(var(--sys-rgb), 0.16)",
+                        borderColor: "rgba(var(--sys-rgb), 0.45)",
+                        color: "var(--sys-accent)",
+                      }
+                    : {
+                        backgroundColor: "var(--surface-0)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }
+                }
+                aria-expanded={datePickerOpen}
+                aria-label="Toggle meal date picker"
+              >
+                <Calendar size={11} />
+                <span>{isBackfill ? targetDateKey : "Today"}</span>
+                <ChevronDown
+                  size={12}
+                  className={`transition-transform ${datePickerOpen ? "rotate-180" : ""}`}
+                />
+              </button>
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-9 h-9 rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                aria-label="Close fuel sheet"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+
+          {/* Collapsible Date Picker (hidden by default) */}
+          {datePickerOpen && (
+            <div className="flex items-center gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setTargetDateKey(todayKey);
+                  setDatePickerOpen(false);
+                }}
+                className="h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors"
+                style={
+                  targetDateKey === todayKey
+                    ? {
+                        backgroundColor: "rgba(var(--sys-rgb), 0.18)",
+                        borderColor: "rgba(var(--sys-rgb), 0.5)",
+                        color: "var(--sys-accent)",
+                      }
+                    : {
+                        backgroundColor: "var(--surface-0)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }
+                }
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                disabled={!canPickYesterday}
+                onClick={() => {
+                  setTargetDateKey(yesterdayKey);
+                  setDatePickerOpen(false);
+                }}
+                className="h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors disabled:opacity-40"
+                style={
+                  targetDateKey === yesterdayKey
+                    ? {
+                        backgroundColor: "rgba(var(--sys-rgb), 0.18)",
+                        borderColor: "rgba(var(--sys-rgb), 0.5)",
+                        color: "var(--sys-accent)",
+                      }
+                    : {
+                        backgroundColor: "var(--surface-0)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }
+                }
+              >
+                Yesterday
+              </button>
+              <input
+                type="date"
+                aria-label="Log meal date"
+                min={EPOCH_START_DATE}
+                max={todayKey}
+                value={targetDateKey}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v && v >= EPOCH_START_DATE && v <= todayKey) {
+                    setTargetDateKey(v);
+                    setDatePickerOpen(false);
+                  }
+                }}
+                className="ml-auto h-7 px-2 rounded-lg bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-secondary)] focus:outline-none focus:border-[var(--border-accent)]"
+              />
+            </div>
+          )}
+
+          {/* Row 2: Unified Smart Search + Inline Quick-Log Bar */}
+          <div className="relative">
+            <Search
+              size={14}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+            />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setFallbackKcal(null);
+                setFallbackProtein(null);
+              }}
+              placeholder='Search Huel, eggs, whey, Hebe&apos;s... or "Dosa 350 10p"'
+              className="w-full h-10 pl-9 pr-9 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-accent)]"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                aria-label="Clear search"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+
+          {/* 3 Clean Tabs (hidden while searching so results start immediately) */}
+          {!isSearching && (
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: "quick", label: "Quick" },
+                  { id: "saved", label: `Saved (${savedFoods.length})` },
+                  { id: "custom", label: "Custom" },
+                ] as const
+              ).map((t) => {
+                const active = tab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTab(t.id)}
+                    className="h-8 rounded-lg text-xs font-semibold transition-colors truncate px-2 border"
+                    style={
+                      active
+                        ? {
+                            backgroundColor: "var(--sys-accent-2)",
+                            borderColor: "rgba(var(--sys-rgb), 0.55)",
+                            color: "var(--sys-cta-fg, #ffffff)",
+                          }
+                        : {
+                            backgroundColor: "var(--surface-2)",
+                            borderColor: "transparent",
+                            color: "var(--text-secondary)",
+                          }
+                    }
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-3.5 space-y-2.5">
+        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+          {/* Backfill day logged items with multiplier stepper + delete */}
           {isBackfill && targetDay.foods.length > 0 && (
-            <div className="p-3 rounded-xl bg-[var(--surface-0)] border border-[#3b6cf6]/35 space-y-2">
+            <div
+              className="p-3 rounded-xl bg-[var(--surface-0)] border space-y-2"
+              style={{ borderColor: "rgba(var(--sys-rgb), 0.4)" }}
+            >
               <div className="flex items-center justify-between text-[11px] font-mono">
-                <span className="font-semibold text-[#93c5fd]">
+                <span
+                  className="font-semibold"
+                  style={{ color: "var(--sys-accent)" }}
+                >
                   Logged on {targetDateKey}
                 </span>
                 <span className="text-[var(--text-secondary)]">
@@ -635,22 +1025,47 @@ function FuelSheetBody({
                 {targetDay.foods.map((entry) => (
                   <div
                     key={entry.id}
-                    className="flex items-center justify-between gap-2 text-xs py-1 px-2 rounded-lg bg-[var(--surface-1)]"
+                    className="flex items-center justify-between gap-2 text-xs py-1.5 px-2.5 rounded-lg bg-[var(--surface-1)]"
                   >
-                    <span className="truncate text-[var(--text-primary)]">
-                      {entry.label}
-                    </span>
-                    <div className="flex items-center gap-2 shrink-0 font-mono text-[11px]">
-                      <span className="text-[var(--text-secondary)]">
-                        {entry.proteinG}P · {entry.kcal}
-                      </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[var(--text-primary)] font-medium">
+                        {entry.label}
+                      </p>
+                      <p className="font-mono text-[10px] text-[var(--text-muted)]">
+                        {entry.proteinG}g P · {entry.kcal} kcal
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-0.5 bg-[var(--surface-0)] rounded-lg p-0.5 border border-[var(--border-subtle)]">
+                        <button
+                          type="button"
+                          onClick={() => stepLoggedEntry(entry, -0.5)}
+                          className="w-6 h-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          aria-label={`Decrease ${entry.label}`}
+                        >
+                          <Minus size={11} />
+                        </button>
+                        <span className="font-mono text-[11px] font-semibold text-[var(--text-primary)] px-1 min-w-[24px] text-center">
+                          {entry.multiplier || 1}x
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => stepLoggedEntry(entry, 0.5)}
+                          className="w-6 h-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          aria-label={`Increase ${entry.label}`}
+                        >
+                          <Plus size={11} />
+                        </button>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => store.removeFoodEntry(targetDateKey, entry.id)}
-                        className="text-[var(--text-muted)] hover:text-[#ef4444]"
+                        onClick={() =>
+                          store.removeFoodEntry(targetDateKey, entry.id)
+                        }
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[#ef4444]"
                         aria-label={`Remove ${entry.label}`}
                       >
-                        <Trash2 size={12} />
+                        <Trash2 size={13} />
                       </button>
                     </div>
                   </div>
@@ -659,65 +1074,322 @@ function FuelSheetBody({
             </div>
           )}
 
-          {tab === "for_you" && (
+          {/* Unified Smart Search Results Mode */}
+          {isSearching && (
             <div className="space-y-2.5">
-              {/* Quick Rough Log (2-Sec WFH/Out) */}
-              <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-1.5">
-                <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
-                  Quick Rough Log (2-Sec WFH/Out)
-                </p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {ROUGH_LOG_PRESETS.map((r) => {
-                    const qty = getPlateQty(r.key);
-                    return (
-                      <button
-                        key={r.key}
-                        type="button"
-                        onClick={() =>
-                          addOrBumpPlate({
-                            key: r.key,
-                            label: r.label,
-                            spot: "Rough Estimate",
-                            kcal: r.kcal,
-                            proteinG: r.proteinG,
-                            isSeal: r.isSeal,
-                          })
-                        }
-                        className={`px-2.5 py-1.5 rounded-lg border text-left transition-colors ${
-                          qty > 0
-                            ? "bg-[#3b6cf6]/15 border-[#3b6cf6]/45 text-[var(--text-primary)]"
-                            : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                        }`}
+              {/* Highlighted Inline Macro Line Parser Card */}
+              {parsedQueryMacro && (
+                <div
+                  className="p-3 rounded-xl border space-y-2"
+                  style={{
+                    backgroundColor: "rgba(var(--sys-rgb), 0.12)",
+                    borderColor: "rgba(var(--sys-rgb), 0.45)",
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <div className="min-w-0">
+                      <p
+                        className="text-[10px] font-mono uppercase tracking-wider font-semibold"
+                        style={{ color: "var(--sys-accent)" }}
                       >
-                        <div className="flex items-center justify-between gap-1 text-[11px] font-medium">
-                          <span className="truncate">{r.label}</span>
-                          {qty > 0 && (
-                            <span className="font-mono text-[10px] text-[#93c5fd] shrink-0">
-                              {qty}x
-                            </span>
-                          )}
+                        1-Tap Macro Parse
+                      </p>
+                      <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                        1-Tap Log: {parsedQueryMacro.label} ({parsedQueryMacro.kcal} kcal · {parsedQueryMacro.protein}g P)
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.96 }}
+                      onClick={(e) => {
+                        logCustomInstant(
+                          parsedQueryMacro.label,
+                          Number(parsedQueryMacro.kcal),
+                          Number(parsedQueryMacro.protein),
+                          { coords: { x: e.clientX, y: e.clientY } }
+                        );
+                        setQuery("");
+                      }}
+                      className="flex-1 min-h-[38px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1 border"
+                      style={{
+                        backgroundColor: "var(--sys-accent-2)",
+                        borderColor: "rgba(var(--sys-rgb), 0.55)",
+                        color: "var(--sys-cta-fg, #ffffff)",
+                      }}
+                    >
+                      <Check size={14} />
+                      <span>Log Now</span>
+                    </motion.button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        logCustomInstant(
+                          parsedQueryMacro.label,
+                          Number(parsedQueryMacro.kcal),
+                          Number(parsedQueryMacro.protein),
+                          {
+                            saveToo: true,
+                            coords: { x: e.clientX, y: e.clientY },
+                          }
+                        );
+                        setQuery("");
+                      }}
+                      className="min-h-[38px] px-3 rounded-lg bg-[var(--surface-0)] hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1"
+                    >
+                      <BookmarkPlus size={13} />
+                      <span>+ Save &amp; Log</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Zero-Match Inline Quick Fallback */}
+              {unifiedSearchResults.length === 0 && !parsedQueryMacro && (
+                <div className="p-3.5 rounded-2xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-3">
+                  <div>
+                    <p className="text-xs font-semibold text-[var(--text-primary)]">
+                      + Quick Log &quot;{trimmedQuery}&quot;
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      No catalog match - tap estimates below (defaults to {effectiveFallbackKcal} kcal / {effectiveFallbackProtein}g P)
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                      Calories (kcal)
+                    </p>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {KCAL_CHIPS.map((val) => {
+                        const selected =
+                          (fallbackKcal ?? effectiveFallbackKcal) === val;
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => setFallbackKcal(val)}
+                            className="min-h-[36px] rounded-lg text-xs font-mono font-semibold border transition-colors"
+                            style={
+                              selected
+                                ? {
+                                    backgroundColor: "rgba(var(--sys-rgb), 0.18)",
+                                    borderColor: "rgba(var(--sys-rgb), 0.55)",
+                                    color: "var(--sys-accent)",
+                                  }
+                                : {
+                                    backgroundColor: "var(--surface-1)",
+                                    borderColor: "var(--border-subtle)",
+                                    color: "var(--text-secondary)",
+                                  }
+                            }
+                          >
+                            {val}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                      Protein (g)
+                    </p>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {PROTEIN_CHIPS.map((val) => {
+                        const selected =
+                          (fallbackProtein ?? effectiveFallbackProtein) === val;
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => setFallbackProtein(val)}
+                            className="min-h-[36px] rounded-lg text-xs font-mono font-semibold border transition-colors"
+                            style={
+                              selected
+                                ? {
+                                    backgroundColor: "rgba(var(--sys-rgb), 0.18)",
+                                    borderColor: "rgba(var(--sys-rgb), 0.55)",
+                                    color: "var(--sys-accent)",
+                                  }
+                                : {
+                                    backgroundColor: "var(--surface-1)",
+                                    borderColor: "var(--border-subtle)",
+                                    color: "var(--text-secondary)",
+                                  }
+                            }
+                          >
+                            {val}g
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.96 }}
+                      onClick={(e) => {
+                        logCustomInstant(
+                          trimmedQuery,
+                          effectiveFallbackKcal,
+                          effectiveFallbackProtein,
+                          { coords: { x: e.clientX, y: e.clientY } }
+                        );
+                        setQuery("");
+                      }}
+                      className="flex-1 min-h-[40px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 border"
+                      style={{
+                        backgroundColor: "var(--sys-accent-2)",
+                        borderColor: "rgba(var(--sys-rgb), 0.55)",
+                        color: "var(--sys-cta-fg, #ffffff)",
+                      }}
+                    >
+                      <Check size={14} />
+                      <span>
+                        Log Now ({effectiveFallbackKcal} / {effectiveFallbackProtein}g P)
+                      </span>
+                    </motion.button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        logCustomInstant(
+                          trimmedQuery,
+                          effectiveFallbackKcal,
+                          effectiveFallbackProtein,
+                          {
+                            saveToo: true,
+                            coords: { x: e.clientX, y: e.clientY },
+                          }
+                        );
+                        setQuery("");
+                      }}
+                      className="min-h-[40px] px-3 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1"
+                    >
+                      <BookmarkPlus size={13} />
+                      <span>Save</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Ranked Matches across ALL Presets + Saved Foods */}
+              {unifiedSearchResults.map((item) =>
+                item.kind === "preset"
+                  ? renderPresetRow(item.preset)
+                  : renderSavedRow(item.saved)
+              )}
+            </div>
+          )}
+
+          {/* Tab 1: Quick */}
+          {!isSearching && tab === "quick" && (
+            <div className="space-y-3.5">
+              {/* 1. My Staples (1-Tap) */}
+              <div className="space-y-1.5">
+                <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                  My Staples (1-Tap)
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {QUICK_STAPLE_CARDS.map((card) => {
+                    const preset = FOOD_PRESETS.find((p) => p.id === card.id);
+                    if (!preset) return null;
+                    const matchedEntry = findLatestMatchingEntry(
+                      targetDay.foods,
+                      { presetId: preset.id }
+                    );
+                    const isSeal = preset.tags.includes("seal");
+
+                    return (
+                      <div
+                        key={preset.id}
+                        className="p-2.5 rounded-xl border transition-colors flex flex-col justify-between gap-2 bg-[var(--surface-0)]"
+                        style={
+                          matchedEntry
+                            ? {
+                                backgroundColor: "rgba(var(--sys-rgb), 0.12)",
+                                borderColor: "rgba(var(--sys-rgb), 0.45)",
+                              }
+                            : { borderColor: "var(--border-subtle)" }
+                        }
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                            {card.title}
+                          </p>
+                          <p className="text-[10px] font-mono text-[var(--text-muted)] tabular-nums">
+                            {preset.kcal} / {preset.proteinG}g P
+                          </p>
                         </div>
-                        <p className="text-[10px] font-mono text-[var(--text-muted)]">
-                          {r.kcal} kcal / {r.proteinG}g P
-                        </p>
-                      </button>
+
+                        {matchedEntry ? (
+                          <div className="flex items-center justify-between gap-1 bg-[var(--surface-1)] rounded-lg p-1 border border-[var(--border-subtle)]">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                stepLoggedEntry(matchedEntry, -0.5)
+                              }
+                              className="w-7 h-7 rounded flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                              aria-label={`Decrease ${card.title}`}
+                            >
+                              <Minus size={12} />
+                            </button>
+                            <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
+                              {matchedEntry.multiplier || 1}x
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                stepLoggedEntry(matchedEntry, 0.5)
+                              }
+                              className="w-7 h-7 rounded flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                              aria-label={`Increase ${card.title}`}
+                            >
+                              <Plus size={12} />
+                            </button>
+                          </div>
+                        ) : (
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.95 }}
+                            onClick={(e) =>
+                              logPresetInstant(preset.id, {
+                                isSeal,
+                                coords: { x: e.clientX, y: e.clientY },
+                              })
+                            }
+                            className="w-full min-h-[38px] rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[var(--text-primary)] text-xs font-semibold inline-flex items-center justify-center gap-1 border border-[var(--border-subtle)] transition-colors"
+                          >
+                            <Plus size={13} />
+                            <span>Log</span>
+                          </motion.button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Frequent & Repeat Yesterday */}
-              {(frequentFoods.length > 0 || (yesterdayNonRaidCount > 0 && !isBackfill)) && (
+              {/* 2. Repeat & Recent */}
+              {(frequentFoods.length > 0 ||
+                (yesterdayNonRaidCount > 0 && !isBackfill)) && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
-                      Frequent &amp; Repeat
+                      Repeat &amp; Recent
                     </span>
                     {yesterdayNonRaidCount > 0 && !isBackfill && (
                       <button
                         type="button"
                         onClick={handleRepeatYesterday}
-                        className="px-2.5 py-1 rounded-full bg-[#3b6cf6]/15 border border-[#3b6cf6]/40 text-[#93c5fd] text-[10px] font-semibold hover:bg-[#3b6cf6]/25 transition-colors"
+                        className="px-2.5 py-1 rounded-full text-[10px] font-semibold border transition-colors"
+                        style={{
+                          backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                          borderColor: "rgba(var(--sys-rgb), 0.42)",
+                          color: "var(--sys-accent)",
+                        }}
                       >
                         Repeat Yesterday ({yesterdayNonRaidCount})
                       </button>
@@ -726,267 +1398,182 @@ function FuelSheetBody({
                   {frequentFoods.length > 0 && (
                     <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
                       {frequentFoods.map((ff) => (
-                        <button
+                        <motion.button
                           key={ff.key}
                           type="button"
-                          onClick={() =>
-                            addOrBumpPlate({
-                              key: ff.key,
-                              presetId: ff.presetId,
-                              label: ff.label,
-                              spot: ff.spot,
-                              kcal: ff.kcal,
-                              proteinG: ff.proteinG,
-                              carbsG: ff.carbsG,
-                              fatG: ff.fatG,
-                            })
-                          }
-                          className="px-2.5 py-1 rounded-full bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 inline-flex items-center gap-1"
+                          whileTap={{ scale: 0.95 }}
+                          onClick={(e) => {
+                            if (ff.presetId) {
+                              const preset = FOOD_PRESETS.find(
+                                (p) => p.id === ff.presetId
+                              );
+                              logPresetInstant(ff.presetId, {
+                                isSeal: preset?.tags.includes("seal"),
+                                coords: { x: e.clientX, y: e.clientY },
+                              });
+                            } else {
+                              logCustomInstant(
+                                ff.label,
+                                ff.kcal,
+                                ff.proteinG,
+                                { coords: { x: e.clientX, y: e.clientY } }
+                              );
+                            }
+                          }}
+                          className="min-h-[34px] px-2.5 py-1 rounded-full bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 inline-flex items-center gap-1.5"
                         >
-                          <span className="truncate max-w-[130px]">{ff.label}</span>
+                          <Plus size={11} />
+                          <span className="truncate max-w-[125px]">
+                            {ff.label}
+                          </span>
                           <span className="font-mono text-[10px] text-[var(--text-muted)]">
                             {ff.proteinG}P/{ff.kcal}
                           </span>
-                        </button>
+                        </motion.button>
                       ))}
                     </div>
                   )}
                 </div>
               )}
+
+              {/* 3. 2-Sec Rough Estimate */}
+              <div className="space-y-1.5">
+                <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                  2-Sec Rough Estimate
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {ROUGH_LOG_PRESETS.map((r) => {
+                    const matchedEntry = findLatestMatchingEntry(
+                      targetDay.foods,
+                      { roughLabel: r.label }
+                    );
+                    return (
+                      <button
+                        key={r.key}
+                        type="button"
+                        onClick={(e) =>
+                          logCustomInstant(r.label, r.kcal, r.proteinG, {
+                            isSeal: r.isSeal,
+                            spot: "Rough Estimate",
+                            coords: { x: e.clientX, y: e.clientY },
+                          })
+                        }
+                        className="min-h-[44px] px-2.5 py-1.5 rounded-lg border text-left transition-colors bg-[var(--surface-0)]"
+                        style={
+                          matchedEntry
+                            ? {
+                                backgroundColor: "rgba(var(--sys-rgb), 0.12)",
+                                borderColor: "rgba(var(--sys-rgb), 0.45)",
+                              }
+                            : { borderColor: "var(--border-subtle)" }
+                        }
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-[var(--text-primary)]">
+                          <span className="truncate">{r.label}</span>
+                          {matchedEntry ? (
+                            <span
+                              className="font-mono text-[10px] shrink-0"
+                              style={{ color: "var(--sys-accent)" }}
+                            >
+                              {matchedEntry.multiplier || 1}x
+                            </span>
+                          ) : (
+                            <Plus
+                              size={11}
+                              className="text-[var(--text-muted)] shrink-0"
+                            />
+                          )}
+                        </div>
+                        <p className="text-[10px] font-mono text-[var(--text-muted)]">
+                          {r.kcal} kcal / {r.proteinG}P
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 4. Spots & Catalog */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                    Spots &amp; Catalog
+                  </p>
+                  <p className="text-[10px] font-mono text-[var(--text-muted)]">
+                    <span className="text-[#4ade80]">S</span> High-P ·{" "}
+                    <span style={{ color: "var(--sys-accent)" }}>A</span> Balanced ·{" "}
+                    <span className="text-[#fbbf24]">B</span> Moderate
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  {CATALOG_FILTERS.map((chip) => {
+                    const active = catalogFilter === chip;
+                    return (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => setCatalogFilter(chip)}
+                        className="px-2.5 py-1 rounded-full text-[11px] font-medium border shrink-0 transition-colors"
+                        style={
+                          active
+                            ? {
+                                backgroundColor: "rgba(var(--sys-rgb), 0.16)",
+                                borderColor: "rgba(var(--sys-rgb), 0.45)",
+                                color: "var(--sys-accent)",
+                              }
+                            : {
+                                backgroundColor: "var(--surface-0)",
+                                borderColor: "var(--border-subtle)",
+                                color: "var(--text-secondary)",
+                              }
+                        }
+                      >
+                        {chip}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-2">
+                  {catalogPresets.map((preset) => renderPresetRow(preset))}
+                </div>
+              </div>
             </div>
           )}
 
-          {(tab === "for_you" || tab === "all") &&
-            (tab === "for_you" ? filteredForYou : allSortedPresets).map((preset) => {
-              const key = `preset:${preset.id}`;
-              const qty = getPlateQty(key);
-              const viability = evaluateFoodViability(
-                preset.kcal,
-                preset.proteinG,
-                preset.tags
-              );
-              return (
-                <div
-                  key={preset.id}
-                  className={`p-3 rounded-xl border transition-colors ${
-                    qty > 0
-                      ? "bg-[#3b6cf6]/10 border-[#3b6cf6]/45"
-                      : viability.tier === "S"
-                        ? "bg-[var(--surface-2)] s-tier-glint"
-                        : "bg-[var(--surface-2)] border-transparent hover:border-[var(--border-subtle)]"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2.5">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${tierBadgeStyle(
-                            viability.tier
-                          )}`}
-                        >
-                          {viability.tier}
-                        </span>
-                        <p className="text-sm font-medium text-[var(--text-primary)] truncate">
-                          {preset.shortLabel}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                        <p className="text-[11px] text-[var(--text-muted)] truncate">
-                          {preset.spot}
-                          {preset.carbsG !== undefined && preset.fatG !== undefined
-                            ? ` · ${preset.proteinG}P / ${preset.carbsG}C / ${preset.fatG}F`
-                            : ` · ${viability.label}`}
-                        </p>
-                        {preset.macroSource && (
-                          <span
-                            className={`px-1.5 py-0.2 rounded text-[9px] font-mono shrink-0 ${
-                              preset.macroSource === "verified"
-                                ? "bg-[#22c55e]/15 text-[#4ade80]"
-                                : "bg-[#f59e0b]/15 text-[#fbbf24]"
-                            }`}
-                          >
-                            {preset.macroSource === "verified" ? "Verified" : "Est."}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <div className="text-right font-mono tabular-nums text-xs">
-                        <div className="text-[var(--text-primary)] font-semibold">
-                          {preset.proteinG}g P
-                        </div>
-                        <div className="text-[var(--text-secondary)]">
-                          {preset.kcal} kcal
-                        </div>
-                      </div>
-
-                      {qty > 0 ? (
-                        <div className="flex items-center gap-1 bg-[var(--surface-0)] rounded-lg p-1 border border-[var(--border-subtle)]">
-                          <button
-                            onClick={() => stepPlateItem(key, -0.5)}
-                            className="w-6 h-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                            aria-label={`Decrease ${preset.shortLabel}`}
-                          >
-                            <Minus size={12} />
-                          </button>
-                          <span className="font-mono text-xs font-semibold text-[var(--text-primary)] px-1">
-                            {qty}x
-                          </span>
-                          <button
-                            onClick={() => stepPlateItem(key, 0.5)}
-                            className="w-6 h-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                            aria-label={`Increase ${preset.shortLabel}`}
-                          >
-                            <Plus size={12} />
-                          </button>
-                        </div>
-                      ) : (
-                        <motion.button
-                          whileTap={{ scale: 0.93 }}
-                          onClick={() =>
-                            addOrBumpPlate({
-                              key,
-                              presetId: preset.id,
-                              label: preset.shortLabel,
-                              spot: preset.spot,
-                              kcal: preset.kcal,
-                              proteinG: preset.proteinG,
-                              carbsG: preset.carbsG,
-                              fatG: preset.fatG,
-                              isAbsRaid: preset.tags.includes("abs_raid"),
-                              isSeal: preset.tags.includes("seal"),
-                            })
-                          }
-                          className="h-8 px-2.5 rounded-lg bg-[var(--surface-0)] hover:bg-[#3b6cf6] text-[var(--text-primary)] text-xs font-medium flex items-center gap-1 border border-[var(--border-subtle)] transition-colors"
-                        >
-                          <Plus size={13} />
-                          <span>Plate</span>
-                        </motion.button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-
-          {tab === "saved" && (
-            <>
-              {filteredSaved.length === 0 ? (
+          {/* Tab 2: Saved */}
+          {!isSearching && tab === "saved" && (
+            <div className="space-y-2">
+              {savedFoods.length === 0 ? (
                 <div className="p-6 rounded-2xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-center space-y-2.5">
                   <p className="text-sm font-medium text-[var(--text-primary)]">
-                    No saved dishes or combos yet
+                    No saved dishes yet
                   </p>
                   <p className="text-xs text-[var(--text-muted)]">
-                    Check any food&apos;s viability in + New, save it here, or stack multiple restaurant dishes and tap Save combo.
+                    Save any regular restaurant order or custom meal in Custom for 1-tap logging later.
                   </p>
                   <button
-                    onClick={() => setTab("new")}
-                    className="h-9 px-4 rounded-xl bg-[#3b6cf6] text-white text-xs font-semibold"
+                    type="button"
+                    onClick={() => setTab("custom")}
+                    className="h-9 px-4 rounded-xl text-xs font-semibold border"
+                    style={{
+                      backgroundColor: "var(--sys-accent-2)",
+                      borderColor: "rgba(var(--sys-rgb), 0.55)",
+                      color: "var(--sys-cta-fg, #ffffff)",
+                    }}
                   >
                     + Add custom dish
                   </button>
                 </div>
               ) : (
-                filteredSaved.map((item) => {
-                  const key = `saved:${item.id}`;
-                  const qty = getPlateQty(key);
-                  const viability = evaluateFoodViability(item.kcal, item.proteinG);
-                  return (
-                    <div
-                      key={item.id}
-                      className={`p-3 rounded-xl border transition-colors ${
-                        qty > 0
-                          ? "bg-[#3b6cf6]/10 border-[#3b6cf6]/45"
-                          : "bg-[var(--surface-2)] border-transparent"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2.5">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${tierBadgeStyle(
-                                viability.tier
-                              )}`}
-                            >
-                              {viability.tier}
-                            </span>
-                            <p className="text-sm font-medium text-[var(--text-primary)] truncate">
-                              {item.label}
-                            </p>
-                          </div>
-                          <p className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
-                            {item.spot || "My Saved Foods"} · {viability.proteinPer100Kcal}g P/100 kcal
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <div className="text-right font-mono tabular-nums text-xs">
-                            <div className="text-[var(--text-primary)] font-semibold">
-                              {item.proteinG}g P
-                            </div>
-                            <div className="text-[var(--text-secondary)]">
-                              {item.kcal} kcal
-                            </div>
-                          </div>
-
-                          {qty > 0 ? (
-                            <div className="flex items-center gap-1 bg-[var(--surface-0)] rounded-lg p-1 border border-[var(--border-subtle)]">
-                              <button
-                                onClick={() => stepPlateItem(key, -0.5)}
-                                className="w-6 h-6 rounded flex items-center justify-center text-[var(--text-secondary)]"
-                              >
-                                <Minus size={12} />
-                              </button>
-                              <span className="font-mono text-xs font-semibold px-1">
-                                {qty}x
-                              </span>
-                              <button
-                                onClick={() => stepPlateItem(key, 0.5)}
-                                className="w-6 h-6 rounded flex items-center justify-center text-[var(--text-secondary)]"
-                              >
-                                <Plus size={12} />
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              onClick={() =>
-                                addOrBumpPlate({
-                                  key,
-                                  savedFoodId: item.id,
-                                  label: item.label,
-                                  spot: item.spot,
-                                  kcal: item.kcal,
-                                  proteinG: item.proteinG,
-                                  carbsG: item.carbsG,
-                                  fatG: item.fatG,
-                                  isSeal: item.defaultSlot === "seal",
-                                })
-                              }
-                              className="h-8 px-2.5 rounded-lg bg-[var(--surface-0)] hover:bg-[#3b6cf6] text-xs font-medium flex items-center gap-1 border border-[var(--border-subtle)]"
-                            >
-                              <Plus size={13} />
-                              <span>Plate</span>
-                            </button>
-                          )}
-
-                          <button
-                            onClick={() => store.deleteSavedFood(item.id)}
-                            className="p-1.5 text-[var(--text-muted)] hover:text-[#ef4444]"
-                            aria-label={`Delete ${item.label}`}
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })
+                savedFoods.map((item) => renderSavedRow(item))
               )}
-            </>
+            </div>
           )}
 
-          {tab === "new" && (
+          {/* Tab 3: Custom */}
+          {!isSearching && tab === "custom" && (
             <div className="space-y-3">
               {/* Quick Paste Macro Line Parser */}
               <div className="p-3 rounded-2xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-2">
@@ -999,20 +1586,25 @@ function FuelSheetBody({
                     placeholder="e.g. Chicken Bowl | 650 | 45P"
                     value={macroLineInput}
                     onChange={(e) => setMacroLineInput(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-accent)]"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-accent)]"
                   />
                   <button
                     type="button"
                     onClick={handleParseMacroLine}
                     disabled={!macroLineInput.trim()}
-                    className="h-9 px-3 rounded-xl bg-[#3b6cf6]/20 border border-[#3b6cf6]/45 text-[#93c5fd] text-xs font-semibold disabled:opacity-40"
+                    className="h-9 px-3 rounded-xl border text-xs font-semibold disabled:opacity-40 shrink-0"
+                    style={{
+                      backgroundColor: "rgba(var(--sys-rgb), 0.16)",
+                      borderColor: "rgba(var(--sys-rgb), 0.45)",
+                      color: "var(--sys-accent)",
+                    }}
                   >
                     Parse
                   </button>
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-2.5">
+              <div className="p-3.5 rounded-2xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-3">
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     type="text"
@@ -1028,10 +1620,38 @@ function FuelSheetBody({
                     onChange={(e) => setCustomSpot(e.target.value)}
                     className="col-span-2 px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-accent)]"
                   />
-                  <div>
-                    <label className="block text-[11px] text-[var(--text-muted)] mb-1">
-                      Calories (kcal)
-                    </label>
+
+                  <div className="col-span-2 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] text-[var(--text-muted)]">
+                        Calories (kcal)
+                      </label>
+                      <div className="flex items-center gap-1">
+                        {KCAL_CHIPS.map((val) => (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => setCustomKcal(String(val))}
+                            className="px-2 py-0.5 rounded-md text-[10px] font-mono border transition-colors"
+                            style={
+                              customKcal === String(val)
+                                ? {
+                                    backgroundColor: "rgba(var(--sys-rgb), 0.18)",
+                                    borderColor: "rgba(var(--sys-rgb), 0.5)",
+                                    color: "var(--sys-accent)",
+                                  }
+                                : {
+                                    backgroundColor: "var(--surface-1)",
+                                    borderColor: "var(--border-subtle)",
+                                    color: "var(--text-secondary)",
+                                  }
+                            }
+                          >
+                            {val}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <input
                       type="number"
                       min={0}
@@ -1041,10 +1661,38 @@ function FuelSheetBody({
                       className="w-full px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-accent)]"
                     />
                   </div>
-                  <div>
-                    <label className="block text-[11px] text-[var(--text-muted)] mb-1">
-                      Protein (g)
-                    </label>
+
+                  <div className="col-span-2 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] text-[var(--text-muted)]">
+                        Protein (g)
+                      </label>
+                      <div className="flex items-center gap-1">
+                        {PROTEIN_CHIPS.map((val) => (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => setCustomProtein(String(val))}
+                            className="px-2 py-0.5 rounded-md text-[10px] font-mono border transition-colors"
+                            style={
+                              customProtein === String(val)
+                                ? {
+                                    backgroundColor: "rgba(var(--sys-rgb), 0.18)",
+                                    borderColor: "rgba(var(--sys-rgb), 0.5)",
+                                    color: "var(--sys-accent)",
+                                  }
+                                : {
+                                    backgroundColor: "var(--surface-1)",
+                                    borderColor: "var(--border-subtle)",
+                                    color: "var(--text-secondary)",
+                                  }
+                            }
+                          >
+                            {val}g
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <input
                       type="number"
                       min={0}
@@ -1058,10 +1706,13 @@ function FuelSheetBody({
               </div>
 
               {/* Live Viability Meter */}
-              <div className="p-3.5 rounded-2xl bg-[var(--surface-2)] border border-[var(--border-subtle)] space-y-1.5">
+              <div className="p-3 rounded-2xl bg-[var(--surface-2)] border border-[var(--border-subtle)] space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <Sparkles size={13} className="text-[#60a5fa]" />
+                    <Sparkles
+                      size={13}
+                      style={{ color: "var(--sys-accent)" }}
+                    />
                     <span className="text-xs font-semibold text-[var(--text-primary)]">
                       Food Viability Check
                     </span>
@@ -1095,101 +1746,93 @@ function FuelSheetBody({
 
               <div className="grid grid-cols-2 gap-2">
                 <button
-                  onClick={() => handleSaveCustom("save_only")}
+                  type="button"
+                  onClick={(e) => {
+                    logCustomInstant(
+                      customLabel.trim() || "Custom Meal",
+                      customKcalNum,
+                      customProteinNum,
+                      {
+                        saveToo: true,
+                        spot: customSpot,
+                        coords: { x: e.clientX, y: e.clientY },
+                      }
+                    );
+                    setCustomLabel("");
+                    setCustomSpot("");
+                    setCustomKcal("");
+                    setCustomProtein("");
+                  }}
                   disabled={!customLabel.trim() || !hasCustomInput}
-                  className="h-10 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] disabled:opacity-40 text-xs font-semibold text-[var(--text-primary)] transition-colors"
+                  className="h-10 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] disabled:opacity-40 text-xs font-semibold text-[var(--text-primary)] border border-[var(--border-subtle)] transition-colors inline-flex items-center justify-center gap-1"
                 >
-                  Save to My Foods
+                  <BookmarkPlus size={13} />
+                  <span>Save &amp; Log</span>
                 </button>
                 <button
-                  onClick={() => handleSaveCustom("save_and_plate")}
-                  disabled={!customLabel.trim() || !hasCustomInput}
-                  className="h-10 rounded-xl bg-[#3b6cf6] hover:bg-[#2f5ee5] disabled:opacity-40 text-xs font-semibold text-white transition-colors"
+                  type="button"
+                  onClick={(e) => {
+                    logCustomInstant(
+                      customLabel.trim() || "Custom Meal",
+                      customKcalNum,
+                      customProteinNum,
+                      {
+                        spot: customSpot,
+                        coords: { x: e.clientX, y: e.clientY },
+                      }
+                    );
+                    setCustomLabel("");
+                    setCustomSpot("");
+                    setCustomKcal("");
+                    setCustomProtein("");
+                  }}
+                  disabled={!hasCustomInput}
+                  className="h-10 rounded-xl disabled:opacity-40 text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1 border"
+                  style={{
+                    backgroundColor: "var(--sys-accent-2)",
+                    borderColor: "rgba(var(--sys-rgb), 0.55)",
+                    color: "var(--sys-cta-fg, #ffffff)",
+                  }}
                 >
-                  Save &amp; Add to Plate
+                  <Check size={14} />
+                  <span>Log Now</span>
                 </button>
               </div>
             </div>
           )}
         </div>
 
-        {/* Sticky Bottom Plate Queue */}
-        {plate.length > 0 && (
-          <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--surface-0)] space-y-2.5 shrink-0">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${tierBadgeStyle(
-                    plateSummary.viability.tier
-                  )}`}
-                >
-                  {plateSummary.viability.tier}
-                </span>
-                <span className="font-semibold text-[var(--text-primary)] truncate">
-                  Plate: {plate.length} {plate.length === 1 ? "dish" : "dishes"}
-                </span>
-              </div>
-              <span className="font-mono tabular-nums text-[var(--text-secondary)] shrink-0">
-                +{plateSummary.proteinG}g P · +{plateSummary.kcal} kcal
-              </span>
+        {/* Sleek Sticky Logged Footer */}
+        {targetDay.foods.length > 0 && (
+          <div className="px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--surface-0)] flex items-center justify-between gap-2 shrink-0">
+            <div className="min-w-0">
+              <p className="text-xs font-mono tabular-nums font-semibold text-[var(--text-primary)] truncate">
+                {isBackfill ? targetDateKey : "Today"} ({targetDay.foods.length}):{" "}
+                {totals.proteinG}g P · {totals.kcal} kcal
+              </p>
             </div>
-
-            <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
-              {plate.map((item) => (
-                <span
-                  key={item.key}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--surface-2)] text-[11px] text-[var(--text-primary)]"
-                >
-                  <span className="truncate max-w-[140px]">
-                    {item.multiplier === 1
-                      ? item.label
-                      : `${item.label} (${item.multiplier}x)`}
-                  </span>
-                  <button
-                    onClick={() => stepPlateItem(item.key, -item.multiplier)}
-                    className="text-[var(--text-muted)] hover:text-[#ef4444]"
-                    aria-label={`Remove ${item.label} from plate`}
-                  >
-                    <X size={11} />
-                  </button>
-                </span>
-              ))}
-            </div>
-
-            <div className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] flex items-center justify-between">
-              <span>
-                After log: {plateSummary.afterProtein}/{totals.targetProteinG}g P
-              </span>
-              <span
-                className={
-                  plateSummary.afterKcal > totals.targetKcal + 150
-                    ? "text-[#f87171]"
-                    : "text-[var(--text-muted)]"
-                }
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleUndoLastLogged}
+                className="h-9 px-3 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1"
               >
-                {plateSummary.afterKcal}/{totals.targetKcal} kcal
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {plate.length >= 2 && (
-                <button
-                  onClick={handleSaveComboToLibrary}
-                  className="h-11 px-3 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 shrink-0"
-                >
-                  <BookmarkPlus size={14} />
-                  <span>Save combo</span>
-                </button>
-              )}
+                <RotateCcw size={12} />
+                <span>Undo</span>
+              </button>
               <motion.button
-                whileTap={{ scale: 0.97 }}
-                onClick={(e) => handleLogPlate({ x: e.clientX, y: e.clientY })}
-                className="flex-1 h-11 rounded-xl bg-[#3b6cf6] hover:bg-[#2f5ee5] text-white text-sm font-semibold flex items-center justify-center gap-1.5 shadow-[0_0_16px_rgba(59,108,246,0.3)] transition-colors"
+                type="button"
+                whileTap={{ scale: 0.96 }}
+                onClick={onClose}
+                className="h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1 border"
+                style={{
+                  backgroundColor: "var(--sys-accent-2)",
+                  borderColor: "rgba(var(--sys-rgb), 0.55)",
+                  color: "var(--sys-cta-fg, #ffffff)",
+                }}
               >
-                <Check size={15} />
-                <span>
-                  Log {plate.length} {plate.length === 1 ? "dish" : "dishes"} ({slot})
-                </span>
+                <Check size={13} />
+                <span>Done</span>
               </motion.button>
             </div>
           </div>

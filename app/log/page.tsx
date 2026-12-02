@@ -476,11 +476,11 @@ export default function ChronicleLogPage() {
   const selectedEma = weightTrend.emaByDate[selectedDate] ?? null;
 
   return (
-    <div className="max-w-lg mx-auto px-5 pt-6 pb-24 space-y-5">
+    <div className="max-w-lg mx-auto px-4 sm:px-5 pt-6 pb-24 space-y-5">
       {/* HEADER + WEEKLY REVIEW + 1-TAP AI BRIEF */}
-      <header className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h1 className="font-[family-name:var(--font-rajdhani)] text-xl font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-1.5">
+      <header className="flex flex-wrap items-start justify-between gap-2 min-w-0">
+        <div className="min-w-0 flex-1">
+          <h1 className="font-[family-name:var(--font-rajdhani)] text-xl font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-1.5 min-w-0">
             <ScrollText size={18} className="text-[#3b6cf6] shrink-0" />
             <span className="truncate">Hunter&apos;s Chronicle</span>
           </h1>
@@ -488,7 +488,7 @@ export default function ChronicleLogPage() {
             28d history, lift curves &amp; muscle volume
           </p>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center flex-wrap gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -513,8 +513,8 @@ export default function ChronicleLogPage() {
       </header>
 
       {/* SECTION 1: 14-DAY COMPLIANCE STRIP */}
-      <section className="rounded-2xl monarch-card p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
+      <section className="rounded-2xl monarch-card p-4 space-y-3 min-w-0 overflow-hidden">
+        <div className="flex items-center justify-between gap-2 flex-wrap min-w-0">
           <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[var(--text-secondary)]">
             14-Day Compliance
           </p>
@@ -579,12 +579,12 @@ export default function ChronicleLogPage() {
       </section>
 
       {/* SECTION 2: INTERACTIVE 28-DAY CHRONICLE CALENDAR + INSPECTOR */}
-      <section className="rounded-2xl monarch-card p-4 space-y-4">
-        <div className="flex items-center justify-between gap-2">
+      <section className="rounded-2xl monarch-card p-4 space-y-4 min-w-0 overflow-hidden">
+        <div className="flex items-center justify-between gap-2 flex-wrap min-w-0">
           <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[var(--text-secondary)]">
             28-Day Chronicle Grid
           </p>
-          <div className="flex items-center gap-2 text-[9px] font-mono text-[var(--text-muted)]">
+          <div className="flex items-center flex-wrap gap-x-2 gap-y-1 text-[9px] font-mono text-[var(--text-muted)] min-w-0">
             <span className="inline-flex items-center gap-1">
               <span className="w-2 h-2 rounded-xs bg-[#22c55e]/60" /> W+Seal
             </span>
@@ -621,7 +621,7 @@ export default function ChronicleLogPage() {
                 }}
                 aria-label={`Inspect ${cell.key}`}
                 aria-pressed={isSelected}
-                className={`relative h-8 rounded-lg border flex items-center justify-center font-mono tabular-nums text-[10px] transition-all ${colorCls} ${
+                className={`relative h-8 min-w-0 rounded-lg border flex items-center justify-center font-mono tabular-nums text-[10px] transition-all ${colorCls} ${
                   isSelected
                     ? "ring-2 ring-[#3b6cf6] ring-offset-1 ring-offset-[#0b0c10]"
                     : "hover:border-[#3b6cf6]/60"
@@ -640,10 +640,10 @@ export default function ChronicleLogPage() {
         </div>
 
         {/* INLINE DAY INSPECTOR */}
-        <div className="pt-3 border-t border-[var(--border-subtle)] space-y-3">
-          <div className="flex items-center justify-between gap-2">
+        <div className="pt-3 border-t border-[var(--border-subtle)] space-y-3 min-w-0">
+          <div className="flex items-center justify-between gap-2 flex-wrap min-w-0">
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="font-[family-name:var(--font-rajdhani)] text-base font-bold uppercase tracking-wider text-[var(--text-primary)]">
                   {formatDateHeading(selectedDate, todayKey)}
                 </h2>
@@ -660,7 +660,7 @@ export default function ChronicleLogPage() {
           </div>
 
           {/* Selected Day Vitals */}
-          <div className="grid grid-cols-4 gap-1.5 font-mono tabular-nums">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono tabular-nums">
             <div className="p-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
               <div className="text-[9px] text-[var(--text-muted)] flex items-center gap-1">
                 <Scale size={10} className="text-[#60a5fa]" /> WT
@@ -1027,7 +1027,7 @@ export default function ChronicleLogPage() {
       </section>
 
       {/* SECTION 3: STRENGTH PROGRESSION CURVES */}
-      <section className="rounded-2xl monarch-card p-4 space-y-3">
+      <section className="rounded-2xl monarch-card p-4 space-y-3 min-w-0 overflow-hidden">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[#60a5fa] flex items-center gap-1.5">
@@ -1126,8 +1126,8 @@ export default function ChronicleLogPage() {
       </section>
 
       {/* SECTION 4: WEEKLY MUSCLE-GROUP VOLUME */}
-      <section className="rounded-2xl monarch-card p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
+      <section className="rounded-2xl monarch-card p-4 space-y-3 min-w-0 overflow-hidden">
+        <div className="flex items-center justify-between gap-2 flex-wrap min-w-0">
           <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[var(--text-secondary)]">
             Weekly Muscle Volume
           </p>

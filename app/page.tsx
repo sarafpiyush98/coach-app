@@ -366,7 +366,7 @@ export default function CommandDeckPage() {
       playQuestComplete();
       addToast({
         title: "SALSA EGG + CHICKEN LOGGED",
-        message: "680 kcal · 65g P · HSR corridor",
+        message: "470 kcal · 50g P · HSR corridor",
         variant: "success",
       });
     } else if (quick === "seal-fast") {
@@ -678,29 +678,18 @@ export default function CommandDeckPage() {
   };
 
   return (
-    <div className="max-w-lg mx-auto px-5 pt-5 pb-24 space-y-4">
+    <div className="max-w-lg mx-auto px-4 sm:px-5 pt-5 pb-24 space-y-4">
       {/* 1. SOLO LEVELING PLAYER CHROME + SYSTEM STATUS STRIP + DAILY QUEST */}
-      <div className="space-y-2">
-        <header className="h-10 flex items-center justify-between gap-1.5 min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+      <div className="space-y-2.5">
+        {/* Row 1: Top Utility Bar */}
+        <header className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <h1 className="font-[family-name:var(--font-rajdhani)] text-lg font-bold tracking-wider uppercase text-[var(--text-primary)] shrink-0">
               MONARCH
             </h1>
-            <Link
-              href="/status"
-              className="px-2 py-0.5 rounded-full border font-mono text-[10px] font-semibold truncate min-w-0 transition-colors"
-              style={{
-                backgroundColor: "rgba(var(--sys-rgb), 0.12)",
-                borderColor: "rgba(var(--sys-rgb), 0.38)",
-                color: "var(--sys-accent)",
-              }}
-              title={`LV.${lvl.level} · ${identity.jobClass} · Hunter Status`}
-            >
-              LV.{lvl.level} · {identity.jobClass}
-            </Link>
             <button
               onClick={() => setContextSheetOpen(true)}
-              className="inline-flex items-center gap-0.5 px-2 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-subtle)] text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-subtle)] text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0"
             >
               <span>{CONTEXTS[store.context].shortLabel}</span>
               <ChevronDown size={11} />
@@ -712,7 +701,7 @@ export default function CommandDeckPage() {
               type="button"
               onClick={handleTapSync}
               disabled={syncingLedger}
-              className="h-7 w-7 rounded-full bg-[var(--surface-1)] border border-[var(--border-subtle)] hover:border-[var(--border-accent)] flex items-center justify-center transition-colors shrink-0 disabled:opacity-60"
+              className="h-9 w-9 rounded-full bg-[var(--surface-1)] border border-[var(--border-subtle)] hover:border-[var(--border-accent)] flex items-center justify-center transition-colors shrink-0 disabled:opacity-60"
               aria-label={
                 hasPendingSync
                   ? `Sync ledger (${store.pendingSyncDates.length} pending)`
@@ -739,7 +728,7 @@ export default function CommandDeckPage() {
 
             <button
               onClick={() => setWeightEditorOpen(true)}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-[var(--surface-1)] border border-[var(--border-subtle)] font-mono tabular-nums text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-accent)] transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--surface-1)] border border-[var(--border-subtle)] font-mono tabular-nums text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-accent)] transition-colors whitespace-nowrap shrink-0"
               title={`Trend ${store.weightEma} kg · Raw ${store.rawWeight} kg`}
             >
               <Scale size={11} className="text-[var(--text-secondary)]" />
@@ -757,42 +746,70 @@ export default function CommandDeckPage() {
           </div>
         </header>
 
-        {/* Row 2: Compact Single-Line System Status Strip (XP Rail + Gold + Fatigue) */}
-        <div className="flex items-center justify-between gap-2 min-w-0">
-          <Link href="/status" className="flex-1 min-w-0 group space-y-1">
-            <div className="h-[3px] w-full rounded-full bg-[var(--surface-2)] overflow-hidden">
+        {/* Row 2: Dedicated Solo Leveling Player Level Strip */}
+        <div className="sys-panel rounded-xl px-3 py-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <Link
+              href="/status"
+              className="flex items-center gap-1.5 min-w-0 flex-1"
+              title={`LV. ${lvl.level} · ${lvl.rank.title} · ${identity.jobClass} · Hunter Status`}
+            >
+              <span
+                className="font-[family-name:var(--font-rajdhani)] text-base font-bold leading-none shrink-0"
+                style={{ color: "var(--sys-accent)" }}
+              >
+                LV. {lvl.level}
+              </span>
+              <span
+                className="px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold uppercase shrink-0"
+                style={{
+                  backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                  borderColor: "rgba(var(--sys-rgb), 0.4)",
+                  color: "var(--sys-accent)",
+                }}
+              >
+                {lvl.rank.title}
+              </span>
+              <span className="truncate min-w-0 text-[11px] font-medium text-[var(--text-secondary)]">
+                {identity.jobClass}
+              </span>
+            </Link>
+
+            <div className="shrink-0 flex items-center gap-1.5">
+              <Link
+                href="/status#store"
+                className="px-2 py-0.5 rounded-full bg-[#f59e0b]/12 border border-[#f59e0b]/40 font-mono tabular-nums text-[10px] font-semibold text-[#fbbf24] hover:bg-[#f59e0b]/20 transition-colors whitespace-nowrap"
+                title="Open System Store"
+              >
+                {identity.goldBalance.toLocaleString()} G
+              </Link>
+              <span
+                className={`px-2 py-0.5 rounded-full border font-mono tabular-nums text-[10px] font-semibold whitespace-nowrap ${
+                  fatigueChipStyle[identity.fatigueBand]
+                }`}
+                title={`Fatigue ${identity.fatigueScore}/100 · ${identity.fatigueBand}`}
+              >
+                FATIGUE {identity.fatigueScore}
+              </span>
+            </div>
+          </div>
+
+          <Link href="/status" className="block space-y-1 group">
+            <div className="h-1.5 w-full rounded-full bg-[var(--surface-2)] overflow-hidden">
               <div
                 className="h-full progress-blue mana-bar-fill transition-all duration-500"
                 style={{ width: `${Math.max(4, Math.round(lvl.progress))}%` }}
               />
             </div>
-            <div className="flex items-center justify-between gap-1 text-[10px] font-mono tabular-nums text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] transition-colors truncate">
-              <span className="truncate">
+            <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] transition-colors">
+              <span className="truncate min-w-0">
                 XP {lvl.xpIntoLevel}/{lvl.currentLevelXp} · {streakSummary.comboMultiplier}x
               </span>
-              <span className="shrink-0 hidden sm:inline">
-                {lvl.xpNeeded} to Lv.{lvl.level + 1}
+              <span className="shrink-0">
+                {lvl.xpNeeded} XP to LV.{lvl.level + 1}
               </span>
             </div>
           </Link>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <Link
-              href="/status#store"
-              className="px-2 py-0.5 rounded-full bg-[#f59e0b]/12 border border-[#f59e0b]/40 font-mono tabular-nums text-[10px] font-semibold text-[#fbbf24] hover:bg-[#f59e0b]/20 transition-colors whitespace-nowrap"
-              title="Open System Store"
-            >
-              {identity.goldBalance.toLocaleString()} G
-            </Link>
-            <span
-              className={`px-2 py-0.5 rounded-full border font-mono tabular-nums text-[10px] font-semibold whitespace-nowrap ${
-                fatigueChipStyle[identity.fatigueBand]
-              }`}
-              title={`Fatigue ${identity.fatigueScore}/100 · ${identity.fatigueBand}`}
-            >
-              FATIGUE {identity.fatigueScore}
-            </span>
-          </div>
         </div>
 
         {/* Compact [ ! DAILY QUEST · X/5 ] Trigger Strip */}

@@ -170,6 +170,7 @@ html[data-monarch-theme="white_flame"] {
   }
   body {
     @apply bg-background text-foreground;
+    overflow-x: hidden;
     background-image: radial-gradient(
       ellipse 90% 45% at 50% -10%,
       rgba(var(--sys-rgb), 0.11) 0%,
@@ -179,6 +180,7 @@ html[data-monarch-theme="white_flame"] {
   }
   html {
     @apply font-sans;
+    overflow-x: hidden;
   }
 }
 

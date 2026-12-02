@@ -18,7 +18,7 @@
     {
       "name": "Salsa Egg + Chicken",
       "short_name": "Salsa+Chick",
-      "description": "Hebe's Salsa Egg + Grilled Chicken (680 kcal / 65g P)",
+      "description": "Hebe's Salsa Egg + Grilled Chicken (470 kcal · 50g P)",
       "url": "/?quick=salsa-stack",
       "icons": [{ "src": "/icon-192.png?v=2", "sizes": "192x192", "type": "image/png" }]
     },

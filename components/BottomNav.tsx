@@ -21,8 +21,8 @@ export function BottomNav() {
   );
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--surface-0)]/95 backdrop-blur-md">
-      <div className="flex justify-around items-center h-16 max-w-lg mx-auto">
+    <nav className="fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--surface-0)]/95 backdrop-blur-md overflow-x-hidden">
+      <div className="flex items-center h-16 w-full max-w-lg mx-auto">
         {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
           const isActive =
             href === "/" ? pathname === "/" : pathname?.startsWith(href);
@@ -33,17 +33,22 @@ export function BottomNav() {
               key={href}
               href={href}
               onClick={() => haptic("tick")}
-              className={`relative flex flex-col items-center gap-1 px-4 sm:px-6 py-2 transition-colors duration-150 ${
+              className={`relative flex-1 min-w-0 flex flex-col items-center justify-center gap-1 px-1 py-2 transition-colors duration-150 ${
                 isActive
-                  ? "text-[#93c5fd]"
+                  ? ""
                   : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
               }`}
+              style={isActive ? { color: "var(--sys-accent)" } : undefined}
             >
               {isActive && (
                 <motion.span
                   layoutId="monarch-nav-beam"
                   transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                  className="absolute top-0 inset-x-3 h-[2px] rounded-full bg-[#3b6cf6] shadow-[0_0_10px_rgba(59,108,246,0.9)]"
+                  className="absolute top-0 inset-x-3 h-[2px] rounded-full"
+                  style={{
+                    backgroundColor: "var(--sys-accent)",
+                    boxShadow: "0 0 10px rgba(var(--sys-rgb), 0.85)",
+                  }}
                 />
               )}
               <span className="relative inline-flex">
@@ -51,11 +56,15 @@ export function BottomNav() {
                 {showStatDot && (
                   <span
                     aria-label={`${availablePts} stat points available`}
-                    className="absolute -top-0.5 -right-1.5 w-1.5 h-1.5 rounded-full bg-[#3b6cf6] shadow-[0_0_6px_rgba(59,108,246,0.95)] animate-pulse"
+                    className="absolute -top-0.5 -right-1.5 w-1.5 h-1.5 rounded-full animate-pulse"
+                    style={{
+                      backgroundColor: "var(--sys-accent)",
+                      boxShadow: "0 0 6px rgba(var(--sys-rgb), 0.95)",
+                    }}
                   />
                 )}
               </span>
-              <span className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-wider">
+              <span className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-wider truncate max-w-full">
                 {label}
               </span>
             </Link>

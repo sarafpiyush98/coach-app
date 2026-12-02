@@ -24,7 +24,7 @@ function readPkgVersion() {
   const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
   return typeof pkg.version === "string" && pkg.version.trim()
     ? pkg.version.trim()
-    : "3.3.2";
+    : "3.4.0";
 }
 
 function computeVersionCode(pkgVersion) {
@@ -32,7 +32,7 @@ function computeVersionCode(pkgVersion) {
   if (parts.length >= 3 && parts.every((n) => Number.isFinite(n) && n >= 0)) {
     return parts[0] * 100 + parts[1] * 10 + parts[2];
   }
-  return 332;
+  return 340;
 }
 
 function getShortGitSha() {

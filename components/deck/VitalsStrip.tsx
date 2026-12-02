@@ -74,13 +74,13 @@ export function VitalsStrip({
   return (
     <>
       {/* TODAY'S VITALS STRIP */}
-      <section className="grid grid-cols-3 gap-2.5">
+      <section className="grid grid-cols-3 gap-2">
         <button
           onClick={onOpenSteps}
-          className="rounded-2xl sys-panel p-3.5 text-left hover:border-[var(--border-accent)] transition-colors min-w-0"
+          className="rounded-2xl sys-panel p-3 sm:p-3.5 text-left hover:border-[var(--border-accent)] transition-colors min-w-0 overflow-hidden"
         >
-          <div className="flex items-center justify-between gap-1">
-            <span className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--sys-accent)]">
+          <div className="flex items-center justify-between gap-1 min-w-0">
+            <span className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--sys-accent)] truncate">
               MARCH
             </span>
             {today.hcStepsLive && (
@@ -90,11 +90,11 @@ export function VitalsStrip({
               />
             )}
           </div>
-          <div className="mt-1.5 flex items-baseline gap-1 truncate">
-            <span className="font-mono tabular-nums text-base font-semibold text-[var(--text-primary)]">
+          <div className="mt-1.5 flex items-baseline gap-1 min-w-0 overflow-hidden">
+            <span className="font-mono tabular-nums text-sm sm:text-base font-semibold text-[var(--text-primary)] shrink-0">
               {effectiveSteps.toLocaleString()}
             </span>
-            <span className="font-mono text-[11px] text-[var(--text-muted)]">
+            <span className="font-mono text-[10px] sm:text-[11px] text-[var(--text-muted)] truncate">
               / {Math.round(stepTarget / 1000)}k
             </span>
           </div>
@@ -115,16 +115,16 @@ export function VitalsStrip({
 
         <button
           onClick={onOpenFuel}
-          className="rounded-2xl sys-panel p-3.5 text-left hover:border-[var(--border-accent)] transition-colors min-w-0"
+          className="rounded-2xl sys-panel p-3 sm:p-3.5 text-left hover:border-[var(--border-accent)] transition-colors min-w-0 overflow-hidden"
         >
-          <span className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--sys-accent)]">
+          <span className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--sys-accent)] block truncate">
             PROTEIN
           </span>
-          <div className="mt-1.5 flex items-baseline gap-1 truncate">
-            <span className="font-mono tabular-nums text-base font-semibold text-[var(--text-primary)]">
+          <div className="mt-1.5 flex items-baseline gap-1 min-w-0 overflow-hidden">
+            <span className="font-mono tabular-nums text-sm sm:text-base font-semibold text-[var(--text-primary)] shrink-0">
               {totals.proteinG}g
             </span>
-            <span className="font-mono text-[11px] text-[var(--text-muted)]">
+            <span className="font-mono text-[10px] sm:text-[11px] text-[var(--text-muted)] truncate">
               / {totals.targetProteinG}g
             </span>
           </div>
@@ -140,16 +140,16 @@ export function VitalsStrip({
 
         <button
           onClick={onOpenFuel}
-          className="rounded-2xl sys-panel p-3.5 text-left hover:border-[var(--border-accent)] transition-colors min-w-0"
+          className="rounded-2xl sys-panel p-3 sm:p-3.5 text-left hover:border-[var(--border-accent)] transition-colors min-w-0 overflow-hidden"
         >
-          <span className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--sys-accent)]">
+          <span className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--sys-accent)] block truncate">
             FUEL
           </span>
-          <div className="mt-1.5 flex items-baseline gap-1 truncate">
-            <span className="font-mono tabular-nums text-base font-semibold text-[var(--text-primary)]">
+          <div className="mt-1.5 flex items-baseline gap-1 min-w-0 overflow-hidden">
+            <span className="font-mono tabular-nums text-sm sm:text-base font-semibold text-[var(--text-primary)] shrink-0">
               {totals.kcal}
             </span>
-            <span className="font-mono text-[11px] text-[var(--text-muted)]">
+            <span className="font-mono text-[10px] sm:text-[11px] text-[var(--text-muted)] truncate">
               / {totals.targetKcal}
             </span>
           </div>
@@ -169,7 +169,7 @@ export function VitalsStrip({
         <motion.button
           whileTap={{ scale: 0.94 }}
           onClick={(e) => handleStepWater({ x: e.clientX, y: e.clientY })}
-          className={`h-9 px-2 rounded-xl border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
+          className={`h-9 px-1 sm:px-2 rounded-xl border text-[10.5px] sm:text-[11px] font-medium inline-flex items-center justify-center gap-1 min-w-0 overflow-hidden transition-colors ${
             waterLiters >= 4
               ? "bg-[#22c55e]/15 border-[#22c55e]/40 text-[#4ade80]"
               : waterLiters > 0
@@ -177,8 +177,8 @@ export function VitalsStrip({
                 : "bg-[var(--surface-1)]/90 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
-          <Droplets size={12} />
-          <span className="font-mono">{waterLiters}/4L</span>
+          <Droplets size={12} className="shrink-0" />
+          <span className="font-mono truncate">{waterLiters}/4L</span>
         </motion.button>
 
         <motion.button
@@ -186,14 +186,14 @@ export function VitalsStrip({
           onClick={(e) =>
             onToggleRitual("electrolytes", "Electrolytes", { x: e.clientX, y: e.clientY })
           }
-          className={`h-9 px-2 rounded-xl border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
+          className={`h-9 px-1 sm:px-2 rounded-xl border text-[10.5px] sm:text-[11px] font-medium inline-flex items-center justify-center gap-1 min-w-0 overflow-hidden transition-colors ${
             today.electrolytesDone
               ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--sys-accent)]"
               : "bg-[var(--surface-1)]/90 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
-          <Zap size={12} />
-          <span>Salt/ORS</span>
+          <Zap size={12} className="shrink-0" />
+          <span className="truncate">Salt/ORS</span>
         </motion.button>
 
         <motion.button
@@ -201,21 +201,21 @@ export function VitalsStrip({
           onClick={(e) =>
             onToggleRitual("creatine", "Creatine 5g", { x: e.clientX, y: e.clientY })
           }
-          className={`h-9 px-2 rounded-xl border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
+          className={`h-9 px-1 sm:px-2 rounded-xl border text-[10.5px] sm:text-[11px] font-medium inline-flex items-center justify-center gap-1 min-w-0 overflow-hidden transition-colors ${
             today.creatineDone
               ? "bg-[#8b5cf6]/18 border-[#8b5cf6]/45 text-[#c4b5fd]"
               : "bg-[var(--surface-1)]/90 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
-          <Pill size={12} />
-          <span>Creatine</span>
+          <Pill size={12} className="shrink-0" />
+          <span className="truncate">Creatine</span>
         </motion.button>
 
         <motion.button
           whileTap={{ scale: 0.94 }}
           type="button"
           onClick={() => setSleepSheetOpen(true)}
-          className={`h-9 px-2 rounded-xl border text-[11px] font-mono inline-flex items-center justify-center gap-1 transition-colors ${
+          className={`h-9 px-1 sm:px-2 rounded-xl border text-[10.5px] sm:text-[11px] font-mono inline-flex items-center justify-center gap-1 min-w-0 overflow-hidden transition-colors ${
             today.sleepHours && today.sleepHours < 5.5
               ? "bg-[#f59e0b]/15 border-[#f59e0b]/40 text-[#fbbf24]"
               : today.sleepHours
@@ -224,8 +224,8 @@ export function VitalsStrip({
           }`}
           title="Tap to log or override sleep hours"
         >
-          <Moon size={12} />
-          <span>{today.sleepHours ? `${today.sleepHours}h` : "Sleep"}</span>
+          <Moon size={12} className="shrink-0" />
+          <span className="truncate">{today.sleepHours ? `${today.sleepHours}h` : "Sleep"}</span>
         </motion.button>
       </section>
 

@@ -3728,6 +3728,34 @@ export const FOOD_PRESETS: FoodPreset[] = [
     category: "spot",
   },
   {
+    id: "huel_black",
+    shortLabel: "Huel Black Edition (2 scoops)",
+    spot: "Office / Home Shake",
+    kcal: 400,
+    proteinG: 40,
+    carbsG: 17,
+    fatG: 18,
+    macroSource: "verified",
+    contexts: ["hsr_office", "cg_home", "travel"],
+    note: "Complete 40g protein meal shake when busy at office or home",
+    tags: ["high_protein", "seal"],
+    category: "staple",
+  },
+  {
+    id: "huel_white",
+    shortLabel: "Huel Essential / White (2 scoops)",
+    spot: "Office / Home Shake",
+    kcal: 400,
+    proteinG: 30,
+    carbsG: 40,
+    fatG: 13,
+    macroSource: "verified",
+    contexts: ["hsr_office", "cg_home", "travel"],
+    note: "Balanced 400 kcal Huel shake (30g P)",
+    tags: ["high_protein"],
+    category: "staple",
+  },
+  {
     id: "hebe_chicken_omelette",
     shortLabel: "Hebe's Chicken Omelette (No Toast)",
     spot: "Hebe's Cafe, HSR Sec 3",
@@ -4732,19 +4760,34 @@ export const FOOD_PRESETS: FoodPreset[] = [
   },
 ];
 
+const CORE_DAILY_STAPLE_IDS = new Set([
+  "huel_black",
+  "whey_skyr_seal",
+  "eggs_4_whole",
+  "whey_1x",
+  "skyr_200g",
+  "chicken_breast_200g",
+]);
+
 export function getPresetsForContext(contextId: ContextId): FoodPreset[] {
   const matched = FOOD_PRESETS.filter(
-    (f) => (!f.category || f.category === "spot") && f.contexts.includes(contextId)
+    (f) =>
+      ((!f.category || f.category === "spot") && f.contexts.includes(contextId)) ||
+      (CORE_DAILY_STAPLE_IDS.has(f.id) && f.contexts.includes(contextId))
   ).sort((a, b) => {
     const aPrimary = a.contexts[0] === contextId ? 0 : 1;
     const bPrimary = b.contexts[0] === contextId ? 0 : 1;
     return aPrimary - bPrimary;
   });
-  const seal = FOOD_PRESETS.find((f) => f.id === "whey_skyr_seal");
-  if (seal && !matched.some((m) => m.id === seal.id)) {
-    return [seal, ...matched];
+
+  const prefix: FoodPreset[] = [];
+  for (const id of ["huel_black", "whey_skyr_seal"]) {
+    const item = FOOD_PRESETS.find((f) => f.id === id);
+    if (item && !matched.some((m) => m.id === item.id)) {
+      prefix.push(item);
+    }
   }
-  return matched;
+  return prefix.length > 0 ? [...prefix, ...matched] : matched;
 }
 
 export interface PlannedMealItem {

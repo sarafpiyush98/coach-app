@@ -88,7 +88,7 @@ export default function RootLayout({
         <NativeRuntimeBridge />
         <SystemFxOverlay />
         <SystemToastContainer />
-        <main className="flex-1 pb-20">{children}</main>
+        <main className="flex-1 w-full overflow-x-hidden pb-20">{children}</main>
         <BottomNav />
       </body>
     </html>

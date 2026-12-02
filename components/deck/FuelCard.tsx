@@ -190,10 +190,30 @@ export function FuelCard({
     [store.context]
   );
 
-  const quickThreePresets = useMemo(() => {
-    const others = contextPresets.filter((p) => p.id !== "whey_skyr_seal");
-    const seal = contextPresets.find((p) => p.id === "whey_skyr_seal");
-    return [...others.slice(0, 2), ...(seal ? [seal] : [])].slice(0, 3);
+  const quickChips = useMemo(() => {
+    const chipLabel = (id: string, fallback: string) => {
+      if (id === "huel_black") return "Huel Black";
+      if (id === "whey_skyr_seal") return "2x Whey + Skyr";
+      if (id === "eggs_4_whole") return "4 Whole Eggs";
+      if (id === "whey_1x") return "1x Whey";
+      if (id === "skyr_200g") return "Skyr 200g";
+      if (id === "chicken_breast_200g") return "Grilled Chicken";
+      if (id === "hebe_salsa_chicken") return "Hebe's Salsa + Chicken";
+      return fallback;
+    };
+    const huel = FOOD_PRESETS.find((p) => p.id === "huel_black");
+    const seal = FOOD_PRESETS.find((p) => p.id === "whey_skyr_seal");
+    const excluded = new Set(["huel_black", "huel_white", "whey_skyr_seal"]);
+    const others = contextPresets.filter((p) => !excluded.has(p.id));
+    const picked = [
+      ...(huel ? [huel] : []),
+      ...(seal ? [seal] : []),
+      ...others.slice(0, 2),
+    ].slice(0, 4);
+    return picked.map((p) => ({
+      id: p.id,
+      label: chipLabel(p.id, p.shortLabel),
+    }));
   }, [contextPresets]);
 
   function handleLogNextPlanned(meal: PlannedMealItem) {
@@ -263,24 +283,29 @@ export function FuelCard({
           )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            onClick={handleToggleDinnerOut}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
-              dinnerOutMode
-                ? "bg-[#8b5cf6]/20 text-[#c4b5fd] border-[#8b5cf6]/40"
-                : today.dinnerSkipped
-                  ? "bg-[#22c55e]/15 text-[#4ade80] border-[#22c55e]/35"
+          {today.dinnerSkipped && !dinnerOutMode ? (
+            <span
+              className="px-2.5 py-1 rounded-full text-[11px] font-medium border bg-[#22c55e]/15 text-[#4ade80] border-[#22c55e]/35 select-none"
+              title="OMAD fasting window locked. Use Reopen below to adjust."
+            >
+              OMAD sealed ✓
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={handleToggleDinnerOut}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
+                dinnerOutMode
+                  ? "bg-[#8b5cf6]/20 text-[#c4b5fd] border-[#8b5cf6]/40"
                   : "bg-[var(--surface-0)]/80 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-            title="Switch today between OMAD Default & Dinner Out budget"
-          >
-            {dinnerOutMode
-              ? "OMAD · Dinner out"
-              : today.dinnerSkipped
-                ? "OMAD sealed ✓"
-                : "OMAD · Default"}
-          </button>
+              }`}
+              title="Switch today between OMAD Default & Dinner Out budget"
+            >
+              {dinnerOutMode ? "OMAD · Dinner out" : "OMAD · Default"}
+            </button>
+          )}
           <button
+            type="button"
             onClick={onOpenMealPlan}
             className="px-2.5 py-1 rounded-full bg-[var(--surface-0)]/80 hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors"
           >
@@ -313,10 +338,11 @@ export function FuelCard({
         {coachAdvice.nextPlannedMeal && (
           <button
             onClick={() => handleLogNextPlanned(coachAdvice.nextPlannedMeal!)}
-            className="shrink-0 h-8 px-2.5 rounded-lg text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-colors border"
+            className="shrink-0 h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors border"
             style={{
               backgroundColor: "rgba(var(--sys-accent-2-rgb), 0.9)",
               borderColor: "rgba(var(--sys-rgb), 0.55)",
+              color: "var(--sys-cta-fg, #ffffff)",
             }}
             title={`Log planned: ${coachAdvice.nextPlannedMeal.label}`}
           >
@@ -335,8 +361,8 @@ export function FuelCard({
           }}
           className="h-11 rounded-xl bg-[var(--surface-2)]/90 hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] text-sm font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 transition-colors"
         >
-          <Plus size={15} />
-          <span>Log / build plate</span>
+          <Plus size={15} className="shrink-0" />
+          <span>Log Food</span>
         </motion.button>
 
         {today.dinnerSkipped && !dinnerOutMode ? (
@@ -374,16 +400,16 @@ export function FuelCard({
         )}
       </div>
 
-      {/* Top 3 Quick-Log Pills */}
-      <div className="flex flex-wrap gap-2">
-        {quickThreePresets.map((preset) => (
+      {/* Top 4 Daily Quick-Log Pills */}
+      <div className="flex flex-wrap gap-1.5 min-w-0">
+        {quickChips.map((chip) => (
           <motion.button
-            key={preset.id}
+            key={chip.id}
             whileTap={{ scale: 0.94 }}
-            onClick={(e) => onFoodChip(preset.id, { x: e.clientX, y: e.clientY })}
-            className="px-3 py-1.5 rounded-full bg-[var(--surface-0)]/80 hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+            onClick={(e) => onFoodChip(chip.id, { x: e.clientX, y: e.clientY })}
+            className="min-w-0 max-w-full truncate px-3 py-1.5 rounded-full bg-[var(--surface-0)]/80 hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
           >
-            {preset.shortLabel}
+            {chip.label}
           </motion.button>
         ))}
       </div>
@@ -397,9 +423,9 @@ export function FuelCard({
             return (
               <div
                 key={entry.id}
-                className="flex items-center justify-between gap-3 text-xs"
+                className="flex items-center justify-between gap-2 text-xs min-w-0"
               >
-                <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0 flex-1">
                   <span
                     className={`px-1 py-0.2 rounded text-[9px] font-mono font-semibold shrink-0 ${tierBadgeStyle(
                       v.tier
@@ -421,7 +447,7 @@ export function FuelCard({
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-2.5 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <span className="font-mono tabular-nums text-[var(--text-secondary)]">
                     {entry.proteinG}g P · {entry.kcal} kcal
                   </span>
@@ -430,17 +456,19 @@ export function FuelCard({
                     onClick={() =>
                       handleCycleMealMultiplier(entry.id, entry.multiplier || 1)
                     }
-                    className="px-1.5 py-0.5 rounded bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] font-mono text-[10px] text-[#93c5fd]"
+                    className="min-h-[32px] px-2 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] font-mono text-[11px] font-semibold"
+                    style={{ color: "var(--sys-accent)" }}
                     title="Tap to cycle portion multiplier (0.5x -> 1x -> 1.5x -> 2x)"
                   >
                     {entry.multiplier || 1}x
                   </button>
                   <button
+                    type="button"
                     onClick={() => store.removeFoodEntry(todayKey, entry.id)}
-                    className="text-[var(--text-muted)] hover:text-[#ef4444]"
+                    className="w-8 h-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[#ef4444] hover:bg-[var(--surface-2)] transition-colors"
                     aria-label={`Remove ${entry.label}`}
                   >
-                    <X size={13} />
+                    <X size={14} />
                   </button>
                 </div>
               </div>

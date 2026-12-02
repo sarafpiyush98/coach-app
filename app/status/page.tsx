@@ -467,14 +467,14 @@ export default function HunterStatusPage() {
     : null;
 
   return (
-    <div className="max-w-lg mx-auto px-5 pt-6 pb-24 space-y-5">
+    <div className="max-w-lg mx-auto px-4 sm:px-5 pt-6 pb-24 space-y-5">
       {/* 1. CANON SOLO LEVELING STATUS WINDOW */}
       <section
         aria-label="Canon Status Window"
-        className="rounded-2xl system-window hud-corners p-4 space-y-4"
+        className="rounded-2xl system-window hud-corners p-4 space-y-4 min-w-0 max-w-full"
       >
         <div className="flex items-center justify-between gap-2 min-w-0">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <Image
               src="/icon-192.png"
               alt="Shadow Monarch Crest"
@@ -581,9 +581,9 @@ export default function HunterStatusPage() {
         </div>
 
         {/* Combo / Streak / Best Trend Tiles */}
-        <div className="grid grid-cols-3 gap-2 text-center font-mono tabular-nums text-[11px]">
-          <div className="p-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
-            <div className="text-[9px] text-[var(--text-muted)]">XP MULTIPLIER</div>
+        <div className="grid grid-cols-3 gap-1.5 sm:gap-2 text-center font-mono tabular-nums text-[11px]">
+          <div className="p-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0 overflow-hidden">
+            <div className="text-[9px] text-[var(--text-muted)] truncate">XP MULTIPLIER</div>
             <div
               className="text-sm font-bold mt-0.5 truncate"
               style={{ color: "var(--sys-accent)" }}
@@ -591,14 +591,14 @@ export default function HunterStatusPage() {
               {streak.comboMultiplier}x
             </div>
           </div>
-          <div className="p-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
-            <div className="text-[9px] text-[var(--text-muted)]">BEST STREAK</div>
+          <div className="p-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0 overflow-hidden">
+            <div className="text-[9px] text-[var(--text-muted)] truncate">BEST STREAK</div>
             <div className="text-sm font-bold text-[#4ade80] mt-0.5 truncate">
               {bestStreak}d
             </div>
           </div>
-          <div className="p-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
-            <div className="text-[9px] text-[var(--text-muted)]">BEST TREND</div>
+          <div className="p-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0 overflow-hidden">
+            <div className="text-[9px] text-[var(--text-muted)] truncate">BEST TREND</div>
             <div className="text-sm font-bold text-[#c4b5fd] mt-0.5 truncate">
               {store.bestWeightEma} kg
             </div>
@@ -606,14 +606,14 @@ export default function HunterStatusPage() {
         </div>
 
         {/* 2. INTERACTIVE MULTI-SOURCE STAT BREAKDOWN & POINT ALLOCATION */}
-        <div className="space-y-2.5">
-          <div className="px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p className="font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--text-muted)]">
+        <div className="space-y-2.5 min-w-0">
+          <div className="px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 min-w-0">
+            <div className="min-w-0 flex-1">
+              <p className="font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--text-muted)] truncate">
                 STATUS POINT ALLOCATION
               </p>
               <p
-                className="font-mono tabular-nums text-xs font-bold mt-0.5"
+                className="font-mono tabular-nums text-xs font-bold mt-0.5 truncate"
                 style={{
                   color: availablePts > 0 ? "var(--sys-accent)" : "var(--text-secondary)",
                 }}
@@ -637,7 +637,7 @@ export default function HunterStatusPage() {
             )}
           </div>
 
-          <div className="grid grid-cols-5 gap-1.5 text-center">
+          <div className="grid grid-cols-5 gap-1 sm:gap-1.5 text-center">
             {(Object.keys(stats) as Array<keyof PlayerStats>).map((k) => {
               const allocBonus = Math.max(0, Math.floor(store.statAllocations?.[k] ?? 0));
               const entry = statBreakdown.breakdown[k];
@@ -653,7 +653,7 @@ export default function HunterStatusPage() {
               return (
                 <div
                   key={k}
-                  className={`p-1.5 rounded-xl border flex flex-col items-center gap-1 min-w-0 transition-all ${
+                  className={`py-1.5 px-1 sm:p-1.5 rounded-xl border flex flex-col items-center gap-1 min-w-0 overflow-hidden transition-all ${
                     isSelected
                       ? "bg-[var(--surface-2)]"
                       : "bg-[var(--surface-0)] border-[var(--border-subtle)]"
@@ -675,9 +675,9 @@ export default function HunterStatusPage() {
                     }}
                     aria-expanded={isSelected}
                     aria-label={`Inspect ${k} multi-source breakdown`}
-                    className="w-full flex flex-col items-center gap-0.5 min-w-0 cursor-pointer"
+                    className="w-full flex flex-col items-center gap-0.5 min-w-0 overflow-hidden cursor-pointer"
                   >
-                    <div className="flex items-center justify-center gap-0.5 w-full">
+                    <div className="flex items-center justify-center gap-0.5 w-full min-w-0">
                       <span
                         className="font-[family-name:var(--font-rajdhani)] text-[10px] font-bold"
                         style={{ color: STAT_COLORS[k] }}
@@ -693,7 +693,7 @@ export default function HunterStatusPage() {
                     <div className="font-mono tabular-nums text-xs font-bold leading-none text-[var(--text-primary)]">
                       {stats[k]}
                     </div>
-                    <div className="font-mono tabular-nums text-[8px] text-[var(--text-muted)] truncate w-full leading-tight mt-0.5">
+                    <div className="font-mono tabular-nums text-[9px] sm:text-[10px] text-[var(--text-muted)] truncate w-full leading-tight mt-0.5">
                       {compactSummary}
                     </div>
                   </button>
@@ -708,7 +708,7 @@ export default function HunterStatusPage() {
                       playSystemPing();
                     }}
                     aria-label={`Allocate point to ${k}`}
-                    className="w-full h-6 rounded-lg border disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center transition-colors"
+                    className="w-full min-w-0 h-6 rounded-lg border disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center transition-colors"
                     style={{
                       backgroundColor: "rgba(var(--sys-rgb), 0.14)",
                       borderColor: "rgba(var(--sys-rgb), 0.42)",
@@ -1329,7 +1329,7 @@ export default function HunterStatusPage() {
                   APK Version
                 </div>
                 <div className="font-mono tabular-nums font-semibold text-[var(--text-primary)] mt-0.5 truncate">
-                  v{nativeInfo?.versionName ?? "3.3.2"} ({nativeInfo?.versionCode ?? 332})
+                  v{nativeInfo?.versionName ?? "3.4.0"} ({nativeInfo?.versionCode ?? 340})
                 </div>
               </div>
               <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
@@ -1340,7 +1340,7 @@ export default function HunterStatusPage() {
                   className="font-mono tabular-nums font-semibold mt-0.5 truncate"
                   style={{ color: "var(--sys-accent)" }}
                 >
-                  {nativeInfo?.activeOtaVersion ?? "Embedded (v3.3.2)"}
+                  {nativeInfo?.activeOtaVersion ?? "Embedded (v3.4.0)"}
                 </div>
               </div>
             </div>
@@ -1396,7 +1396,7 @@ export default function HunterStatusPage() {
           <div className="space-y-2.5">
             <div className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
               <span className="font-mono tabular-nums text-[var(--text-primary)]">
-                Web PWA · OTA Bundle Ready (v3.3.2)
+                Web PWA · OTA Bundle Ready (v3.4.0)
               </span>
             </div>
             <a
@@ -1581,27 +1581,30 @@ export default function HunterStatusPage() {
           </button>
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={handleDownloadBackup}
-            className="flex-1 h-9 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1.5"
+            className="flex-1 min-w-0 h-9 px-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1.5"
           >
-            <Download size={13} /> Download JSON
+            <Download size={13} className="shrink-0" />
+            <span className="truncate">Download JSON</span>
           </button>
           <button
             type="button"
             onClick={handleCopyBackup}
-            className="flex-1 h-9 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1.5"
+            className="flex-1 min-w-0 h-9 px-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1.5"
           >
-            <Copy size={13} /> Copy JSON
+            <Copy size={13} className="shrink-0" />
+            <span className="truncate">Copy JSON</span>
           </button>
           <button
             type="button"
             onClick={() => setImportOpen((v) => !v)}
-            className="px-3 h-9 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1"
+            className="px-3 h-9 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1 shrink-0"
           >
-            <Upload size={13} /> Import
+            <Upload size={13} className="shrink-0" />
+            <span>Import</span>
           </button>
         </div>
 

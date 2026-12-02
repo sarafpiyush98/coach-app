@@ -37,7 +37,7 @@ export function NativeRuntimeBridge() {
     }
     document.documentElement.style.setProperty(
       "--native-safe-top",
-      "max(env(safe-area-inset-top, 0px), 38px)"
+      "max(env(safe-area-inset-top, 0px), 32px)"
     );
     return () => {
       document.documentElement.style.removeProperty("--native-safe-top");

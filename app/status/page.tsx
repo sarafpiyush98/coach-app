@@ -586,45 +586,40 @@ export default function HunterStatusPage() {
     : null;
 
   return (
-    <div className="max-w-lg mx-auto px-4 sm:px-5 pt-6 pb-24 space-y-4">
+    <div className="max-w-lg mx-auto px-4 sm:px-5 pt-3 pb-24 space-y-3">
       {/* CANON STATUS HEADER */}
-      <header className="rounded-2xl system-window hud-corners p-4 min-w-0 max-w-full">
-        <div className="flex items-center justify-between gap-2 min-w-0">
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <Image
-              src="/icon-192.png"
-              alt="Shadow Monarch Crest"
-              width={40}
-              height={40}
-              className="w-10 h-10 rounded-xl border shrink-0"
-              style={{
-                borderColor: "rgba(var(--sys-rgb), 0.45)",
-                boxShadow: "0 0 18px rgba(var(--sys-rgb), 0.25)",
-              }}
-              priority
-            />
-            <div className="min-w-0">
-              <span className="sys-eyebrow block truncate">[ ! STATUS WINDOW ]</span>
-              <h1 className="font-[family-name:var(--font-rajdhani)] text-xl font-bold uppercase tracking-wider text-[var(--text-primary)] leading-tight truncate">
-                PLAYER STATUS
-              </h1>
-            </div>
-          </div>
-          <a
-            href="#store"
-            onClick={() => handleSelectTab("armory")}
-            className="shrink-0 px-2.5 py-1 rounded-full bg-[#f59e0b]/15 border border-[#f59e0b]/45 font-mono tabular-nums text-xs font-bold text-[#fbbf24] inline-flex items-center gap-1 hover:bg-[#f59e0b]/25 transition-colors"
-          >
-            <Coins size={12} />
-            <span>{identity.goldBalance.toLocaleString()} G</span>
-          </a>
+      <header className="flex items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <Image
+            src="/icon-192.png"
+            alt="Shadow Monarch Crest"
+            width={28}
+            height={28}
+            className="w-7 h-7 rounded-lg border shrink-0"
+            style={{
+              borderColor: "rgba(var(--sys-rgb), 0.45)",
+              boxShadow: "0 0 12px rgba(var(--sys-rgb), 0.22)",
+            }}
+            priority
+          />
+          <h1 className="font-[family-name:var(--font-rajdhani)] text-lg font-bold uppercase tracking-wider text-[var(--text-primary)] leading-tight truncate">
+            PLAYER STATUS
+          </h1>
         </div>
+        <a
+          href="#store"
+          onClick={() => handleSelectTab("armory")}
+          className="shrink-0 px-2.5 py-1 rounded-full bg-[#f59e0b]/15 border border-[#f59e0b]/45 font-mono tabular-nums text-[11px] font-bold text-[#fbbf24] inline-flex items-center gap-1 hover:bg-[#f59e0b]/25 transition-colors"
+        >
+          <Coins size={11} />
+          <span>{identity.goldBalance.toLocaleString()} G</span>
+        </a>
       </header>
 
       {/* 3-TAB SEGMENTED CONTROL (Status | Armory | System) */}
       <nav
         aria-label="Status window tabs"
-        className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[var(--surface-1)] border border-[var(--border-subtle)]"
+        className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)]"
       >
         {(
           [
@@ -640,7 +635,7 @@ export default function HunterStatusPage() {
               type="button"
               onClick={() => handleSelectTab(tab.id)}
               aria-current={active ? "page" : undefined}
-              className={`h-9 px-2 rounded-xl font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider transition-all min-w-0 truncate border ${
+              className={`h-8 px-2 rounded-lg font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider transition-all min-w-0 truncate border ${
                 active
                   ? ""
                   : "text-[var(--text-muted)] hover:text-[var(--text-secondary)] border-transparent"
@@ -663,13 +658,13 @@ export default function HunterStatusPage() {
 
       {/* TAB 1: STATUS */}
       {activeTab === "status" && (
-        <div className="space-y-4">
+        <div className="space-y-3">
           <section
             aria-label="Canon Status Window"
-            className="rounded-2xl sys-panel p-4 space-y-4 min-w-0 max-w-full"
+            className="rounded-2xl sys-panel p-3.5 space-y-3 min-w-0 max-w-full"
           >
             {/* Canon Jin-Woo Identity Grid */}
-            <div className="grid grid-cols-2 gap-2 p-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[11px]">
+            <div className="grid grid-cols-2 gap-1.5 p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[11px]">
               <div className="min-w-0">
                 <span className="text-[9px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
                   NAME
@@ -742,14 +737,14 @@ export default function HunterStatusPage() {
             </div>
 
             {/* XP Ring + 5-Stat Radar */}
-            <div className="flex flex-col sm:flex-row items-center justify-around gap-4">
+            <div className="flex flex-row items-center justify-around gap-2 min-w-0">
               <XPRing
                 level={lvl.level}
                 xpProgress={lvl.xpIntoLevel / Math.max(lvl.currentLevelXp, 1)}
                 rank={lvl.rank.title}
-                size={128}
+                size={104}
               />
-              <RadarChart stats={radarData} size={200} />
+              <RadarChart stats={radarData} size={172} />
             </div>
 
             {/* Combo / Streak / Best Trend Tiles */}
@@ -1492,7 +1487,7 @@ export default function HunterStatusPage() {
                       APK Version
                     </div>
                     <div className="font-mono tabular-nums font-semibold text-[var(--text-primary)] mt-0.5 truncate">
-                      v{nativeInfo?.versionName ?? "3.5.1"} ({nativeInfo?.versionCode ?? 30501})
+                      v{nativeInfo?.versionName ?? "3.5.2"} ({nativeInfo?.versionCode ?? 30502})
                     </div>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
@@ -1503,7 +1498,7 @@ export default function HunterStatusPage() {
                       className="font-mono tabular-nums font-semibold mt-0.5 truncate"
                       style={{ color: "var(--sys-accent)" }}
                     >
-                      {nativeInfo?.activeOtaVersion ?? "Embedded (v3.5.1)"}
+                      {nativeInfo?.activeOtaVersion ?? "Embedded (v3.5.2)"}
                     </div>
                   </div>
                 </div>
@@ -1559,7 +1554,7 @@ export default function HunterStatusPage() {
               <div className="space-y-2.5">
                 <div className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
                   <span className="font-mono tabular-nums text-[var(--text-primary)]">
-                    Web PWA · OTA Bundle Ready (v3.5.1)
+                    Web PWA · OTA Bundle Ready (v3.5.2)
                   </span>
                 </div>
                 <a

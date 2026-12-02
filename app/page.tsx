@@ -752,7 +752,7 @@ export default function CommandDeckPage() {
   };
 
   return (
-    <div className="max-w-lg mx-auto px-4 sm:px-5 pt-5 pb-24 space-y-4">
+    <div className="max-w-lg mx-auto px-4 sm:px-5 pt-3 pb-24 space-y-3">
       {/* 1. SOLO LEVELING PLAYER CHROME + SYSTEM STATUS STRIP + DAILY QUEST */}
       <div className="space-y-2.5">
         {/* Row 1: Top Utility Bar */}

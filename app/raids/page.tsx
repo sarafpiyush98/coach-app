@@ -246,7 +246,7 @@ export default function RaidsPage() {
   const showVesselMass = filterTab === "all" || filterTab === "vessel";
 
   return (
-    <div className="max-w-lg mx-auto px-4 sm:px-5 pt-6 pb-24 space-y-5">
+    <div className="max-w-lg mx-auto px-4 sm:px-5 pt-3 pb-24 space-y-4">
       {/* HEADER */}
       <header className="flex flex-wrap items-center justify-between gap-2 min-w-0">
         <div className="min-w-0 flex-1">

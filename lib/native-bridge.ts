@@ -45,11 +45,11 @@ export function parseNativeAppInfo(raw: string): NativeAppInfo | null {
       versionName:
         typeof parsed.versionName === "string" && parsed.versionName.trim()
           ? parsed.versionName.trim()
-          : "3.3.0",
+          : "3.3.1",
       versionCode:
         typeof parsed.versionCode === "number" && Number.isFinite(parsed.versionCode)
           ? parsed.versionCode
-          : 330,
+          : 331,
       activeOtaVersion:
         typeof parsed.activeOtaVersion === "string" && parsed.activeOtaVersion.trim()
           ? parsed.activeOtaVersion.trim()

@@ -37,7 +37,7 @@ export function RadarChart({ stats, size = 220 }: RadarChartProps) {
       .join(" ");
   }
 
-  // data polygon — each stat at its own fraction
+  // data polygon - each stat at its own fraction
   const dataPath = stats
     .map((s, i) => {
       const frac = s.max > 0 ? Math.min(s.value / s.max, 1) : 0;
@@ -86,7 +86,7 @@ export function RadarChart({ stats, size = 220 }: RadarChartProps) {
         );
       })}
 
-      {/* Data polygon — animated */}
+      {/* Data polygon - animated */}
       <motion.polygon
         points={dataPath}
         fill="var(--accent-blue)"

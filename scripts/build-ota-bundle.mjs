@@ -11,12 +11,20 @@ const otaDir = path.join(outDir, "ota");
 const bundleZipPath = path.join(otaDir, "bundle.zip");
 const versionJsonPath = path.join(otaDir, "version.json");
 
+const OTA_EXCLUDED_FILES = new Set([
+  "og-image.png",
+  "icon-512.png",
+  "icon-maskable-512.png",
+  "icon-maskable-192.png",
+  "apple-touch-icon.png",
+]);
+
 function readPkgVersion() {
   const pkgPath = path.join(rootDir, "package.json");
   const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
   return typeof pkg.version === "string" && pkg.version.trim()
     ? pkg.version.trim()
-    : "3.3.0";
+    : "3.3.1";
 }
 
 function computeVersionCode(pkgVersion) {
@@ -24,7 +32,7 @@ function computeVersionCode(pkgVersion) {
   if (parts.length >= 3 && parts.every((n) => Number.isFinite(n) && n >= 0)) {
     return parts[0] * 100 + parts[1] * 10 + parts[2];
   }
-  return 330;
+  return 331;
 }
 
 function getShortGitSha() {
@@ -42,9 +50,10 @@ function getShortGitSha() {
 
 function createBundleZipWithPython(srcDir, destZip) {
   const pyScript = `
-import os, sys, zipfile
+import json, os, sys, zipfile
 src_dir = os.path.abspath(sys.argv[1])
 dest_zip = os.path.abspath(sys.argv[2])
+excluded = set(json.loads(sys.argv[3]))
 with zipfile.ZipFile(dest_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
     for root, dirs, files in os.walk(src_dir):
         rel_root = os.path.relpath(root, src_dir)
@@ -55,11 +64,11 @@ with zipfile.ZipFile(dest_zip, "w", compression=zipfile.ZIP_DEFLATED, compressle
         for fname in sorted(files):
             full_path = os.path.join(root, fname)
             rel_path = os.path.relpath(full_path, src_dir).replace(os.sep, "/")
-            if rel_path == "ota" or rel_path.startswith("ota/"):
+            if rel_path == "ota" or rel_path.startswith("ota/") or rel_path in excluded:
                 continue
             zf.write(full_path, rel_path)
 `;
-  execFileSync("python3", ["-c", pyScript, srcDir, destZip], {
+  execFileSync("python3", ["-c", pyScript, srcDir, destZip, JSON.stringify(Array.from(OTA_EXCLUDED_FILES))], {
     cwd: rootDir,
     stdio: "inherit",
   });
@@ -67,10 +76,14 @@ with zipfile.ZipFile(dest_zip, "w", compression=zipfile.ZIP_DEFLATED, compressle
 
 function createBundleZipWithCli(srcDir, destZip) {
   const relDest = path.relative(srcDir, destZip);
-  execFileSync("zip", ["-r", "-q", relDest, ".", "-x", "ota/*", "ota"], {
-    cwd: srcDir,
-    stdio: "inherit",
-  });
+  execFileSync(
+    "zip",
+    ["-r", "-q", relDest, ".", "-x", "ota/*", "ota", ...Array.from(OTA_EXCLUDED_FILES)],
+    {
+      cwd: srcDir,
+      stdio: "inherit",
+    }
+  );
 }
 
 function buildOtaBundle() {
@@ -113,7 +126,11 @@ function buildOtaBundle() {
       recursive: true,
       filter: (src) => {
         const resolved = path.resolve(src);
-        return resolved !== otaDir && !resolved.startsWith(`${otaDir}${path.sep}`);
+        if (resolved === otaDir || resolved.startsWith(`${otaDir}${path.sep}`)) {
+          return false;
+        }
+        const rel = path.relative(outDir, resolved).replace(/\\/g, "/");
+        return !OTA_EXCLUDED_FILES.has(rel);
       },
     });
     console.log(`[ota-build] Mirrored static bundle -> ${androidWwwDir}`);

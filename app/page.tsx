@@ -1,23 +1,41 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { ChevronDown, ChevronRight, Scale, Timer, X } from "lucide-react";
-import { CombatSheet, formatRestDuration } from "@/components/combat-sheet";
+import { ChevronDown, ChevronRight, Scale, X } from "lucide-react";
 import { DailyQuestModal, PenaltyQuestCard } from "@/components/daily-quest-modal";
 import { ActiveBossCard } from "@/components/deck/ActiveBossCard";
+import { ActiveResumeBanner } from "@/components/deck/ActiveResumeBanner";
 import { DeckModals } from "@/components/deck/DeckModals";
 import { FuelCard } from "@/components/deck/FuelCard";
 import { formatSplitTitle, GateCard } from "@/components/deck/GateCard";
 import { ReadingCard } from "@/components/deck/ReadingCard";
 import { VitalsStrip } from "@/components/deck/VitalsStrip";
-import { FuelSheet } from "@/components/fuel-sheet";
-import { MealPlanSheet } from "@/components/meal-plan-sheet";
-import { ReadingSheet } from "@/components/reading-sheet";
-import { WeeklyDebriefModal } from "@/components/weekly-debrief-modal";
 import { useSystemFxStore } from "@/components/ui/system-fx";
 import { useToastStore } from "@/components/ui/system-toast";
+
+const CombatSheet = dynamic(
+  () => import("@/components/combat-sheet").then((m) => m.CombatSheet),
+  { ssr: false }
+);
+const FuelSheet = dynamic(
+  () => import("@/components/fuel-sheet").then((m) => m.FuelSheet),
+  { ssr: false }
+);
+const MealPlanSheet = dynamic(
+  () => import("@/components/meal-plan-sheet").then((m) => m.MealPlanSheet),
+  { ssr: false }
+);
+const ReadingSheet = dynamic(
+  () => import("@/components/reading-sheet").then((m) => m.ReadingSheet),
+  { ssr: false }
+);
+const WeeklyDebriefModal = dynamic(
+  () => import("@/components/weekly-debrief-modal").then((m) => m.WeeklyDebriefModal),
+  { ssr: false }
+);
 import {
   CONTEXTS,
   DEFAULT_WEEKLY_MEAL_PLAN,
@@ -40,7 +58,6 @@ import {
   computeWeeklyDebrief,
   computeWeeklyTraining,
   computeWorkoutBossDamage,
-  computeWorkoutClock,
   createEmptyDay,
   EPOCH_BASELINE_KG,
   getAmbientShadow,
@@ -130,14 +147,65 @@ export default function CommandDeckPage() {
   );
   const directive = getAmbientShadow(store);
   const penaltyStatus = useMemo(() => computePenaltyQuestStatus(store.days), [store.days]);
-  const weeklyDebrief = useMemo(() => computeWeeklyDebrief(store), [store]);
+  const weeklyDebrief = useMemo(
+    () =>
+      computeWeeklyDebrief({
+        days: store.days,
+        rawWeight: store.rawWeight,
+        weightEma: store.weightEma,
+        lastDebriefWeekKey: store.lastDebriefWeekKey,
+      }),
+    [store.days, store.rawWeight, store.weightEma, store.lastDebriefWeekKey]
+  );
   const streakSummary = useMemo(() => computeStreakAndCombo(store.days), [store.days]);
-  const bellionUnlocked = useMemo(() => isBellionUnlocked(store), [store]);
+  const bellionUnlocked = useMemo(
+    () =>
+      isBellionUnlocked({
+        legacyXp: store.legacyXp,
+        earnedXp: store.earnedXp,
+        weightEma: store.weightEma,
+      }),
+    [store.legacyXp, store.earnedXp, store.weightEma]
+  );
   const lvl = useMemo(
     () => levelFromMonarchXp(store.legacyXp + store.earnedXp),
     [store.legacyXp, store.earnedXp]
   );
-  const identity = useMemo(() => computePlayerIdentity(store), [store]);
+  const identity = useMemo(
+    () =>
+      computePlayerIdentity({
+        legacyXp: store.legacyXp,
+        earnedXp: store.earnedXp,
+        days: store.days,
+        legacyWorkouts: store.legacyWorkouts,
+        extractedShadowIds: store.extractedShadowIds,
+        lowMana: store.lowMana,
+        totalPrs: store.totalPrs,
+        goldSpent: store.goldSpent,
+        benchBest: store.benchBest,
+        exerciseLogs: store.exerciseLogs,
+        bestActiveStreak: store.bestActiveStreak,
+        equippedTitleId: store.equippedTitleId,
+        unlockedThemeIds: store.unlockedThemeIds,
+        activeThemeId: store.activeThemeId,
+      }),
+    [
+      store.legacyXp,
+      store.earnedXp,
+      store.days,
+      store.legacyWorkouts,
+      store.extractedShadowIds,
+      store.lowMana,
+      store.totalPrs,
+      store.goldSpent,
+      store.benchBest,
+      store.exerciseLogs,
+      store.bestActiveStreak,
+      store.equippedTitleId,
+      store.unlockedThemeIds,
+      store.activeThemeId,
+    ]
+  );
   const raid = useMemo(
     () => computeDungeonRaidState(store.days, todayKey),
     [store.days, todayKey]
@@ -169,7 +237,7 @@ export default function CommandDeckPage() {
   );
 
   const mesocycleBlock = store.mesocycleBlock ?? "block_1";
-  const activeResume = useMemo(() => {
+  const activeResumeProgress = useMemo(() => {
     const sess = store.activeSession;
     if (!sess || sess.date !== todayKey) return null;
     const exercises = getPrescribedWorkout(sess.arena, sess.split, sess.gateRank, mesocycleBlock);
@@ -187,31 +255,21 @@ export default function CommandDeckPage() {
         return acc + (sess.completedSets[ex.id] ?? []).slice(0, c).filter(Boolean).length;
       }, 0) + bonusList.reduce((acc, b) => acc + b.sets.filter((s) => s.done).length, 0);
     if (checkedSets === 0) return null;
-    const sessClock = computeWorkoutClock(sess, nowMs);
-    return {
-      split: sess.split,
-      arena: sess.arena,
-      gateRank: normalizeGateRankInput(sess.gateRank as string),
-      checkedSets,
-      totalSets,
-      elapsedWorkoutSec: sessClock.elapsedWorkoutSec,
-      elapsedRestSec: sessClock.elapsedRestSec,
-      isPaused: sessClock.isPaused,
-    };
-  }, [store.activeSession, store.swappedExercises, mesocycleBlock, todayKey, nowMs]);
+    return { checkedSets, totalSets };
+  }, [store.activeSession, store.swappedExercises, mesocycleBlock, todayKey]);
 
-  // Live workout clock (1s) and OMAD fasting clock (60s)
+  // Lightweight 60s clock for OMAD fasting duration & afternoon nudge
+  const needsMinuteClock =
+    (today.dinnerSkipped && !dinnerOutMode) ||
+    (store.context === "cg_home" &&
+      !today.workouts.length &&
+      !today.movements.length &&
+      !today.survivalFloorCleared);
   useEffect(() => {
-    if (!activeResume || activeResume.isPaused) return;
-    const id = setInterval(() => setNowMs(nowEpochMs()), 1000);
-    return () => clearInterval(id);
-  }, [activeResume]);
-
-  useEffect(() => {
-    if (!today.dinnerSkipped || dinnerOutMode || activeResume) return;
+    if (!needsMinuteClock) return;
     const id = setInterval(() => setNowMs(nowEpochMs()), 60_000);
     return () => clearInterval(id);
-  }, [today.dinnerSkipped, dinnerOutMode, activeResume]);
+  }, [needsMinuteClock]);
 
   // Auto-pop [ ! QUEST INFO ] once per day after hydration (unless launched via shortcut)
   useEffect(() => {
@@ -793,7 +851,7 @@ export default function CommandDeckPage() {
         armorBroken={armorBroken}
         splitTitle={splitTitle}
         estDamage={estDamage}
-        activeResume={activeResume}
+        activeResume={activeResumeProgress}
         workoutDoneToday={workoutDoneToday}
         changeSplitOpen={changeSplitOpen}
         onEnterGate={() => setCombatOpen(true)}
@@ -817,7 +875,7 @@ export default function CommandDeckPage() {
       {((penaltyStatus.active && !penaltyStatus.clearedToday) ||
         weeklyDebrief.shouldPromptBanner ||
         store.coachBanner.trim() ||
-        activeResume ||
+        activeResumeProgress ||
         sleepLowAlert ||
         fatigueGuardAlert ||
         wfhStasisAlert ||
@@ -966,30 +1024,18 @@ export default function CommandDeckPage() {
             </div>
           )}
 
-          {activeResume && (
-            <button
-              onClick={() => {
-                store.setSplit(activeResume.split);
-                store.setArena(activeResume.arena);
-                store.setGateRank(activeResume.gateRank);
-                setCombatOpen(true);
-              }}
-              className="w-full rounded-2xl px-4 py-3 bg-[var(--surface-1)] border border-[#3b6cf6]/40 flex items-center justify-between text-left"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Timer size={15} className="text-[#60a5fa] shrink-0" />
-                <span className="text-xs font-medium text-[var(--text-primary)] truncate">
-                  {formatSplitTitle(activeResume.split)} · {formatRestDuration(activeResume.elapsedWorkoutSec)} ·{" "}
-                  {activeResume.checkedSets}/{activeResume.totalSets} sets
-                  {activeResume.elapsedRestSec !== null
-                    ? ` · Rest ${formatRestDuration(activeResume.elapsedRestSec)}`
-                    : ""}
-                  {activeResume.isPaused ? " (Paused)" : ""}
-                </span>
-              </div>
-              <span className="text-xs font-semibold text-[#60a5fa] shrink-0">Resume</span>
-            </button>
-          )}
+          <ActiveResumeBanner
+            activeSession={store.activeSession}
+            swappedExercises={store.swappedExercises}
+            mesocycleBlock={mesocycleBlock}
+            todayKey={todayKey}
+            onResume={(split, arena, gateRank) => {
+              store.setSplit(split);
+              store.setArena(arena);
+              store.setGateRank(gateRank);
+              setCombatOpen(true);
+            }}
+          />
 
           {actionableDirective && (
             <div
@@ -1086,18 +1132,28 @@ export default function CommandDeckPage() {
         penaltyStatus={penaltyStatus}
         onClearPenaltyQuest={handleClearPenaltyQuest}
       />
-      <WeeklyDebriefModal
-        open={weeklyDebriefOpen}
-        onClose={() => setWeeklyDebriefOpen(false)}
-      />
-      <CombatSheet open={combatOpen} onClose={() => setCombatOpen(false)} />
-      <FuelSheet open={fuelSheetOpen} onClose={() => setFuelSheetOpen(false)} />
-      <MealPlanSheet open={mealPlanOpen} onClose={() => setMealPlanOpen(false)} />
-      <ReadingSheet
-        open={readingSheetOpen}
-        onClose={() => setReadingSheetOpen(false)}
-        initialMode={readingSheetMode}
-      />
+      {weeklyDebriefOpen && (
+        <WeeklyDebriefModal
+          open
+          onClose={() => setWeeklyDebriefOpen(false)}
+        />
+      )}
+      {combatOpen && (
+        <CombatSheet open onClose={() => setCombatOpen(false)} />
+      )}
+      {fuelSheetOpen && (
+        <FuelSheet open onClose={() => setFuelSheetOpen(false)} />
+      )}
+      {mealPlanOpen && (
+        <MealPlanSheet open onClose={() => setMealPlanOpen(false)} />
+      )}
+      {readingSheetOpen && (
+        <ReadingSheet
+          open
+          onClose={() => setReadingSheetOpen(false)}
+          initialMode={readingSheetMode}
+        />
+      )}
 
       <DeckModals
         todayKey={todayKey}

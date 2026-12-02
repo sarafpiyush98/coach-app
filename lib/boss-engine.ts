@@ -387,7 +387,7 @@ export function computeDungeonRaidState(
  * Computes progress across the 4 Multi-Lift Iron Trials (Push, Hinge, Pull, Lower).
  */
 export function computeIronTrials(
-  state: MonarchPersistedState
+  state: Pick<MonarchPersistedState, "exerciseLogs" | "benchBest">
 ): IronTrialBoss[] {
   const logs = state.exerciseLogs ?? {};
 
@@ -641,7 +641,23 @@ function computeConsecutiveLiftDays(
  * unlocked/equipped Titles, and unlocked/active HUD Theme.
  */
 export function computePlayerIdentity(
-  state: MonarchPersistedState,
+  state: Pick<
+    MonarchPersistedState,
+    | "legacyXp"
+    | "earnedXp"
+    | "days"
+    | "legacyWorkouts"
+    | "extractedShadowIds"
+    | "lowMana"
+    | "totalPrs"
+    | "goldSpent"
+    | "benchBest"
+    | "exerciseLogs"
+    | "bestActiveStreak"
+    | "equippedTitleId"
+    | "unlockedThemeIds"
+    | "activeThemeId"
+  >,
   today: Date = new Date()
 ): PlayerIdentitySummary {
   const todayKey = getTodayKey(today);

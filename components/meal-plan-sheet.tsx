@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Plus, RotateCcw, Search, X } from "lucide-react";
 import { tierBadgeStyle } from "@/components/fuel-sheet";
@@ -110,6 +110,18 @@ export function MealPlanSheet({
       );
     });
   }, [store.savedFoods, pickQuery]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        if ((e.target as HTMLElement | null)?.tagName === "INPUT") return;
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 

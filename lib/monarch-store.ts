@@ -75,6 +75,11 @@ export * from "./boss-engine";
 
 const DB_NAME = "monarch-system-v2";
 const STORE_NAME = "kv";
+const STORAGE_WRITE_DEBOUNCE_MS = 250;
+
+const pendingWrites = new Map<string, string>();
+const writeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let flushListenersRegistered = false;
 
 function openIdb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -90,9 +95,62 @@ function openIdb(): Promise<IDBDatabase> {
   });
 }
 
+async function persistNow(name: string, value: string): Promise<void> {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(name, value);
+  } catch {
+    // ignore quota/private mode error
+  }
+  try {
+    const db = await openIdb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const req = tx.objectStore(STORE_NAME).put(value, name);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    // localStorage fallback already persisted
+  }
+}
+
+export function flushPendingStorageWrites(): void {
+  if (typeof window === "undefined") return;
+  for (const timer of writeTimers.values()) {
+    clearTimeout(timer);
+  }
+  writeTimers.clear();
+  if (pendingWrites.size === 0) return;
+  const snapshot = Array.from(pendingWrites.entries());
+  pendingWrites.clear();
+  for (const [name, value] of snapshot) {
+    void persistNow(name, value);
+  }
+}
+
+function ensureFlushListeners(): void {
+  if (typeof window === "undefined" || flushListenersRegistered) return;
+  flushListenersRegistered = true;
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        flushPendingStorageWrites();
+      }
+    });
+  }
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("pagehide", flushPendingStorageWrites);
+    window.addEventListener("beforeunload", flushPendingStorageWrites);
+  }
+}
+
 const monarchIdbStorage: StateStorage = {
   getItem: async (name: string): Promise<string | null> => {
     if (typeof window === "undefined") return null;
+    if (pendingWrites.has(name)) {
+      return pendingWrites.get(name)!;
+    }
     try {
       const db = await openIdb();
       const val = await new Promise<string | null>((resolve, reject) => {
@@ -113,25 +171,30 @@ const monarchIdbStorage: StateStorage = {
   },
   setItem: async (name: string, value: string): Promise<void> => {
     if (typeof window === "undefined") return;
-    try {
-      window.localStorage.setItem(name, value);
-    } catch {
-      // ignore quota/private mode error
+    ensureFlushListeners();
+    pendingWrites.set(name, value);
+    const existing = writeTimers.get(name);
+    if (existing) {
+      clearTimeout(existing);
     }
-    try {
-      const db = await openIdb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        const req = tx.objectStore(STORE_NAME).put(value, name);
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-      });
-    } catch {
-      // localStorage fallback already persisted
-    }
+    const timer = setTimeout(() => {
+      writeTimers.delete(name);
+      const latest = pendingWrites.get(name);
+      if (latest !== undefined) {
+        pendingWrites.delete(name);
+        void persistNow(name, latest);
+      }
+    }, STORAGE_WRITE_DEBOUNCE_MS);
+    writeTimers.set(name, timer);
   },
   removeItem: async (name: string): Promise<void> => {
     if (typeof window === "undefined") return;
+    const existing = writeTimers.get(name);
+    if (existing) {
+      clearTimeout(existing);
+      writeTimers.delete(name);
+    }
+    pendingWrites.delete(name);
     try {
       window.localStorage.removeItem(name);
     } catch {

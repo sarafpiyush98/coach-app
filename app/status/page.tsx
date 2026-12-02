@@ -264,8 +264,70 @@ export default function HunterStatusPage() {
 
   const totalXp = store.legacyXp + store.earnedXp;
   const lvl = levelFromMonarchXp(totalXp);
-  const identity = useMemo(() => computePlayerIdentity(store), [store]);
-  const statBreakdown = useMemo(() => computeMonarchStatBreakdown(store), [store]);
+  const identity = useMemo(
+    () =>
+      computePlayerIdentity({
+        legacyXp: store.legacyXp,
+        earnedXp: store.earnedXp,
+        days: store.days,
+        legacyWorkouts: store.legacyWorkouts,
+        extractedShadowIds: store.extractedShadowIds,
+        lowMana: store.lowMana,
+        totalPrs: store.totalPrs,
+        goldSpent: store.goldSpent,
+        benchBest: store.benchBest,
+        exerciseLogs: store.exerciseLogs,
+        bestActiveStreak: store.bestActiveStreak,
+        equippedTitleId: store.equippedTitleId,
+        unlockedThemeIds: store.unlockedThemeIds,
+        activeThemeId: store.activeThemeId,
+      }),
+    [
+      store.legacyXp,
+      store.earnedXp,
+      store.days,
+      store.legacyWorkouts,
+      store.extractedShadowIds,
+      store.lowMana,
+      store.totalPrs,
+      store.goldSpent,
+      store.benchBest,
+      store.exerciseLogs,
+      store.bestActiveStreak,
+      store.equippedTitleId,
+      store.unlockedThemeIds,
+      store.activeThemeId,
+    ]
+  );
+  const statBreakdown = useMemo(
+    () =>
+      computeMonarchStatBreakdown({
+        days: store.days,
+        statAllocations: store.statAllocations,
+        legacyWorkouts: store.legacyWorkouts,
+        benchBest: store.benchBest,
+        exerciseLogs: store.exerciseLogs,
+        totalPrs: store.totalPrs,
+        weightEma: store.weightEma,
+        lateNightsSaved: store.lateNightsSaved,
+        kcalTarget: store.kcalTarget,
+        books: store.books,
+        bestActiveStreak: store.bestActiveStreak,
+      }),
+    [
+      store.days,
+      store.statAllocations,
+      store.legacyWorkouts,
+      store.benchBest,
+      store.exerciseLogs,
+      store.totalPrs,
+      store.weightEma,
+      store.lateNightsSaved,
+      store.kcalTarget,
+      store.books,
+      store.bestActiveStreak,
+    ]
+  );
   const stats = statBreakdown.totals;
   const availablePts = getAvailableStatPoints(store);
   const allocatedTotal = getAllocatedStatPointsTotal(store.statAllocations);
@@ -1267,7 +1329,7 @@ export default function HunterStatusPage() {
                   APK Version
                 </div>
                 <div className="font-mono tabular-nums font-semibold text-[var(--text-primary)] mt-0.5 truncate">
-                  v{nativeInfo?.versionName ?? "3.3.0"} ({nativeInfo?.versionCode ?? 330})
+                  v{nativeInfo?.versionName ?? "3.3.1"} ({nativeInfo?.versionCode ?? 331})
                 </div>
               </div>
               <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
@@ -1278,7 +1340,7 @@ export default function HunterStatusPage() {
                   className="font-mono tabular-nums font-semibold mt-0.5 truncate"
                   style={{ color: "var(--sys-accent)" }}
                 >
-                  {nativeInfo?.activeOtaVersion ?? "Embedded (v3.3.0)"}
+                  {nativeInfo?.activeOtaVersion ?? "Embedded (v3.3.1)"}
                 </div>
               </div>
             </div>
@@ -1334,7 +1396,7 @@ export default function HunterStatusPage() {
           <div className="space-y-2.5">
             <div className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
               <span className="font-mono tabular-nums text-[var(--text-primary)]">
-                Web PWA · OTA Bundle Ready (v3.3.0)
+                Web PWA · OTA Bundle Ready (v3.3.1)
               </span>
             </div>
             <a

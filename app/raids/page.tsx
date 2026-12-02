@@ -158,7 +158,14 @@ export default function RaidsPage() {
     [store.days, todayKey]
   );
 
-  const ironTrials = useMemo(() => computeIronTrials(store), [store]);
+  const ironTrials = useMemo(
+    () =>
+      computeIronTrials({
+        exerciseLogs: store.exerciseLogs,
+        benchBest: store.benchBest,
+      }),
+    [store.exerciseLogs, store.benchBest]
+  );
 
   const last28Days = useMemo(() => {
     const cells: { key: string; workout: boolean; seal: boolean; active: boolean }[] = [];

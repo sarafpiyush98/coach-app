@@ -64,6 +64,12 @@ export const MOVEMENT_PRESETS: Record<
   sunrise_trek: { label: "Sunrise Hill Trek", grantsFlex: true, xp: 75, zone2Min: 90, stepEquiv: 12000 },
 };
 
+export function formatRestDuration(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = String(sec % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
 export function computeWorkoutClock(
   session: ActiveWorkoutSession,
   nowMs: number = Date.now()
@@ -908,7 +914,20 @@ function buildStatBreakdownEntry(items: StatSourceItem[]): StatSourceBreakdown {
 }
 
 export function computeMonarchStatBreakdown(
-  state: MonarchPersistedState
+  state: Pick<
+    MonarchPersistedState,
+    | "days"
+    | "statAllocations"
+    | "legacyWorkouts"
+    | "benchBest"
+    | "exerciseLogs"
+    | "totalPrs"
+    | "weightEma"
+    | "lateNightsSaved"
+    | "kcalTarget"
+    | "books"
+    | "bestActiveStreak"
+  >
 ): MonarchStatBreakdown {
   const dayEntries = Object.entries(state.days ?? {});
   const allDays = dayEntries.map(([, d]) => d).filter(Boolean);
@@ -1195,7 +1214,10 @@ function getWorkoutTonnageKg(wo: WorkoutLogSummary): number {
 }
 
 export function computeWeeklyDebrief(
-  state: MonarchPersistedState,
+  state: Pick<
+    MonarchPersistedState,
+    "days" | "rawWeight" | "weightEma" | "lastDebriefWeekKey"
+  >,
   today: Date = new Date()
 ): WeeklyDebriefSummary {
   const localToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());

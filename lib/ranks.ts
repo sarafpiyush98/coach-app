@@ -1,5 +1,5 @@
 // ============================================================
-// HUNTER RANK SYSTEM — Solo Leveling hierarchy
+// HUNTER RANK SYSTEM - Solo Leveling hierarchy
 // ============================================================
 
 export interface HunterRank {

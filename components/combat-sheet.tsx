@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
@@ -10,15 +10,11 @@ import {
   Flame,
   Info,
   MessageSquare,
-  Pause,
-  Play,
   Plus,
   RefreshCw,
-  RotateCcw,
-  Timer,
   Trash2,
-  X,
 } from "lucide-react";
+import { CombatClockHeader } from "@/components/combat/CombatClockHeader";
 import {
   computeWarmupSets,
   formatBarbellPlateBreakdown,
@@ -36,8 +32,8 @@ import {
   computeDungeonRaidState,
   computeStreakAndCombo,
   computeWorkoutBossDamage,
-  computeWorkoutClock,
   epley1Rm,
+  formatRestDuration,
   getLastWorkoutEffort,
   getTodayKey,
   useMonarchStore,
@@ -55,13 +51,13 @@ import {
 } from "@/lib/sounds";
 import {
   cancelNativeRestNotification,
-  isNativeApk,
-  nativeHaptic,
   scheduleNativeRestNotification,
   setNativeKeepScreenOn,
 } from "@/lib/native-bridge";
 import { useSystemFxStore } from "@/components/ui/system-fx";
 import { useToastStore } from "@/components/ui/system-toast";
+
+export { formatRestDuration };
 
 interface CombatSheetProps {
   open: boolean;
@@ -74,12 +70,6 @@ interface WakeLockSentinelLike {
 
 function nowEpochMs(): number {
   return Date.now();
-}
-
-export function formatRestDuration(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = String(sec % 60).padStart(2, "0");
-  return `${m}:${s}`;
 }
 
 function formatSplitHeading(id: SplitId): string {
@@ -139,7 +129,6 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   const warmupDrills = useMemo(() => getSplitWarmupRoutine(split), [split]);
   const lastEffort = useMemo(() => getLastWorkoutEffort(days), [days]);
 
-  const [nowMs, setNowMs] = useState<number>(() => nowEpochMs());
   const [wakeActive, setWakeActive] = useState<boolean>(false);
   const [openTips, setOpenTips] = useState<Record<string, boolean>>({});
   const [warmupOpen, setWarmupOpen] = useState<boolean>(true);
@@ -158,7 +147,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   const [bonusWeight, setBonusWeight] = useState("20");
   const [bonusReps, setBonusReps] = useState("12");
   const wakeRef = useRef<WakeLockSentinelLike | null>(null);
-  const pingedRestAtRef = useRef<number | null>(null);
+  const scheduleRestNotificationRef = useRef<(fallbackSec?: number) => void>(() => {});
 
   const activeSessionHasProgress = Boolean(
     activeSession &&
@@ -239,34 +228,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     };
   }, [open]);
 
-  // Wall-clock workout + rest countdown tick
-  const lastSetAtMs = activeSession?.lastSetAtMs ?? null;
   const restTargetSec = activeSession?.activeRestTargetSec ?? 90;
-  const sessionPaused = Boolean(activeSession?.pausedAtMs);
-  useEffect(() => {
-    if (!open || sessionPaused) return;
-    const id = setInterval(() => {
-      const now = nowEpochMs();
-      setNowMs(now);
-      if (lastSetAtMs) {
-        const sec = Math.floor((now - lastSetAtMs) / 1000);
-        if (restTargetSec > 0 && sec >= restTargetSec && pingedRestAtRef.current !== lastSetAtMs) {
-          pingedRestAtRef.current = lastSetAtMs;
-          try {
-            if (isNativeApk()) {
-              nativeHaptic("quest");
-            } else {
-              navigator.vibrate?.([120, 60, 120]);
-            }
-          } catch {
-            // ignore
-          }
-          playSystemPing();
-        }
-      }
-    }, 1000);
-    return () => clearInterval(id);
-  }, [open, sessionPaused, lastSetAtMs, restTargetSec]);
 
   // Dismiss modal cleanly with Escape key (ignore when editing inline input)
   useEffect(() => {
@@ -425,25 +387,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
         return acc + arr.slice(0, count).filter(Boolean).length;
       }, 0) + bonusExercises.reduce((acc, b) => acc + b.sets.filter((s) => s.done).length, 0);
 
-  const clock = activeSession
-    ? computeWorkoutClock(activeSession, nowMs)
-    : {
-        elapsedWorkoutSec: 0,
-        elapsedRestSec: null,
-        totalRestSec: 0,
-        avgRestSec: null,
-        isPaused: false,
-      };
-  const elapsedRestSec = clock.elapsedRestSec;
   const targetSec = Math.max(15, restTargetSec || 90);
-  const restRemainingSec =
-    elapsedRestSec !== null ? targetSec - elapsedRestSec : null;
-  const restProgressPct =
-    elapsedRestSec !== null ? Math.min(100, Math.round((elapsedRestSec / targetSec) * 100)) : 0;
-
-  const workoutElapsedSec = clock.elapsedWorkoutSec;
-  const totalRestSec = clock.totalRestSec;
-  const avgRestSec = clock.avgRestSec;
 
   function computeUpNextLabel(
     completedMap: Record<string, boolean[]>,
@@ -498,37 +442,48 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     );
   }
 
-  function handleClearRestTimer() {
+  useEffect(() => {
+    scheduleRestNotificationRef.current = scheduleRestNotificationFromStore;
+  });
+
+  const handleUpdateRestTarget = useCallback(
+    (sec: number) => {
+      startActiveRestTimer(sec);
+      scheduleRestNotificationRef.current(sec);
+    },
+    [startActiveRestTimer]
+  );
+
+  const handleAdjustRest = useCallback(
+    (deltaSec: number) => {
+      extendActiveRestTimer(deltaSec);
+      scheduleRestNotificationRef.current();
+    },
+    [extendActiveRestTimer]
+  );
+
+  const handleResetRest = useCallback(() => {
     clearActiveRestTimer();
     cancelNativeRestNotification();
-  }
+  }, [clearActiveRestTimer]);
+
+  const handleTogglePause = useCallback(() => {
+    toggleActiveSessionPause();
+    scheduleRestNotificationRef.current();
+  }, [toggleActiveSessionPause]);
+
+  const handleResetSession = useCallback(() => {
+    discardActiveSession();
+    syncActiveSession({ reset: true, split, arena, gateRank: normRank });
+    cancelNativeRestNotification();
+    setZeroFinishPrompt(false);
+  }, [discardActiveSession, syncActiveSession, split, arena, normRank]);
 
   const upNextLabel = computeUpNextLabel(completedSets, bonusExercises);
 
   const completedWarmupDrills = activeSession?.completedWarmupDrillIds ?? [];
   const completedWarmupSetKeys = activeSession?.completedWarmupSetKeys ?? [];
   const restAfterSetSec = activeSession?.restAfterSetSec ?? {};
-
-  const restPhase =
-    elapsedRestSec === null
-      ? null
-      : elapsedRestSec < targetSec
-        ? {
-            label: `Rest (${formatRestDuration(targetSec)})`,
-            color: "text-[var(--text-secondary)]",
-            border: "border-[var(--border-subtle)] bg-[var(--surface-2)]",
-          }
-        : elapsedRestSec < targetSec + 90
-          ? {
-              label: "Ready",
-              color: "text-[#60a5fa]",
-              border: "border-[#3b6cf6]/45 bg-[#3b6cf6]/10",
-            }
-          : {
-              label: "Long rest",
-              color: "text-[#fbbf24]",
-              border: "border-[#f59e0b]/45 bg-[#f59e0b]/10",
-            };
 
   const rankSpec = GATE_RANKS.find((g) => g.id === normRank) ?? GATE_RANKS[0];
 
@@ -550,7 +505,6 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
       restSec,
     });
     if (turnedOn) {
-      setNowMs(nowEpochMs());
       scheduleRestNotificationFromStore(restSec);
       if (opts?.isLivePr) {
         playPrCrit();
@@ -828,256 +782,26 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
           transition={{ type: "spring", stiffness: 360, damping: 32 }}
           className="fixed inset-0 z-[60] flex flex-col bg-[var(--surface-0)] text-[var(--text-primary)]"
         >
-      {/* Clean Top Bar */}
-      <div className="flex items-center justify-between gap-2 px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--surface-1)]">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)] truncate">
-              {formatSplitHeading(split)}
-            </h2>
-            {arena === "cg_gym" && (
-              <span className="px-1.5 py-0.5 rounded bg-[#3b6cf6]/15 border border-[#3b6cf6]/35 font-mono text-[10px] font-semibold text-[#93c5fd] shrink-0">
-                {mesocycleBlock === "block_2" ? "B2" : "B1"}
-              </span>
-            )}
-            {wakeActive && (
-              <span
-                className="w-1.5 h-1.5 rounded-full bg-[#22c55e] shrink-0"
-                title="Screen wake lock active"
-              />
-            )}
-          </div>
-          <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate">
-            {doneSets} of {totalSets} sets · {arena === "cg_gym" ? "CG Gym" : arena === "home_zero" ? "Home" : "Hotel"} · {rankSpec.tag}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          {elapsedRestSec !== null && restPhase && (
-            <div
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border font-mono text-xs font-medium ${restPhase.border} ${restPhase.color}`}
-            >
-              <Timer size={12} />
-              <span>{formatRestDuration(elapsedRestSec)}</span>
-              <span className="text-[11px] font-sans hidden sm:inline">{restPhase.label}</span>
-              <button
-                onClick={handleClearRestTimer}
-                className="ml-0.5 opacity-70 hover:opacity-100"
-                aria-label="Clear rest timer"
-              >
-                <X size={11} />
-              </button>
-            </div>
-          )}
-          {activeSessionHasProgress && (
-            <button
-              onClick={() => {
-                discardActiveSession();
-                syncActiveSession({ reset: true, split, arena, gateRank: normRank });
-                cancelNativeRestNotification();
-                setZeroFinishPrompt(false);
-              }}
-              className="h-9 px-2.5 rounded-full bg-[var(--surface-2)] text-xs font-medium text-[var(--text-secondary)] inline-flex items-center gap-1"
-              title="Reset checked sets"
-            >
-              <RotateCcw size={12} /> Reset
-            </button>
-          )}
-          <button
-            onClick={onClose}
-            className="h-9 w-9 rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-secondary)] hover:text-white"
-            aria-label="Close workout"
-          >
-            <X size={17} />
-          </button>
-        </div>
-      </div>
-
-      {/* Sticky Live Workout & Inter-Set Rest Tracker Bar */}
-      <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-0)]/95 backdrop-blur-sm">
-        <div className="max-w-lg mx-auto space-y-2">
-          {/* Row 1: Session Clock + Pause/Resume + Avg Rest */}
-          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
-            <div className="flex items-center gap-2 text-[var(--text-secondary)]">
-              <button
-                type="button"
-                onClick={() => {
-                  setNowMs(nowEpochMs());
-                  toggleActiveSessionPause();
-                  scheduleRestNotificationFromStore();
-                }}
-                className="h-6 px-2 rounded-md bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[var(--text-primary)] font-semibold inline-flex items-center gap-1"
-                aria-label={clock.isPaused ? "Resume workout clock" : "Pause workout clock"}
-              >
-                {clock.isPaused ? <Play size={10} className="text-[#4ade80]" /> : <Pause size={10} className="text-[#60a5fa]" />}
-                <span>{formatRestDuration(workoutElapsedSec)}</span>
-              </button>
-              <span>
-                {doneSets}/{totalSets} sets
-              </span>
-              <span className="hidden sm:inline">
-                Rest {formatRestDuration(totalRestSec)}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <span className="text-[var(--text-muted)]">
-                Avg rest: {avgRestSec !== null ? formatRestDuration(avgRestSec) : "--"}
-              </span>
-              {restRemainingSec !== null ? (
-                <span
-                  className={`font-semibold ${
-                    clock.isPaused
-                      ? "text-[#fbbf24]"
-                      : restRemainingSec <= 0
-                        ? "text-[#4ade80]"
-                        : "text-[#93c5fd]"
-                  }`}
-                >
-                  {clock.isPaused
-                    ? "PAUSED"
-                    : restRemainingSec > 0
-                      ? `${formatRestDuration(restRemainingSec)} left`
-                      : `READY +${formatRestDuration(Math.abs(restRemainingSec))}`}
-                </span>
-              ) : (
-                <span className="text-[var(--text-muted)]">
-                  {clock.isPaused ? "PAUSED" : "Rest idle"}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Row 2: Elevated Mana Recovery Rest HUD + Up Next Cue */}
-          {(elapsedRestSec !== null || upNextLabel) && (
-            <div className="space-y-1.5">
-              {elapsedRestSec !== null && (
-                <div
-                  className={`p-2.5 rounded-xl border transition-colors ${
-                    (restRemainingSec ?? 0) <= 0 && !clock.isPaused
-                      ? "bg-[#22c55e]/12 border-[#22c55e]/55 ready-pulse"
-                      : "bg-[#3b6cf6]/10 border-[#3b6cf6]/35"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className={`font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-widest ${
-                          (restRemainingSec ?? 0) <= 0 ? "text-[#4ade80]" : "text-[#93c5fd]"
-                        }`}
-                      >
-                        {(restRemainingSec ?? 0) <= 0 ? "READY TO STRIKE" : "MANA RECOVERY"}
-                      </span>
-                      {upNextLabel && (
-                        <span className="text-[11px] text-[var(--text-secondary)] truncate">
-                          · {upNextLabel}
-                        </span>
-                      )}
-                    </div>
-                    <span
-                      className={`font-mono tabular-nums text-lg font-bold leading-none shrink-0 ${
-                        clock.isPaused
-                          ? "text-[#fbbf24]"
-                          : (restRemainingSec ?? 0) <= 0
-                            ? "text-[#4ade80]"
-                            : "text-white"
-                      }`}
-                    >
-                      {clock.isPaused
-                        ? "PAUSED"
-                        : (restRemainingSec ?? 0) > 0
-                          ? formatRestDuration(restRemainingSec ?? 0)
-                          : `+${formatRestDuration(Math.abs(restRemainingSec ?? 0))}`}
-                    </span>
-                  </div>
-                  <div className="mt-2 h-2 w-full rounded-full bg-[var(--surface-0)] overflow-hidden">
-                    <div
-                      className={`h-full mana-bar-fill transition-all duration-300 ${
-                        (restRemainingSec ?? 0) <= 0 ? "progress-green" : "progress-blue"
-                      }`}
-                      style={{ width: `${restProgressPct}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-              {elapsedRestSec === null && upNextLabel && (
-                <p className="text-[11px] text-[var(--text-secondary)] truncate">
-                  <span className="text-[var(--text-muted)] mr-1">Up next:</span>
-                  <span className="font-medium text-[var(--text-primary)]">{upNextLabel}</span>
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* Row 3: Presets + Adjust + Start / Reset / End Rest */}
-          <div className="flex items-center justify-between gap-1.5 flex-wrap">
-            <div className="flex items-center gap-1">
-              {[60, 90, 120, 180].map((sec) => (
-                <button
-                  key={sec}
-                  onClick={() => {
-                    setNowMs(nowEpochMs());
-                    startActiveRestTimer(sec);
-                    scheduleRestNotificationFromStore(sec);
-                  }}
-                  className={`h-7 px-2 rounded-lg font-mono text-[11px] border transition-colors ${
-                    elapsedRestSec !== null && targetSec === sec
-                      ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd] font-semibold"
-                      : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {sec < 120 ? `${sec}s` : `${sec / 60}m`}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => {
-                  setNowMs(nowEpochMs());
-                  startActiveRestTimer(targetSec);
-                  scheduleRestNotificationFromStore(targetSec);
-                }}
-                className="h-7 px-2.5 rounded-lg bg-[#3b6cf6]/15 border border-[#3b6cf6]/40 text-[#93c5fd] text-[11px] font-medium inline-flex items-center gap-1"
-              >
-                <Timer size={10} />
-                <span>{elapsedRestSec !== null ? "Reset" : "Start Rest"}</span>
-              </button>
-              <button
-                onClick={() => {
-                  setNowMs(nowEpochMs());
-                  extendActiveRestTimer(-15);
-                  scheduleRestNotificationFromStore();
-                }}
-                className="h-7 px-1.5 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-mono text-[11px]"
-              >
-                -15s
-              </button>
-              <button
-                onClick={() => {
-                  setNowMs(nowEpochMs());
-                  extendActiveRestTimer(30);
-                  scheduleRestNotificationFromStore();
-                }}
-                className="h-7 px-1.5 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-mono text-[11px] inline-flex items-center gap-0.5"
-              >
-                <Plus size={10} />30s
-              </button>
-              {elapsedRestSec !== null && (
-                <button
-                  onClick={() => {
-                    setNowMs(nowEpochMs());
-                    handleClearRestTimer();
-                  }}
-                  className="h-7 px-2 rounded-lg bg-[#22c55e]/15 border border-[#22c55e]/35 text-[#4ade80] text-[11px] font-medium"
-                >
-                  End Rest
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
+      <CombatClockHeader
+        splitTitle={formatSplitHeading(split)}
+        showBlockBadge={arena === "cg_gym"}
+        blockLabel={mesocycleBlock === "block_2" ? "B2" : "B1"}
+        wakeActive={wakeActive}
+        doneSets={doneSets}
+        totalSets={totalSets}
+        arenaLabel={arena === "cg_gym" ? "CG Gym" : arena === "home_zero" ? "Home" : "Hotel"}
+        rankTag={rankSpec.tag}
+        activeSession={activeSession}
+        activeSessionHasProgress={activeSessionHasProgress}
+        upNextLabel={upNextLabel}
+        targetSec={targetSec}
+        onUpdateRestTarget={handleUpdateRestTarget}
+        onAdjustRest={handleAdjustRest}
+        onResetRest={handleResetRest}
+        onTogglePause={handleTogglePause}
+        onResetSession={handleResetSession}
+        onClose={onClose}
+      />
 
       {/* Exercise List */}
       <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4 pb-36 max-w-lg w-full mx-auto">
@@ -1482,7 +1206,6 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                             key={ws.id}
                             type="button"
                             onClick={() => {
-                              setNowMs(nowEpochMs());
                               const { turnedOn } = toggleWarmupSet(ex.id, ws.id, ws.restSec);
                               if (turnedOn) {
                                 scheduleRestNotificationFromStore(ws.restSec);
@@ -1919,7 +1642,6 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                               done: !sItem.done,
                             });
                             if (turnedOn) {
-                              setNowMs(nowEpochMs());
                               scheduleRestNotificationFromStore(90);
                               playSetLock();
                               spawnFloat({

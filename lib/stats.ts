@@ -1,5 +1,5 @@
 // ============================================================
-// 5-STAT ENGINE — Derived from tracked data, no new DB tables
+// 5-STAT ENGINE - Derived from tracked data, no new DB tables
 // ============================================================
 
 export interface PlayerStats {

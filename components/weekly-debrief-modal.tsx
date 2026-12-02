@@ -53,7 +53,16 @@ export function WeeklyDebriefModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  const debrief = useMemo(() => computeWeeklyDebrief(store), [store]);
+  const debrief = useMemo(
+    () =>
+      computeWeeklyDebrief({
+        days: store.days,
+        rawWeight: store.rawWeight,
+        weightEma: store.weightEma,
+        lastDebriefWeekKey: store.lastDebriefWeekKey,
+      }),
+    [store.days, store.rawWeight, store.weightEma, store.lastDebriefWeekKey]
+  );
 
   const weightTrend = useMemo(
     () =>

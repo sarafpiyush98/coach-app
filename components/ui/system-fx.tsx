@@ -165,6 +165,17 @@ export function SystemFxOverlay() {
   const initializedRef = useRef(false);
   const prevLevelRef = useRef<number | null>(null);
   const prevRankRef = useRef<string | null>(null);
+  const prevFxDepsRef = useRef<{
+    totalXp: number;
+    legacyWorkouts: number;
+    days: ReturnType<typeof useMonarchStore.getState>["days"];
+    weightEma: number;
+    lateNightsSaved: number;
+    benchBest: ReturnType<typeof useMonarchStore.getState>["benchBest"];
+    exerciseLogs: ReturnType<typeof useMonarchStore.getState>["exerciseLogs"];
+    extractedShadowIds: ReturnType<typeof useMonarchStore.getState>["extractedShadowIds"];
+    slainBossIds: ReturnType<typeof useMonarchStore.getState>["slainBossIds"];
+  } | null>(null);
 
   useEffect(() => {
     const checkShadowExtraction = (state: ReturnType<typeof useMonarchStore.getState>) => {
@@ -183,7 +194,34 @@ export function SystemFxOverlay() {
 
     const syncBaseline = (state: ReturnType<typeof useMonarchStore.getState>) => {
       if (!state.hasHydrated) return;
-      const curLvl = levelFromMonarchXp(state.legacyXp + state.earnedXp);
+      const curTotalXp = state.legacyXp + state.earnedXp;
+      const prevDeps = prevFxDepsRef.current;
+      if (
+        prevDeps &&
+        prevDeps.totalXp === curTotalXp &&
+        prevDeps.legacyWorkouts === state.legacyWorkouts &&
+        prevDeps.days === state.days &&
+        prevDeps.weightEma === state.weightEma &&
+        prevDeps.lateNightsSaved === state.lateNightsSaved &&
+        prevDeps.benchBest === state.benchBest &&
+        prevDeps.exerciseLogs === state.exerciseLogs &&
+        prevDeps.extractedShadowIds === state.extractedShadowIds &&
+        prevDeps.slainBossIds === state.slainBossIds
+      ) {
+        return;
+      }
+      prevFxDepsRef.current = {
+        totalXp: curTotalXp,
+        legacyWorkouts: state.legacyWorkouts,
+        days: state.days,
+        weightEma: state.weightEma,
+        lateNightsSaved: state.lateNightsSaved,
+        benchBest: state.benchBest,
+        exerciseLogs: state.exerciseLogs,
+        extractedShadowIds: state.extractedShadowIds,
+        slainBossIds: state.slainBossIds,
+      };
+      const curLvl = levelFromMonarchXp(curTotalXp);
       if (!initializedRef.current) {
         initializedRef.current = true;
         prevLevelRef.current = curLvl.level;

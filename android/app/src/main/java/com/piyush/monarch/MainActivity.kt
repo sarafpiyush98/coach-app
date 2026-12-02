@@ -216,6 +216,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (activated) {
+                    webView.clearCache(true)
                     webView.loadUrl(BASE_URL)
                 } else {
                     dispatchJsEvent(
@@ -262,6 +263,7 @@ class MainActivity : AppCompatActivity() {
                 val mimeType = mimeTypeFor(relPath)
                 val encoding = if (isTextMime(mimeType)) "utf-8" else null
                 val headers = mutableMapOf<String, String>()
+                headers["Access-Control-Allow-Origin"] = "https://monarch.local"
                 if (mimeType == "text/html" || mimeType == "text/plain" || mimeType == "application/json") {
                     headers["Cache-Control"] = "no-store"
                 } else {

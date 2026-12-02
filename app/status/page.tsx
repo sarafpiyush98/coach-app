@@ -1329,7 +1329,7 @@ export default function HunterStatusPage() {
                   APK Version
                 </div>
                 <div className="font-mono tabular-nums font-semibold text-[var(--text-primary)] mt-0.5 truncate">
-                  v{nativeInfo?.versionName ?? "3.3.1"} ({nativeInfo?.versionCode ?? 331})
+                  v{nativeInfo?.versionName ?? "3.3.2"} ({nativeInfo?.versionCode ?? 332})
                 </div>
               </div>
               <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
@@ -1340,7 +1340,7 @@ export default function HunterStatusPage() {
                   className="font-mono tabular-nums font-semibold mt-0.5 truncate"
                   style={{ color: "var(--sys-accent)" }}
                 >
-                  {nativeInfo?.activeOtaVersion ?? "Embedded (v3.3.1)"}
+                  {nativeInfo?.activeOtaVersion ?? "Embedded (v3.3.2)"}
                 </div>
               </div>
             </div>
@@ -1396,7 +1396,7 @@ export default function HunterStatusPage() {
           <div className="space-y-2.5">
             <div className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
               <span className="font-mono tabular-nums text-[var(--text-primary)]">
-                Web PWA · OTA Bundle Ready (v3.3.1)
+                Web PWA · OTA Bundle Ready (v3.3.2)
               </span>
             </div>
             <a

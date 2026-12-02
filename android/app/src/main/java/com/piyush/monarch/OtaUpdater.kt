@@ -20,7 +20,9 @@ object OtaUpdater {
     private const val DEFAULT_BUNDLE_URL = "https://coach-app-bice.vercel.app/ota/bundle.zip"
     private const val PREFS_NAME = "monarch_ota"
     private const val KEY_ACTIVE_VERSION = "active_ota_version"
+    private const val KEY_ACTIVE_VERSION_CODE = "active_ota_version_code"
     private const val KEY_PENDING_VERSION = "pending_ota_version"
+    private const val KEY_PENDING_VERSION_CODE = "pending_ota_version_code"
 
     private val otaLock = Any()
     private val isChecking = AtomicBoolean(false)
@@ -78,12 +80,22 @@ object OtaUpdater {
     fun activatePendingIfAvailable(context: Context): Boolean {
         val appContext = context.applicationContext
         synchronized(otaLock) {
+            val sharedPrefs = prefs(appContext)
+            val active = activeDir(appContext)
+            val storedActiveCode = sharedPrefs.getInt(KEY_ACTIVE_VERSION_CODE, 0)
+            if (hasActiveBundle(appContext) && storedActiveCode > 0 && storedActiveCode < BuildConfig.VERSION_CODE) {
+                active.deleteRecursively()
+                sharedPrefs.edit()
+                    .remove(KEY_ACTIVE_VERSION)
+                    .remove(KEY_ACTIVE_VERSION_CODE)
+                    .commit()
+            }
+
             val ready = readyDir(appContext)
-            if (!File(ready, "index.html").isFile) {
+            if (!File(ready, "index.html").isFile || !File(ready, "_next").isDirectory) {
                 return false
             }
 
-            val active = activeDir(appContext)
             val prev = prevDir(appContext)
             prev.deleteRecursively()
 
@@ -102,11 +114,14 @@ object OtaUpdater {
 
             prev.deleteRecursively()
 
-            val sharedPrefs = prefs(appContext)
             val pendingVersion = sharedPrefs.getString(KEY_PENDING_VERSION, null)?.trim()
-            val editor = sharedPrefs.edit().remove(KEY_PENDING_VERSION)
+            val pendingVersionCode = sharedPrefs.getInt(KEY_PENDING_VERSION_CODE, BuildConfig.VERSION_CODE)
+            val editor = sharedPrefs.edit()
+                .remove(KEY_PENDING_VERSION)
+                .remove(KEY_PENDING_VERSION_CODE)
             if (!pendingVersion.isNullOrEmpty()) {
                 editor.putString(KEY_ACTIVE_VERSION, pendingVersion)
+                editor.putInt(KEY_ACTIVE_VERSION_CODE, pendingVersionCode)
             }
             editor.commit()
             return true
@@ -181,8 +196,8 @@ object OtaUpdater {
 
                 try {
                     unzipWithZipSlipCheck(zipFile, staging)
-                    if (!File(staging, "index.html").isFile) {
-                        throw IllegalStateException("OTA archive missing index.html")
+                    if (!File(staging, "index.html").isFile || !File(staging, "_next").isDirectory) {
+                        throw IllegalStateException("OTA archive missing index.html or _next assets")
                     }
 
                     synchronized(otaLock) {
@@ -190,9 +205,11 @@ object OtaUpdater {
                         if (!moveDir(staging, ready) || !File(ready, "index.html").isFile) {
                             throw IllegalStateException("Failed to stage OTA directory")
                         }
+                        val resolvedCode = if (remoteVersionCode > 0) remoteVersionCode else BuildConfig.VERSION_CODE
                         prefs(appContext)
                             .edit()
                             .putString(KEY_PENDING_VERSION, remoteVersion)
+                            .putInt(KEY_PENDING_VERSION_CODE, resolvedCode)
                             .commit()
                     }
                 } finally {

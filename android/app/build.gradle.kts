@@ -13,8 +13,14 @@ android {
         applicationId = "com.piyush.monarch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 331
-        versionName = "3.3.1"
+        versionCode = 332
+        versionName = "3.3.2"
+    }
+
+    androidResources {
+        // Default AAPT ignoreAssetsPattern contains "<dir>_*" and "!*~",
+        // which silently strips Next.js's entire "assets/www/_next/" tree.
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini"
     }
 
     buildFeatures {

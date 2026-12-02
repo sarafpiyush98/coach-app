@@ -26,6 +26,7 @@ import {
   createEmptyDay,
   EPOCH_START_DATE,
   getDailyTotals,
+  getFrequentFoodKeys,
   useMonarchStore,
 } from "@/lib/monarch-store";
 import { useTodayKey } from "@/lib/use-today-key";
@@ -42,9 +43,60 @@ interface PlateItem {
   spot?: string;
   kcal: number;
   proteinG: number;
+  carbsG?: number;
+  fatG?: number;
   multiplier: number;
   isAbsRaid?: boolean;
   isSeal?: boolean;
+}
+
+const ROUGH_LOG_PRESETS: Array<{
+  key: string;
+  label: string;
+  kcal: number;
+  proteinG: number;
+  isSeal?: boolean;
+}> = [
+  { key: "rough:light_p", label: "Light P Meal", kcal: 450, proteinG: 35 },
+  { key: "rough:home_cafe", label: "Home/Cafe Meal", kcal: 700, proteinG: 30 },
+  { key: "rough:heavy", label: "Heavy Meal", kcal: 1100, proteinG: 35 },
+  { key: "rough:rescue", label: "Protein Rescue", kcal: 380, proteinG: 70, isSeal: true },
+];
+
+function parseMacroLineText(raw: string): {
+  label: string;
+  kcal: string;
+  protein: string;
+} | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.includes("|")) {
+    const parts = trimmed.split("|").map((p) => p.trim()).filter(Boolean);
+    if (parts.length >= 3) {
+      const kcalMatch = parts[1].match(/\d+/);
+      const pMatch = parts[2].match(/\d+/);
+      if (kcalMatch && pMatch) {
+        return {
+          label: parts[0],
+          kcal: kcalMatch[0],
+          protein: pMatch[0],
+        };
+      }
+    }
+  }
+
+  const inlineMatch = trimmed.match(
+    /^(.*?)\s+(\d{2,4})\s*(?:kcal|cal)?[\s,/-]+(\d{1,3})\s*(?:g\s*p|p|g)?\b/i
+  );
+  if (inlineMatch) {
+    return {
+      label: inlineMatch[1].trim() || "Custom Dish",
+      kcal: inlineMatch[2],
+      protein: inlineMatch[3],
+    };
+  }
+  return null;
 }
 
 const SLOT_OPTIONS: { id: MealSlot; label: string }[] = [
@@ -121,6 +173,15 @@ function FuelSheetBody({
   const targetDay = store.days[targetDateKey] ?? createEmptyDay(targetDateKey);
   const totals = getDailyTotals(targetDay, store.kcalTarget, store.proteinTargetG);
   const weeklyAvgKcal = useMemo(() => computeWeeklyAvgKcal(store.days), [store.days]);
+  const frequentFoods = useMemo(() => getFrequentFoodKeys(store.days), [store.days]);
+  const yesterdayNonRaidCount = useMemo(
+    () => (store.days[yesterdayKey]?.foods ?? []).filter((f) => !f.isAbsRaid).length,
+    [store.days, yesterdayKey]
+  );
+  const showLowFatWarning = Boolean(
+    (totals.kcal >= 1000 && totals.fatG > 0 && totals.fatG < 40) ||
+      (totals.fatG < 40 && targetDay.foods.some((f) => f.fatG !== undefined))
+  );
 
   const [tab, setTab] = useState<FuelTab>(initialTab);
   const [slot, setSlot] = useState<MealSlot>(() =>
@@ -130,6 +191,7 @@ function FuelSheetBody({
   const [plate, setPlate] = useState<PlateItem[]>([]);
 
   // Custom / Viability form
+  const [macroLineInput, setMacroLineInput] = useState("");
   const [customLabel, setCustomLabel] = useState("");
   const [customSpot, setCustomSpot] = useState("");
   const [customKcal, setCustomKcal] = useState("");
@@ -335,6 +397,37 @@ function FuelSheetBody({
     setCustomProtein("");
   }
 
+  function handleParseMacroLine() {
+    const parsed = parseMacroLineText(macroLineInput);
+    if (!parsed) {
+      addToast({
+        title: "COULD NOT PARSE LINE",
+        message: 'Try "Chicken Bowl | 650 | 45P" or "Chicken Bowl 650 kcal 45g".',
+        variant: "warning",
+        duration: 2400,
+      });
+      return;
+    }
+    setCustomLabel(parsed.label);
+    setCustomKcal(parsed.kcal);
+    setCustomProtein(parsed.protein);
+    playSystemPing();
+  }
+
+  function handleRepeatYesterday() {
+    const res = store.repeatYesterdayMeals();
+    if (res.count === 0) return;
+    playQuestComplete();
+    spawnFloat({ text: `+${res.xpAwarded} XP`, tone: "green" });
+    addToast({
+      title: `REPEATED ${res.count} MEAL${res.count === 1 ? "" : "S"} FROM YESTERDAY`,
+      message: `+${res.totalProteinG}g P · +${res.totalKcal} kcal · +${res.xpAwarded} XP`,
+      variant: "success",
+      duration: 2500,
+    });
+    onClose();
+  }
+
   const remainingKcal = Math.max(0, totals.targetKcal - totals.kcal);
   const remainingProtein = Math.max(0, totals.targetProteinG - totals.proteinG);
 
@@ -362,17 +455,24 @@ function FuelSheetBody({
               <h3 className="text-base font-semibold text-[var(--text-primary)]">
                 Log meal &amp; build plate
               </h3>
-              <p
-                className={`text-[11px] font-mono tabular-nums ${
-                  isBackfill ? "text-[#93c5fd]" : "text-[var(--text-muted)]"
-                }`}
-              >
-                {isBackfill
-                  ? `Backfilling ${targetDateKey} · Logged: ${totals.proteinG}g P · ${totals.kcal} kcal`
-                  : `Left today: ${remainingProtein}g P · ${remainingKcal} kcal${
-                      weeklyAvgKcal !== null ? ` · 7d avg ${weeklyAvgKcal}` : ""
-                    }`}
-              </p>
+              <div className="flex items-center gap-2 flex-wrap">
+                <p
+                  className={`text-[11px] font-mono tabular-nums ${
+                    isBackfill ? "text-[#93c5fd]" : "text-[var(--text-muted)]"
+                  }`}
+                >
+                  {isBackfill
+                    ? `Backfilling ${targetDateKey} · Logged: ${totals.proteinG}g P · ${totals.kcal} kcal`
+                    : `Left today: ${remainingProtein}g P · ${remainingKcal} kcal${
+                        weeklyAvgKcal !== null ? ` · 7d avg ${weeklyAvgKcal}` : ""
+                      }`}
+                </p>
+                {showLowFatWarning && (
+                  <span className="px-2 py-0.5 rounded-full bg-[#f59e0b]/15 border border-[#f59e0b]/35 text-[#fbbf24] text-[10px] font-mono">
+                    Low Fat ({totals.fatG}g / 40g)
+                  </span>
+                )}
+              </div>
             </div>
             <button
               onClick={onClose}
@@ -559,6 +659,103 @@ function FuelSheetBody({
             </div>
           )}
 
+          {tab === "for_you" && (
+            <div className="space-y-2.5">
+              {/* Quick Rough Log (2-Sec WFH/Out) */}
+              <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-1.5">
+                <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                  Quick Rough Log (2-Sec WFH/Out)
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {ROUGH_LOG_PRESETS.map((r) => {
+                    const qty = getPlateQty(r.key);
+                    return (
+                      <button
+                        key={r.key}
+                        type="button"
+                        onClick={() =>
+                          addOrBumpPlate({
+                            key: r.key,
+                            label: r.label,
+                            spot: "Rough Estimate",
+                            kcal: r.kcal,
+                            proteinG: r.proteinG,
+                            isSeal: r.isSeal,
+                          })
+                        }
+                        className={`px-2.5 py-1.5 rounded-lg border text-left transition-colors ${
+                          qty > 0
+                            ? "bg-[#3b6cf6]/15 border-[#3b6cf6]/45 text-[var(--text-primary)]"
+                            : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[11px] font-medium">
+                          <span className="truncate">{r.label}</span>
+                          {qty > 0 && (
+                            <span className="font-mono text-[10px] text-[#93c5fd] shrink-0">
+                              {qty}x
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[10px] font-mono text-[var(--text-muted)]">
+                          {r.kcal} kcal / {r.proteinG}g P
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Frequent & Repeat Yesterday */}
+              {(frequentFoods.length > 0 || (yesterdayNonRaidCount > 0 && !isBackfill)) && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                      Frequent &amp; Repeat
+                    </span>
+                    {yesterdayNonRaidCount > 0 && !isBackfill && (
+                      <button
+                        type="button"
+                        onClick={handleRepeatYesterday}
+                        className="px-2.5 py-1 rounded-full bg-[#3b6cf6]/15 border border-[#3b6cf6]/40 text-[#93c5fd] text-[10px] font-semibold hover:bg-[#3b6cf6]/25 transition-colors"
+                      >
+                        Repeat Yesterday ({yesterdayNonRaidCount})
+                      </button>
+                    )}
+                  </div>
+                  {frequentFoods.length > 0 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                      {frequentFoods.map((ff) => (
+                        <button
+                          key={ff.key}
+                          type="button"
+                          onClick={() =>
+                            addOrBumpPlate({
+                              key: ff.key,
+                              presetId: ff.presetId,
+                              label: ff.label,
+                              spot: ff.spot,
+                              kcal: ff.kcal,
+                              proteinG: ff.proteinG,
+                              carbsG: ff.carbsG,
+                              fatG: ff.fatG,
+                            })
+                          }
+                          className="px-2.5 py-1 rounded-full bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 inline-flex items-center gap-1"
+                        >
+                          <span className="truncate max-w-[130px]">{ff.label}</span>
+                          <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                            {ff.proteinG}P/{ff.kcal}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {(tab === "for_you" || tab === "all") &&
             (tab === "for_you" ? filteredForYou : allSortedPresets).map((preset) => {
               const key = `preset:${preset.id}`;
@@ -655,6 +852,8 @@ function FuelSheetBody({
                               spot: preset.spot,
                               kcal: preset.kcal,
                               proteinG: preset.proteinG,
+                              carbsG: preset.carbsG,
+                              fatG: preset.fatG,
                               isAbsRaid: preset.tags.includes("abs_raid"),
                               isSeal: preset.tags.includes("seal"),
                             })
@@ -759,6 +958,8 @@ function FuelSheetBody({
                                   spot: item.spot,
                                   kcal: item.kcal,
                                   proteinG: item.proteinG,
+                                  carbsG: item.carbsG,
+                                  fatG: item.fatG,
                                   isSeal: item.defaultSlot === "seal",
                                 })
                               }
@@ -787,6 +988,30 @@ function FuelSheetBody({
 
           {tab === "new" && (
             <div className="space-y-3">
+              {/* Quick Paste Macro Line Parser */}
+              <div className="p-3 rounded-2xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-2">
+                <p className="text-[11px] font-medium text-[var(--text-secondary)]">
+                  Paste Macro Line
+                </p>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="e.g. Chicken Bowl | 650 | 45P"
+                    value={macroLineInput}
+                    onChange={(e) => setMacroLineInput(e.target.value)}
+                    className="flex-1 px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-accent)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleParseMacroLine}
+                    disabled={!macroLineInput.trim()}
+                    className="h-9 px-3 rounded-xl bg-[#3b6cf6]/20 border border-[#3b6cf6]/45 text-[#93c5fd] text-xs font-semibold disabled:opacity-40"
+                  >
+                    Parse
+                  </button>
+                </div>
+              </div>
+
               <div className="p-3.5 rounded-2xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-2.5">
                 <div className="grid grid-cols-2 gap-2">
                   <input

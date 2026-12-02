@@ -5309,3 +5309,28 @@ export function computeWarmupSets(
   }
   return sets;
 }
+
+export function formatBarbellPlateBreakdown(totalKg: number): string | null {
+  if (!Number.isFinite(totalKg) || totalKg < 20) {
+    return null;
+  }
+  if (totalKg === 20) {
+    return "Empty Bar";
+  }
+  let remCents = Math.round(((totalKg - 20) / 2) * 100);
+  if (remCents <= 0) {
+    return null;
+  }
+  const plates: number[] = [];
+  for (const plate of [20, 15, 10, 5, 2.5]) {
+    const plateCents = Math.round(plate * 100);
+    while (remCents >= plateCents) {
+      plates.push(plate);
+      remCents -= plateCents;
+    }
+  }
+  if (remCents !== 0 || plates.length === 0) {
+    return null;
+  }
+  return `Bar + ${plates.join("+")}/side`;
+}

@@ -1,28 +1,31 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, JetBrains_Mono, Rajdhani } from "next/font/google";
+import localFont from "next/font/local";
 import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistration";
 import { BottomNav } from "@/components/BottomNav";
 import { SystemFxOverlay } from "@/components/ui/system-fx";
 import { SystemToastContainer } from "@/components/ui/system-toast";
 import "./globals.css";
 
-const inter = Inter({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+const inter = localFont({
+  src: "./fonts/inter-latin.woff2",
+  weight: "400 700",
   variable: "--font-geist-sans",
   display: "swap",
 });
 
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+const jetbrainsMono = localFont({
+  src: "./fonts/jetbrains-mono-latin.woff2",
+  weight: "400 700",
   variable: "--font-geist-mono",
   display: "swap",
 });
 
-const rajdhani = Rajdhani({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
+const rajdhani = localFont({
+  src: [
+    { path: "./fonts/rajdhani-500.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/rajdhani-600.woff2", weight: "600", style: "normal" },
+    { path: "./fonts/rajdhani-700.woff2", weight: "700", style: "normal" },
+  ],
   variable: "--font-rajdhani",
   display: "swap",
 });

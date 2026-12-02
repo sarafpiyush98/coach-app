@@ -5,6 +5,7 @@ import {
   DEFAULT_WEEKLY_MEAL_PLAN,
   evaluateFoodViability,
   FOOD_PRESETS,
+  formatBarbellPlateBreakdown,
   getPrescribedWorkout,
   getSplitWarmupRoutine,
   isPlannedMealLogged,
@@ -12,14 +13,18 @@ import {
 } from "../monarch-catalog";
 import {
   applyDec1BbqBackfill,
+  applyDec2BadmintonBackfill,
   applyNov30CleanStart,
   applyShadowStateReset,
   computeDailyQuestStatus,
+  computeMovementStepEquiv,
   computeStreakAndCombo,
+  computeWeeklyCalorieBank,
   computeWeeklyTraining,
   computeWorkoutClock,
   createEmptyDay,
   DEC1_BBQ_NATION_DATE,
+  DEC2_BADMINTON_DATE,
   EPOCH_BASELINE_KG,
   EPOCH_RESET_VERSION,
   EPOCH_START_DATE,
@@ -27,6 +32,7 @@ import {
   getLastWorkoutEffort,
   getTodayKey,
   isRealActivityDay,
+  MOVEMENT_PRESETS,
   syncBossSlainIds,
   useMonarchStore,
   type ActiveWorkoutSession,
@@ -773,5 +779,233 @@ describe("Dec 1 BBQ Nation Backfill, Past-Date Logging & 2-Block CG Regimen", ()
     const effortSummary = getLastWorkoutEffort(useMonarchStore.getState().days);
     expect(effortSummary?.effort).toBe("fatigued");
     expect(effortSummary?.consecutiveHard).toBe(1);
+  });
+});
+
+describe("Monarch v2.6 Movement Equiv, Plates, Macros, Water, Sleep & Dec 2 Backfill", () => {
+  it("credits badminton_1h/2h step equivalents toward Movement March Quest #5 and caps sport equiv at 18k", () => {
+    expect(MOVEMENT_PRESETS.badminton_1h.stepEquiv).toBe(6000);
+    expect(MOVEMENT_PRESETS.badminton_2h.stepEquiv).toBe(12000);
+
+    const dayWith1h: DayRecord = {
+      ...createEmptyDay("2026-12-03"),
+      samsungSteps: 6200,
+      movements: [
+        {
+          id: "mv1",
+          timeIso: "2026-12-03T19:00:00+05:30",
+          kind: "badminton_1h",
+          label: "1h Badminton",
+          verticalGainM: 65,
+          grantsFlex: true,
+          xpAwarded: 45,
+        },
+      ],
+    };
+    const eq1 = computeMovementStepEquiv(dayWith1h);
+    expect(eq1.rawSteps).toBe(6200);
+    expect(eq1.sportStepEquiv).toBe(6000);
+    expect(eq1.effectiveSteps).toBe(12200);
+
+    const totals = getDailyTotals(dayWith1h, 1800, 165);
+    const dq = computeDailyQuestStatus(dayWith1h, totals, 5, 12000);
+    const marchQuest = dq.items.find((q) => q.id === "steps")!;
+    expect(marchQuest.label).toBe("Movement March");
+    expect(marchQuest.done).toBe(true);
+    expect(marchQuest.progress).toContain("(+sport)");
+
+    // Sport equiv caps at 18,000 even if multiple large sports are logged
+    const cappedDay: DayRecord = {
+      ...createEmptyDay("2026-12-03"),
+      samsungSteps: 2000,
+      movements: [
+        {
+          id: "m1",
+          timeIso: "2026-12-03T07:00:00+05:30",
+          kind: "sunrise_trek",
+          label: "Sunrise Hill Trek",
+          verticalGainM: 185,
+          grantsFlex: true,
+          xpAwarded: 75,
+        },
+        {
+          id: "m2",
+          timeIso: "2026-12-03T18:00:00+05:30",
+          kind: "badminton_2h",
+          label: "Sun 2h Badminton",
+          verticalGainM: 120,
+          grantsFlex: true,
+          xpAwarded: 60,
+        },
+      ],
+    };
+    const eqCapped = computeMovementStepEquiv(cappedDay);
+    expect(eqCapped.sportStepEquiv).toBe(18000);
+    expect(eqCapped.effectiveSteps).toBe(20000);
+  });
+
+  it("supports past-date logQuickMovement, removeMovementEntry, and prevents double step milestone XP", () => {
+    const todayKey = getTodayKey();
+    useMonarchStore.setState({
+      earnedXp: 0,
+      kiliMeters: 0,
+      days: { [todayKey]: createEmptyDay(todayKey) },
+      pendingSyncDates: [],
+    });
+
+    const store = useMonarchStore.getState();
+    store.logQuickMovement("badminton_1h", "2026-12-02");
+    const dec2 = useMonarchStore.getState().days["2026-12-02"];
+    expect(dec2.movements).toHaveLength(1);
+    expect(dec2.activeFlexKcal).toBe(220);
+    expect(useMonarchStore.getState().kiliMeters).toBe(65);
+    expect(useMonarchStore.getState().days[todayKey].movements).toHaveLength(0);
+
+    // Delete accidental movement tap -> recalculates flex and kiliMeters safely
+    useMonarchStore.getState().removeMovementEntry("2026-12-02", dec2.movements[0].id);
+    const dec2After = useMonarchStore.getState().days["2026-12-02"];
+    expect(dec2After.movements).toHaveLength(0);
+    expect(dec2After.activeFlexKcal).toBe(0);
+    expect(useMonarchStore.getState().kiliMeters).toBe(0);
+    expect(useMonarchStore.getState().earnedXp).toBe(0);
+
+    // Avoid double-counting step milestone XP when both steps_10k and setSamsungSteps fire
+    const r1 = useMonarchStore.getState().logQuickMovement("steps_10k");
+    expect(r1.xpAwarded).toBeGreaterThan(0);
+    const xpAfter10k = useMonarchStore.getState().earnedXp;
+    const r2 = useMonarchStore.getState().setSamsungSteps(10500);
+    expect(r2.xpAwarded).toBe(0);
+    expect(useMonarchStore.getState().earnedXp).toBe(xpAfter10k);
+    const r3 = useMonarchStore.getState().logQuickMovement("steps_10k");
+    expect(r3.xpAwarded).toBe(0);
+
+    // Upgrading to 15k awards only the +15 XP / +35m delta once
+    const r4 = useMonarchStore.getState().logQuickMovement("steps_15k");
+    expect(r4.verticalGainM).toBe(35);
+    expect(r4.xpAwarded).toBeGreaterThan(0);
+    const r5 = useMonarchStore.getState().setSamsungSteps(16000);
+    expect(r5.xpAwarded).toBe(0);
+  });
+
+  it("formats 20 kg Olympic barbell plate breakdowns accurately", () => {
+    expect(formatBarbellPlateBreakdown(20)).toBe("Empty Bar");
+    expect(formatBarbellPlateBreakdown(60)).toBe("Bar + 20/side");
+    expect(formatBarbellPlateBreakdown(55)).toBe("Bar + 15+2.5/side");
+    expect(formatBarbellPlateBreakdown(100)).toBe("Bar + 20+20/side");
+    expect(formatBarbellPlateBreakdown(15)).toBeNull();
+    expect(formatBarbellPlateBreakdown(22)).toBeNull();
+  });
+
+  it("computes weekly calorie bank, updates meal multipliers, unseals OMAD, cycles water liters, and logs manual sleep", () => {
+    const todayKey = getTodayKey();
+    const yesterdayKey = shiftDateKey(todayKey, -1);
+    useMonarchStore.setState({
+      earnedXp: 0,
+      lateNightsSaved: 0,
+      kcalTarget: 1800,
+      days: {
+        [yesterdayKey]: {
+          ...createEmptyDay(yesterdayKey),
+          foods: [
+            {
+              id: "yf1",
+              timeIso: `${yesterdayKey}T14:00:00+05:30`,
+              label: "OMAD Plate",
+              kcal: 1600,
+              proteinG: 160,
+              carbsG: 80,
+              fatG: 50,
+              multiplier: 1,
+            },
+          ],
+        },
+        [todayKey]: createEmptyDay(todayKey),
+      },
+      pendingSyncDates: [],
+    });
+
+    const bank1 = computeWeeklyCalorieBank(useMonarchStore.getState().days, 1800);
+    expect(bank1.daysLogged).toBe(1);
+    expect(bank1.weeklyTargetKcal).toBe(1800);
+    expect(bank1.weeklyConsumedKcal).toBe(1600);
+    expect(bank1.bufferKcal).toBe(200);
+
+    // Log preset & edit multiplier
+    useMonarchStore.getState().logFoodPreset("whey_skyr_seal", 1, "seal", todayKey);
+    const logged = useMonarchStore.getState().days[todayKey].foods[0];
+    expect(logged.kcal).toBe(380);
+    useMonarchStore.getState().updateFoodEntryMultiplier(todayKey, logged.id, 1.5);
+    const updated = useMonarchStore.getState().days[todayKey].foods[0];
+    expect(updated.multiplier).toBe(1.5);
+    expect(updated.kcal).toBe(570);
+    expect(updated.proteinG).toBe(105);
+    expect(updated.label).toContain("(1.5x)");
+
+    // Seal & unseal OMAD
+    useMonarchStore.getState().lockDinnerSkip();
+    expect(useMonarchStore.getState().days[todayKey].dinnerSkipped).toBe(true);
+    expect(useMonarchStore.getState().lateNightsSaved).toBe(1);
+    useMonarchStore.getState().unlockDinnerSkip(todayKey);
+    expect(useMonarchStore.getState().days[todayKey].dinnerSkipped).toBe(false);
+    expect(useMonarchStore.getState().days[todayKey].omadSealedAtIso).toBeUndefined();
+    expect(useMonarchStore.getState().lateNightsSaved).toBe(0);
+
+    // Incremental water 0 -> 1 -> 2 -> 3 -> 4 (XP once) -> 0
+    for (let i = 1; i <= 3; i++) {
+      const w = useMonarchStore.getState().stepWaterLiters();
+      expect(w.waterLiters).toBe(i);
+      expect(w.waterDone).toBe(false);
+      expect(w.xpAwarded).toBe(0);
+    }
+    const w4 = useMonarchStore.getState().stepWaterLiters();
+    expect(w4.waterLiters).toBe(4);
+    expect(w4.waterDone).toBe(true);
+    expect(w4.xpAwarded).toBeGreaterThanOrEqual(15);
+    const wWrap = useMonarchStore.getState().stepWaterLiters();
+    expect(wWrap.waterLiters).toBe(0);
+    expect(wWrap.waterDone).toBe(false);
+    const w4Again = useMonarchStore.getState().stepWaterLiters(4);
+    expect(w4Again.waterLiters).toBe(4);
+    expect(w4Again.xpAwarded).toBe(0); // no duplicate water XP
+
+    // Manual sleep hours
+    useMonarchStore.getState().setManualSleepHours(4.5, todayKey);
+    expect(useMonarchStore.getState().days[todayKey].sleepHours).toBe(4.5);
+    expect(useMonarchStore.getState().pendingSyncDates).toContain(todayKey);
+    useMonarchStore.getState().setManualSleepHours(null, todayKey);
+    expect(useMonarchStore.getState().days[todayKey].sleepHours).toBeNull();
+  });
+
+  it("backfills Dec 2 1h Badminton idempotently on Dec 3+", () => {
+    const base = useMonarchStore.getState();
+    const preDec3State = {
+      ...base,
+      backfilledDec2Badminton: false,
+      earnedXp: 100,
+      kiliMeters: 50,
+      pendingSyncDates: [],
+      days: {
+        [DEC2_BADMINTON_DATE]: createEmptyDay(DEC2_BADMINTON_DATE),
+      },
+    };
+
+    // Before Dec 3: no backfill yet
+    const dec2Clock = new Date(2026, 11, 2, 22, 0, 0);
+    expect(applyDec2BadmintonBackfill(preDec3State, dec2Clock)).toBe(preDec3State);
+
+    // On Dec 3+: backfills badminton_1h once
+    const dec3Clock = new Date(2026, 11, 3, 9, 0, 0);
+    const migrated = applyDec2BadmintonBackfill(preDec3State, dec3Clock);
+    expect(migrated.backfilledDec2Badminton).toBe(true);
+    expect(migrated.earnedXp).toBe(145);
+    expect(migrated.kiliMeters).toBe(115);
+    expect(migrated.days[DEC2_BADMINTON_DATE].activeFlexKcal).toBe(220);
+    expect(migrated.days[DEC2_BADMINTON_DATE].movements).toHaveLength(1);
+    expect(migrated.days[DEC2_BADMINTON_DATE].movements[0].kind).toBe("badminton_1h");
+    expect(migrated.pendingSyncDates).toContain(DEC2_BADMINTON_DATE);
+
+    // Strictly idempotent on second call
+    const secondPass = applyDec2BadmintonBackfill(migrated, dec3Clock);
+    expect(secondPass).toBe(migrated);
   });
 });

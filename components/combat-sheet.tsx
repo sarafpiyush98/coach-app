@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import {
   computeWarmupSets,
+  formatBarbellPlateBreakdown,
   GATE_RANKS,
   getPrescribedWorkout,
   getSplitWarmupRoutine,
@@ -242,11 +243,15 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     isSwapped: boolean;
     activeTrackLoad: boolean;
     activeBodyweightOnly: boolean;
+    isBarbellLift: boolean;
+    isDumbbellLift: boolean;
     stepKg: number;
     setList: ActiveSetDraft[];
     prev: (typeof exerciseLogs)[string] | undefined;
     autoBumped: boolean;
     recoveryHeld: boolean;
+    dbCapped: boolean;
+    lowManaScaled: boolean;
   } {
     const isSwapped = Boolean(swappedExercises[ex.id]);
     const activeTrackLoad = isSwapped
@@ -260,6 +265,12 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     const prev = exerciseLogs?.[progKey];
     const draft = draftLoads[progKey];
     const stepKg = isSwapped ? (ex.swap.stepKg ?? 2.5) : (ex.stepKg ?? 2.5);
+    const isBarbellLift = Boolean(
+      isSwapped ? ex.swap.isBarbellCompound : ex.isBarbellCompound
+    );
+    const isDumbbellLift = Boolean(
+      stepKg === 2.5 && !isBarbellLift && !activeBodyweightOnly
+    );
 
     const maxCap =
       normRank === "express_2x"
@@ -272,14 +283,20 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
         !activeBodyweightOnly &&
         !ex.timeBased
     );
+    const dbCapped = Boolean(
+      isDumbbellLift && prev && prev.lastWeightKg >= 25 && hitCapLastTime
+    );
     const canAutoBump = Boolean(
-      hitCapLastTime && normRank !== "low_mana_rir2" && lastEffort?.effort !== "fatigued"
+      hitCapLastTime &&
+        normRank !== "low_mana_rir2" &&
+        lastEffort?.effort !== "fatigued" &&
+        !(isDumbbellLift && prev && prev.lastWeightKg >= 25)
     );
     const recoveryHeld = Boolean(
       hitCapLastTime && (normRank === "low_mana_rir2" || lastEffort?.effort === "fatigued")
     );
 
-    const fallbackWeight = activeBodyweightOnly
+    const baseFallbackWeight = activeBodyweightOnly
       ? 0
       : canAutoBump && prev
         ? prev.lastWeightKg + stepKg
@@ -290,6 +307,20 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                 ? (prev?.lastWeightKg ?? activeSession?.benchWeight ?? benchBest.weightKg ?? 55)
                 : (prev?.lastWeightKg ?? ex.defaultWeightKg ?? 50))
             : (prev?.lastWeightKg ?? ex.defaultWeightKg ?? 20);
+
+    let fallbackWeight = dbCapped ? Math.min(25, baseFallbackWeight) : baseFallbackWeight;
+    let lowManaScaled = false;
+    if (normRank === "low_mana_rir2" && !activeBodyweightOnly && !draft && prev?.lastWeightKg) {
+      const floorKg = isBarbellLift ? 20 : stepKg;
+      const rawScaled = prev.lastWeightKg * 0.9;
+      const snapped = isBarbellLift
+        ? Math.max(floorKg, 20 + Math.round((rawScaled - 20) / stepKg) * stepKg)
+        : Math.max(floorKg, Math.round(rawScaled / stepKg) * stepKg);
+      if (snapped < prev.lastWeightKg) {
+        fallbackWeight = snapped;
+        lowManaScaled = true;
+      }
+    }
 
     const fallbackReps = canAutoBump
       ? parseMinRepTarget(isSwapped ? ex.swap.reps : ex.reps)
@@ -310,11 +341,15 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
       isSwapped,
       activeTrackLoad,
       activeBodyweightOnly,
+      isBarbellLift,
+      isDumbbellLift,
       stepKg,
       setList,
       prev,
       autoBumped: Boolean(canAutoBump && !draft && savedSetArr.length === 0),
       recoveryHeld,
+      dbCapped,
+      lowManaScaled: Boolean(lowManaScaled && savedSetArr.length === 0),
     };
   }
 
@@ -971,11 +1006,14 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
             isSwapped,
             activeTrackLoad,
             activeBodyweightOnly,
+            isBarbellLift,
             stepKg,
             setList,
             prev,
             autoBumped,
             recoveryHeld,
+            dbCapped,
+            lowManaScaled,
           } = resolveSetList(ex);
           const activeName = isSwapped ? ex.swap.name : ex.name;
           const activeSets = isSwapped ? ex.swap.sets : ex.sets;
@@ -1005,16 +1043,18 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
               !ex.timeBased &&
               setList.some((s) => s.done && s.reps > maxCap)
           );
-          const isBarbellLift = Boolean(
-            isSwapped ? ex.swap.isBarbellCompound : ex.isBarbellCompound
-          );
           const isCompoundLift =
             isBarbellLift ||
             (ex.restSec >= 90 &&
               (setList[0]?.weightKg ?? 0) >= 35 &&
               activeTrackLoad &&
               !activeBodyweightOnly);
-          const warmupSets = computeWarmupSets(setList[0]?.weightKg ?? 0, isCompoundLift, {
+          const targetWeightKg = setList[0]?.weightKg ?? 0;
+          const plateBreakdown =
+            isBarbellLift && !activeBodyweightOnly
+              ? formatBarbellPlateBreakdown(targetWeightKg)
+              : null;
+          const warmupSets = computeWarmupSets(targetWeightKg, isCompoundLift, {
             stepKg,
             isBarbell: isBarbellLift,
           });
@@ -1114,7 +1154,21 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                         e1RM {epley1Rm(setList[0].weightKg, setList[0].reps)} kg
                       </span>
                     )}
-                    {autoBumped ? (
+                    {plateBreakdown && (
+                      <span className="px-2 py-0.5 rounded-md bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-secondary)]">
+                        {plateBreakdown}
+                      </span>
+                    )}
+                    {lowManaScaled && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#8b5cf6]/18 border border-[#8b5cf6]/45 text-[#c4b5fd] text-[11px] font-semibold">
+                        Beru -10%
+                      </span>
+                    )}
+                    {dbCapped ? (
+                      <span className="px-2 py-0.5 rounded-full bg-[#f59e0b]/15 border border-[#f59e0b]/40 text-[#fbbf24] text-[11px] font-medium">
+                        25 kg CG Cap -&gt; 3s Tempo / 1.5-Rep / Swap
+                      </span>
+                    ) : autoBumped ? (
                       <span className="px-2 py-0.5 rounded-full bg-[#3b6cf6]/18 border border-[#3b6cf6]/45 text-[#93c5fd] text-[11px] font-semibold">
                         AUTO +{stepKg} kg
                       </span>
@@ -1138,9 +1192,12 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                 {/* Progressive Compound Warm-Up Sets */}
                 {warmupSets.length > 0 && (
                   <div className="mt-3 pt-2.5 border-t border-[var(--border-subtle)] space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
                       <span>Warm-up ramp (non-fatiguing)</span>
-                      <span className="font-mono">target {setList[0]?.weightKg ?? 0} kg</span>
+                      <span className="font-mono truncate">
+                        target {targetWeightKg} kg
+                        {plateBreakdown ? ` (${plateBreakdown})` : ""}
+                      </span>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {warmupSets.map((ws) => {

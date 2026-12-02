@@ -20,6 +20,7 @@ import {
   Shield,
   Sparkles,
   Timer,
+  Trash2,
   X,
   Zap,
 } from "lucide-react";
@@ -56,13 +57,16 @@ import {
 import {
   computeDailyQuestStatus,
   computeDeloadAdvisory,
+  computeMovementStepEquiv,
   computeReadingStreak,
   computeStreakAndCombo,
   computeWeeklyAvgKcal,
+  computeWeeklyCalorieBank,
   computeWeeklyTraining,
   computeWorkoutClock,
   createEmptyDay,
   EPOCH_BASELINE_KG,
+  EPOCH_START_DATE,
   getAmbientShadow,
   getDailyReadingPages,
   getDailyTotals,
@@ -75,7 +79,7 @@ import {
   type MovementKind,
 } from "@/lib/monarch-store";
 import { useTodayKey } from "@/lib/use-today-key";
-import { DEFAULT_EMA_ALPHA, recomputeWeightTrend } from "@/lib/weight-engine";
+import { DEFAULT_EMA_ALPHA, recomputeWeightTrend, shiftDateKey } from "@/lib/weight-engine";
 import {
   haptic,
   playDailyQuestOpen,
@@ -104,6 +108,64 @@ function formatArenaTitle(id: ArenaId): string {
   if (id === "cg_gym") return "CG Gym";
   if (id === "home_zero") return "Home";
   return "Hotel";
+}
+
+function DateTargetSwitcher({
+  value,
+  todayKey,
+  yesterdayKey,
+  canPickYesterday,
+  ariaLabel,
+  onChange,
+}: {
+  value: string;
+  todayKey: string;
+  yesterdayKey: string;
+  canPickYesterday: boolean;
+  ariaLabel: string;
+  onChange: (dateKey: string) => void;
+}) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <button
+        type="button"
+        onClick={() => onChange(todayKey)}
+        className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors ${
+          value === todayKey
+            ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd]"
+            : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+        }`}
+      >
+        Today
+      </button>
+      <button
+        type="button"
+        disabled={!canPickYesterday}
+        onClick={() => onChange(yesterdayKey)}
+        className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors disabled:opacity-40 ${
+          value === yesterdayKey
+            ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd]"
+            : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+        }`}
+      >
+        Yesterday
+      </button>
+      <input
+        type="date"
+        aria-label={ariaLabel}
+        min={EPOCH_START_DATE}
+        max={todayKey}
+        value={value}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v && v >= EPOCH_START_DATE && v <= todayKey) {
+            onChange(v);
+          }
+        }}
+        className="ml-auto h-7 px-2 rounded-lg bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-secondary)] focus:outline-none focus:border-[var(--border-accent)]"
+      />
+    </div>
+  );
 }
 
 function SheetModal({
@@ -212,7 +274,7 @@ function HoldToSealButton({
           onSeal();
         }
       }}
-      className={`relative overflow-hidden h-11 rounded-xl text-sm font-medium flex items-center justify-center gap-1.5 border transition-colors select-none touch-none ${
+      className={`relative overflow-hidden w-full h-11 rounded-xl text-sm font-medium flex items-center justify-center gap-1.5 border transition-colors select-none touch-none ${
         sealed
           ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
           : holding
@@ -273,6 +335,7 @@ export default function CommandDeckPage() {
   const [readingSheetOpen, setReadingSheetOpen] = useState(false);
   const [readingSheetMode, setReadingSheetMode] = useState<"update" | "add">("update");
   const [stepsSheetOpen, setStepsSheetOpen] = useState(false);
+  const [sleepSheetOpen, setSleepSheetOpen] = useState(false);
   const [contextSheetOpen, setContextSheetOpen] = useState(false);
   const [dailyQuestOpen, setDailyQuestOpen] = useState(false);
   const [dailyQuestMode, setDailyQuestMode] = useState<"briefing" | "complete">("briefing");
@@ -294,10 +357,18 @@ export default function CommandDeckPage() {
   );
 
   const todayKey = useTodayKey();
+  const yesterdayKey = shiftDateKey(todayKey, -1);
+  const canPickYesterday = yesterdayKey >= EPOCH_START_DATE;
+  const [weightTargetDateKey, setWeightTargetDateKey] = useState<string>(todayKey);
+  const [stepsTargetDateKey, setStepsTargetDateKey] = useState<string>(todayKey);
   const today = store.days[todayKey] ?? createEmptyDay(todayKey);
   const totals = getDailyTotals(today, store.kcalTarget, store.proteinTargetG);
   const weekly = useMemo(() => computeWeeklyTraining(store.days), [store.days]);
   const weeklyAvgKcal = useMemo(() => computeWeeklyAvgKcal(store.days), [store.days]);
+  const calorieBank = useMemo(
+    () => computeWeeklyCalorieBank(store.days, store.kcalTarget),
+    [store.days, store.kcalTarget]
+  );
   const deload = useMemo(
     () => computeDeloadAdvisory(store.days, store.lastDeloadDate),
     [store.days, store.lastDeloadDate]
@@ -575,11 +646,17 @@ export default function CommandDeckPage() {
   ]);
 
   function openWeightEditor() {
+    setWeightTargetDateKey(todayKey);
     setDraftWeight(store.rawWeight);
     setDraftBf(store.bodyFatPct ? String(store.bodyFatPct) : "");
     setDraftBw(store.bodyWaterPct ? String(store.bodyWaterPct) : "");
     setBlePendingConfirmKg(null);
     setWeightEditorOpen(true);
+  }
+
+  function openStepsSheet() {
+    setStepsTargetDateKey(todayKey);
+    setStepsSheetOpen(true);
   }
 
   function handleClear5mFloor(coords?: { x?: number; y?: number }) {
@@ -602,8 +679,12 @@ export default function CommandDeckPage() {
     });
   }
 
-  function handleQuickMove(kind: MovementKind, coords?: { x?: number; y?: number }) {
-    const res = store.logQuickMovement(kind);
+  function handleQuickMove(
+    kind: MovementKind,
+    coords?: { x?: number; y?: number },
+    targetDateKey?: string
+  ) {
+    const res = store.logQuickMovement(kind, targetDateKey);
     playQuestComplete();
     spawnFloat({
       text: `+${res.verticalGainM}m · +${res.xpAwarded} XP`,
@@ -611,8 +692,9 @@ export default function CommandDeckPage() {
       x: coords?.x,
       y: coords?.y,
     });
+    const isBackfill = Boolean(targetDateKey && targetDateKey !== todayKey);
     addToast({
-      title: `${MOVEMENT_PRESETS[kind].label.toUpperCase()} LOGGED`,
+      title: `${MOVEMENT_PRESETS[kind].label.toUpperCase()} LOGGED${isBackfill ? ` (${targetDateKey})` : ""}`,
       message: `+${res.verticalGainM}m Kili ascent · +${res.xpAwarded} XP`,
       variant: "success",
     });
@@ -796,12 +878,13 @@ export default function CommandDeckPage() {
     const kgToSave = overrideKg ?? draftWeight;
     const bfNum = draftBf.trim() ? Number(draftBf) : null;
     const bwNum = draftBw.trim() ? Number(draftBw) : null;
-    const res = store.logScaleWeight(kgToSave, bfNum, bwNum);
+    const res = store.logScaleWeight(kgToSave, bfNum, bwNum, weightTargetDateKey);
     playSystemPing();
     setBlePendingConfirmKg(null);
     setWeightEditorOpen(false);
+    const isBackfill = weightTargetDateKey !== todayKey;
     addToast({
-      title: `TREND UPDATED: ${res.ema} KG`,
+      title: `TREND UPDATED: ${res.ema} KG${isBackfill ? ` (${weightTargetDateKey})` : ""}`,
       message: `Raw ${res.raw} kg${bfNum ? ` · ${bfNum}% BF` : ""} smoothed deterministically`,
       variant: "info",
     });
@@ -886,6 +969,32 @@ export default function CommandDeckPage() {
     }
   }
 
+  function handleStepWater(coords?: { x?: number; y?: number }) {
+    const res = store.stepWaterLiters(1);
+    playSystemPing();
+    if (res.waterDone && res.xpAwarded > 0) {
+      spawnFloat({
+        text: `+${res.xpAwarded} XP`,
+        tone: "green",
+        x: coords?.x,
+        y: coords?.y,
+      });
+      addToast({
+        title: `4L WATER LOCKED (+${res.xpAwarded} XP)`,
+        variant: "success",
+        duration: 1600,
+      });
+    }
+  }
+
+  function handleCycleMealMultiplier(entryId: string, currentMult: number) {
+    const cycle = [0.5, 1, 1.5, 2];
+    const idx = cycle.indexOf(currentMult);
+    const nextMult = idx === -1 ? 1 : cycle[(idx + 1) % cycle.length];
+    store.updateFoodEntryMultiplier(todayKey, entryId, nextMult);
+    playSystemPing();
+  }
+
   function handleDailyQuestAction(id: DailyQuestId) {
     if (id === "gate") {
       setCombatOpen(true);
@@ -897,7 +1006,7 @@ export default function CommandDeckPage() {
       setReadingSheetMode(activeBook ? "update" : "add");
       setReadingSheetOpen(true);
     } else if (id === "steps") {
-      setStepsSheetOpen(true);
+      openStepsSheet();
     }
   }
 
@@ -906,13 +1015,24 @@ export default function CommandDeckPage() {
   const coreSplits = SPLITS.filter((s) => s.tier === "core");
   const comboSplits = SPLITS.filter((s) => s.tier === "combo");
   const bonusSplits = SPLITS.filter((s) => s.tier === "bonus");
+  const { rawSteps, sportStepEquiv, effectiveSteps } = computeMovementStepEquiv(today);
+  const waterLiters = today.waterLiters ?? (today.waterDone ? 4 : 0);
   const workoutDoneToday =
     today.survivalFloorCleared ||
     today.workouts.length > 0 ||
     today.movements.length > 0 ||
-    (today.samsungSteps ?? 0) >= 8000;
-  const samsungSteps = today.samsungSteps ?? 0;
-  const stepPct = Math.min(100, Math.round((samsungSteps / Math.max(store.stepTarget, 1)) * 100));
+    effectiveSteps >= 8000;
+  const samsungSteps = rawSteps;
+  const stepPct = Math.min(100, Math.round((effectiveSteps / Math.max(store.stepTarget, 1)) * 100));
+  const currentHour = new Date(nowMs).getHours();
+  const wfhStasisAlert = Boolean(
+    store.context === "cg_home" &&
+      currentHour >= 14 &&
+      effectiveSteps < 2500 &&
+      !today.workouts.length &&
+      !today.movements.length &&
+      !today.survivalFloorCleared
+  );
   const proteinPct = Math.min(100, Math.round((totals.proteinG / totals.targetProteinG) * 100));
   const kcalPct = Math.min(100, Math.round((totals.kcal / totals.targetKcal) * 100));
   const overKcal = totals.kcal > totals.targetKcal + 150;
@@ -1064,7 +1184,7 @@ export default function CommandDeckPage() {
       {/* 2. TODAY'S VITALS STRIP */}
       <section className="grid grid-cols-3 gap-2.5">
         <button
-          onClick={() => setStepsSheetOpen(true)}
+          onClick={openStepsSheet}
           className="rounded-2xl bg-[var(--surface-1)] border border-[var(--border-subtle)] p-3.5 text-left hover:border-[var(--border-accent)] transition-colors"
         >
           <div className="flex items-center justify-between gap-1">
@@ -1078,16 +1198,21 @@ export default function CommandDeckPage() {
           </div>
           <div className="mt-1.5 flex items-baseline gap-1 truncate">
             <span className="font-mono tabular-nums text-base font-semibold text-[var(--text-primary)]">
-              {samsungSteps.toLocaleString()}
+              {effectiveSteps.toLocaleString()}
             </span>
             <span className="font-mono text-[11px] text-[var(--text-muted)]">
               / {Math.round(store.stepTarget / 1000)}k
             </span>
           </div>
+          {sportStepEquiv > 0 && (
+            <p className="mt-0.5 font-mono text-[9px] text-[#93c5fd] truncate">
+              Raw {(rawSteps / 1000).toFixed(1)}k + {(sportStepEquiv / 1000).toFixed(1)}k sport
+            </p>
+          )}
           <div className="mt-2.5 h-1 rounded-full bg-[var(--surface-0)] overflow-hidden">
             <div
               className={`h-full transition-all duration-300 ${stepPct > 0 ? "mana-bar-fill " : ""}${
-                samsungSteps >= 10000 ? "progress-green" : "progress-blue"
+                effectiveSteps >= 10000 ? "progress-green" : "progress-blue"
               }`}
               style={{ width: `${stepPct}%` }}
             />
@@ -1145,15 +1270,17 @@ export default function CommandDeckPage() {
       <section className="grid grid-cols-4 gap-1.5">
         <motion.button
           whileTap={{ scale: 0.94 }}
-          onClick={(e) => handleRitual("water", "4L Water", { x: e.clientX, y: e.clientY })}
+          onClick={(e) => handleStepWater({ x: e.clientX, y: e.clientY })}
           className={`h-9 px-2 rounded-xl border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
-            today.waterDone
+            waterLiters >= 4
               ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
-              : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              : waterLiters > 0
+                ? "bg-[#3b6cf6]/15 border-[#3b6cf6]/35 text-[#93c5fd]"
+                : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
           <Droplets size={12} />
-          <span>4L Water</span>
+          <span className="font-mono">{waterLiters}/4L</span>
         </motion.button>
 
         <motion.button
@@ -1182,17 +1309,22 @@ export default function CommandDeckPage() {
           <span>Creatine</span>
         </motion.button>
 
-        <div
-          className={`h-9 px-2 rounded-xl border text-[11px] font-mono inline-flex items-center justify-center gap-1 ${
+        <motion.button
+          whileTap={{ scale: 0.94 }}
+          type="button"
+          onClick={() => setSleepSheetOpen(true)}
+          className={`h-9 px-2 rounded-xl border text-[11px] font-mono inline-flex items-center justify-center gap-1 transition-colors ${
             today.sleepHours && today.sleepHours < 5.5
               ? "bg-[#f59e0b]/15 border-[#f59e0b]/35 text-[#fbbf24]"
-              : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-muted)]"
+              : today.sleepHours
+                ? "bg-[var(--surface-1)] border-[var(--border-accent)] text-[var(--text-primary)]"
+                : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           }`}
-          title="Sleep synced from Health Connect"
+          title="Tap to log or override sleep hours"
         >
           <Moon size={12} />
           <span>{today.sleepHours ? `${today.sleepHours}h` : "Sleep"}</span>
-        </div>
+        </motion.button>
       </section>
 
       {/* OPTIONAL ACTIONABLE SYSTEM BANNERS */}
@@ -1200,9 +1332,22 @@ export default function CommandDeckPage() {
         activeResume ||
         sleepLowAlert ||
         fatigueGuardAlert ||
+        wfhStasisAlert ||
         deload.recommended ||
         actionableDirective) && (
         <div className="space-y-2.5">
+          {wfhStasisAlert && (
+            <button
+              type="button"
+              onClick={(e) => handleQuickMove("brisk_walk", { x: e.clientX, y: e.clientY })}
+              className="w-full rounded-2xl px-4 py-3 bg-[#3b6cf6]/10 border border-[#3b6cf6]/35 flex items-center justify-between gap-2 text-left hover:border-[#3b6cf6]/60 transition-colors"
+            >
+              <span className="text-xs font-medium text-[#93c5fd]">
+                WFH Stasis · 0 commute steps -&gt; 10m CG Loop Walk (+25 XP / +3k eq)
+              </span>
+              <ChevronRight size={14} className="text-[#60a5fa] shrink-0" />
+            </button>
+          )}
           {store.coachBanner.trim() && (
             <div className="rounded-2xl px-4 py-3 bg-[var(--surface-1)] border border-[#f59e0b]/35 flex items-center justify-between gap-3">
               <p className="text-xs text-[var(--text-primary)] leading-snug min-w-0">
@@ -1709,10 +1854,25 @@ export default function CommandDeckPage() {
 
       {/* 4. FUEL CARD */}
       <section className="rounded-2xl monarch-card p-5 space-y-3.5">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="font-[family-name:var(--font-rajdhani)] text-lg font-bold tracking-wide text-[var(--text-primary)]">
-            Fuel · OMAD
-          </h2>
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="font-[family-name:var(--font-rajdhani)] text-lg font-bold tracking-wide text-[var(--text-primary)]">
+              Fuel · OMAD
+            </h2>
+            {calorieBank.daysLogged > 0 && (
+              <span
+                className={`px-2 py-0.5 rounded-full font-mono text-[10px] border ${
+                  calorieBank.bufferKcal >= 0
+                    ? "bg-[#22c55e]/10 border-[#22c55e]/30 text-[#4ade80]"
+                    : "bg-[#f59e0b]/10 border-[#f59e0b]/30 text-[#fbbf24]"
+                }`}
+              >
+                7d avg {calorieBank.avgDailyKcal} kcal · Buffer{" "}
+                {calorieBank.bufferKcal >= 0 ? "+" : ""}
+                {calorieBank.bufferKcal}
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-1.5">
             <button
               onClick={handleToggleDinnerOut}
@@ -1786,11 +1946,39 @@ export default function CommandDeckPage() {
             <span>Log / build plate</span>
           </motion.button>
 
-          <HoldToSealButton
-            sealed={Boolean(today.dinnerSkipped && !dinnerOutMode)}
-            fastingLabel={fastingLabel}
-            onSeal={(coords) => handleLockDinnerSkip(coords)}
-          />
+          {today.dinnerSkipped && !dinnerOutMode ? (
+            <div className="flex items-center gap-1.5">
+              <div className="flex-1 min-w-0">
+                <HoldToSealButton
+                  sealed={true}
+                  fastingLabel={fastingLabel}
+                  onSeal={(coords) => handleLockDinnerSkip(coords)}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  store.unlockDinnerSkip(todayKey);
+                  playSystemPing();
+                  addToast({
+                    title: "OMAD WINDOW REOPENED",
+                    message: "Log remaining protein/kcal and reseal when done.",
+                    variant: "info",
+                    duration: 2000,
+                  });
+                }}
+                className="h-11 px-2.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0"
+              >
+                Reopen
+              </button>
+            </div>
+          ) : (
+            <HoldToSealButton
+              sealed={false}
+              fastingLabel={fastingLabel}
+              onSeal={(coords) => handleLockDinnerSkip(coords)}
+            />
+          )}
         </div>
 
         {/* Top 3 Quick-Log Pills */}
@@ -1844,6 +2032,16 @@ export default function CommandDeckPage() {
                     <span className="font-mono tabular-nums text-[var(--text-secondary)]">
                       {entry.proteinG}g P · {entry.kcal} kcal
                     </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCycleMealMultiplier(entry.id, entry.multiplier || 1)
+                      }
+                      className="px-1.5 py-0.5 rounded bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] font-mono text-[10px] text-[#93c5fd]"
+                      title="Tap to cycle portion multiplier (0.5x -> 1x -> 1.5x -> 2x)"
+                    >
+                      {entry.multiplier || 1}x
+                    </button>
                     <button
                       onClick={() => store.removeFoodEntry(todayKey, entry.id)}
                       className="text-[var(--text-muted)] hover:text-[#ef4444]"
@@ -2017,6 +2215,15 @@ export default function CommandDeckPage() {
         onClose={() => setWeightEditorOpen(false)}
         title="Weight & 14d Trend"
       >
+        <DateTargetSwitcher
+          value={weightTargetDateKey}
+          todayKey={todayKey}
+          yesterdayKey={yesterdayKey}
+          canPickYesterday={canPickYesterday}
+          ariaLabel="Log weight date"
+          onChange={setWeightTargetDateKey}
+        />
+
         <div className="p-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-2">
           <div className="flex items-center justify-between text-xs">
             <span className="font-medium text-[var(--text-primary)]">
@@ -2125,83 +2332,195 @@ export default function CommandDeckPage() {
         onClose={() => setStepsSheetOpen(false)}
         title="Steps & activity"
       >
-        <div className="p-3.5 rounded-xl bg-[var(--surface-0)] flex items-center justify-between">
-          <div>
-            <p className="text-xs text-[var(--text-secondary)]">
-              {today.hcStepsLive ? "Samsung Health (Live)" : "Daily steps"}
-            </p>
-            <p className="font-mono tabular-nums text-lg font-semibold text-[var(--text-primary)] mt-0.5">
-              {samsungSteps.toLocaleString()} / {store.stepTarget.toLocaleString()}
-            </p>
-          </div>
-          {today.hcStepsLive && (
-            <span className="px-2.5 py-1 rounded-full bg-[#22c55e]/15 text-[#4ade80] text-xs font-medium">
-              Live
-            </span>
-          )}
-        </div>
+        <DateTargetSwitcher
+          value={stepsTargetDateKey}
+          todayKey={todayKey}
+          yesterdayKey={yesterdayKey}
+          canPickYesterday={canPickYesterday}
+          ariaLabel="Log movement date"
+          onChange={setStepsTargetDateKey}
+        />
 
-        <div>
-          <p className="text-xs font-medium text-[var(--text-secondary)] mb-2">
-            Log activity (+Kilimanjaro vertical &amp; Zone-2 min)
-          </p>
-          <div className="grid grid-cols-2 gap-2">
-            {(Object.keys(MOVEMENT_PRESETS) as MovementKind[]).map((kind) => {
-              const mp = MOVEMENT_PRESETS[kind];
-              return (
-                <button
-                  key={kind}
-                  onClick={() => {
-                    handleQuickMove(kind);
-                    setStepsSheetOpen(false);
-                  }}
-                  className="p-3 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-left transition-colors"
-                >
-                  <p className="text-xs font-medium text-[var(--text-primary)]">{mp.label}</p>
-                  <p className="font-mono text-[11px] text-[var(--text-muted)] mt-0.5">
-                    +{mp.verticalGainM}m · +{mp.xp} XP
+        {(() => {
+          const stepsTargetDay =
+            store.days[stepsTargetDateKey] ?? createEmptyDay(stepsTargetDateKey);
+          const targetStepEquiv = computeMovementStepEquiv(stepsTargetDay);
+          const targetMovements = stepsTargetDay.movements ?? [];
+          const isStepsToday = stepsTargetDateKey === todayKey;
+
+          return (
+            <>
+              <div className="p-3.5 rounded-xl bg-[var(--surface-0)] flex items-center justify-between">
+                <div>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    {isStepsToday && stepsTargetDay.hcStepsLive
+                      ? "Samsung Health (Live) + Sport Equiv"
+                      : `Movement (${stepsTargetDateKey})`}
                   </p>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+                  <p className="font-mono tabular-nums text-lg font-semibold text-[var(--text-primary)] mt-0.5">
+                    {targetStepEquiv.effectiveSteps.toLocaleString()} /{" "}
+                    {store.stepTarget.toLocaleString()}
+                  </p>
+                  {targetStepEquiv.sportStepEquiv > 0 && (
+                    <p className="font-mono text-[11px] text-[#93c5fd] mt-0.5">
+                      Raw {targetStepEquiv.rawSteps.toLocaleString()} +{" "}
+                      {targetStepEquiv.sportStepEquiv.toLocaleString()} sport eq
+                    </p>
+                  )}
+                </div>
+                {isStepsToday && stepsTargetDay.hcStepsLive && (
+                  <span className="px-2.5 py-1 rounded-full bg-[#22c55e]/15 text-[#4ade80] text-xs font-medium">
+                    Live
+                  </span>
+                )}
+              </div>
 
-        {!today.hcStepsLive && (
-          <div className="pt-2 border-t border-[var(--border-subtle)]">
-            <p className="text-xs text-[var(--text-muted)] mb-2">Manual step override</p>
-            <div className="grid grid-cols-4 gap-2 font-mono text-xs">
-              {samsungSteps > 0 ? (
-                <button
-                  onClick={() => handleSetSamsungSteps(0, true)}
-                  className="py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[var(--text-muted)]"
-                >
-                  Reset 0
-                </button>
-              ) : (
-                <div />
+              {targetMovements.length > 0 && (
+                <div className="p-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-1.5">
+                  <p className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    Logged activities ({stepsTargetDateKey})
+                  </p>
+                  <div className="space-y-1.5">
+                    {targetMovements.map((mv) => {
+                      const eq = MOVEMENT_PRESETS[mv.kind]?.stepEquiv ?? 0;
+                      return (
+                        <div
+                          key={mv.id}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--surface-1)] text-xs"
+                        >
+                          <div className="min-w-0">
+                            <span className="text-[var(--text-primary)] font-medium truncate block">
+                              {mv.label}
+                            </span>
+                            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                              +{mv.verticalGainM}m · +{mv.xpAwarded} XP
+                              {eq > 0 ? ` · +${(eq / 1000).toFixed(1)}k eq` : ""}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => store.removeMovementEntry(stepsTargetDateKey, mv.id)}
+                            className="p-1.5 text-[var(--text-muted)] hover:text-[#ef4444] shrink-0"
+                            aria-label={`Delete ${mv.label}`}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
+
+              <div>
+                <p className="text-xs font-medium text-[var(--text-secondary)] mb-2">
+                  Log activity (+Kilimanjaro vertical &amp; Zone-2 min)
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(Object.keys(MOVEMENT_PRESETS) as MovementKind[]).map((kind) => {
+                    const mp = MOVEMENT_PRESETS[kind];
+                    return (
+                      <button
+                        key={kind}
+                        onClick={() => {
+                          handleQuickMove(kind, undefined, stepsTargetDateKey);
+                          if (isStepsToday) setStepsSheetOpen(false);
+                        }}
+                        className="p-3 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-left transition-colors"
+                      >
+                        <p className="text-xs font-medium text-[var(--text-primary)]">{mp.label}</p>
+                        <p className="font-mono text-[11px] text-[var(--text-muted)] mt-0.5">
+                          +{mp.verticalGainM}m · +{mp.xp} XP
+                          {mp.stepEquiv > 0 ? ` · +${(mp.stepEquiv / 1000).toFixed(1)}k eq` : ""}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {isStepsToday && !stepsTargetDay.hcStepsLive && (
+                <div className="pt-2 border-t border-[var(--border-subtle)]">
+                  <p className="text-xs text-[var(--text-muted)] mb-2">Manual step override</p>
+                  <div className="grid grid-cols-4 gap-2 font-mono text-xs">
+                    {samsungSteps > 0 ? (
+                      <button
+                        onClick={() => handleSetSamsungSteps(0, true)}
+                        className="py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[var(--text-muted)]"
+                      >
+                        Reset 0
+                      </button>
+                    ) : (
+                      <div />
+                    )}
+                    <button
+                      onClick={() => handleSetSamsungSteps(samsungSteps + 2500)}
+                      className="py-2 rounded-xl bg-[var(--surface-2)] text-[var(--text-primary)]"
+                    >
+                      +2.5k
+                    </button>
+                    <button
+                      onClick={() => handleSetSamsungSteps(Math.max(samsungSteps, 10000))}
+                      className="py-2 rounded-xl bg-[var(--surface-2)] text-[var(--text-primary)]"
+                    >
+                      10k
+                    </button>
+                    <button
+                      onClick={() => handleSetSamsungSteps(Math.max(samsungSteps, 15000))}
+                      className="py-2 rounded-xl bg-[var(--surface-2)] text-[var(--text-primary)]"
+                    >
+                      15k
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          );
+        })()}
+      </SheetModal>
+
+      {/* BOTTOM SHEET: MANUAL SLEEP OVERRIDE */}
+      <SheetModal
+        open={sleepSheetOpen}
+        onClose={() => setSleepSheetOpen(false)}
+        title="Manual sleep log"
+      >
+        <p className="text-xs text-[var(--text-secondary)]">
+          Log last night&apos;s sleep hours manually (under 5.5h triggers Beru Low Mana recovery guard).
+        </p>
+        <div className="grid grid-cols-3 gap-2 font-mono text-xs">
+          {(
+            [
+              { label: "<5h (4.5)", value: 4.5 },
+              { label: "5.5h", value: 5.5 },
+              { label: "6.5h", value: 6.5 },
+              { label: "7.5h", value: 7.5 },
+              { label: "8h+ (8.0)", value: 8.0 },
+              { label: "Clear", value: null },
+            ] as Array<{ label: string; value: number | null }>
+          ).map((opt) => {
+            const active =
+              opt.value === null ? !today.sleepHours : today.sleepHours === opt.value;
+            return (
               <button
-                onClick={() => handleSetSamsungSteps(samsungSteps + 2500)}
-                className="py-2 rounded-xl bg-[var(--surface-2)] text-[var(--text-primary)]"
+                key={opt.label}
+                type="button"
+                onClick={() => {
+                  store.setManualSleepHours(opt.value, todayKey);
+                  playSystemPing();
+                  setSleepSheetOpen(false);
+                }}
+                className={`py-2.5 px-2 rounded-xl border font-medium transition-colors ${
+                  active
+                    ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd]"
+                    : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--surface-3)]"
+                }`}
               >
-                +2.5k
+                {opt.label}
               </button>
-              <button
-                onClick={() => handleSetSamsungSteps(Math.max(samsungSteps, 10000))}
-                className="py-2 rounded-xl bg-[var(--surface-2)] text-[var(--text-primary)]"
-              >
-                10k
-              </button>
-              <button
-                onClick={() => handleSetSamsungSteps(Math.max(samsungSteps, 15000))}
-                className="py-2 rounded-xl bg-[var(--surface-2)] text-[var(--text-primary)]"
-              >
-                15k
-              </button>
-            </div>
-          </div>
-        )}
+            );
+          })}
+        </div>
       </SheetModal>
 
       {/* BOTTOM SHEET: CONTEXT & MODES */}

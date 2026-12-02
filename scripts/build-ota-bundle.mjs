@@ -24,15 +24,15 @@ function readPkgVersion() {
   const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
   return typeof pkg.version === "string" && pkg.version.trim()
     ? pkg.version.trim()
-    : "3.4.0";
+    : "3.5.0";
 }
 
 function computeVersionCode(pkgVersion) {
   const parts = pkgVersion.split(".").map((n) => Number.parseInt(n, 10));
   if (parts.length >= 3 && parts.every((n) => Number.isFinite(n) && n >= 0)) {
-    return parts[0] * 100 + parts[1] * 10 + parts[2];
+    return parts[0] * 10000 + parts[1] * 100 + parts[2];
   }
-  return 340;
+  return 30500;
 }
 
 function getShortGitSha() {

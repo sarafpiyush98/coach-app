@@ -89,9 +89,9 @@ export function RadarChart({ stats, size = 220 }: RadarChartProps) {
       {/* Data polygon - animated */}
       <motion.polygon
         points={dataPath}
-        fill="var(--accent-blue)"
+        fill="var(--sys-accent)"
         fillOpacity={0.15}
-        stroke="var(--accent-blue)"
+        stroke="var(--sys-accent)"
         strokeOpacity={0.6}
         strokeWidth={1.5}
         initial={{ opacity: 0, scale: 0 }}

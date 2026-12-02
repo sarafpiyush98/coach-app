@@ -19,6 +19,7 @@ import {
   useMonarchStore,
   type BookItem,
 } from "@/lib/monarch-store";
+import { useModalBackDismiss } from "@/lib/use-modal-back";
 import { useTodayKey } from "@/lib/use-today-key";
 import { playQuestComplete, playShadowArise, playSystemPing } from "@/lib/sounds";
 
@@ -53,6 +54,8 @@ function ReadingSheetBody({
 }) {
   const store = useMonarchStore();
   const addToast = useToastStore((s) => s.add);
+
+  useModalBackDismiss(true, onClose);
 
   const books = store.books ?? [];
   const activeBook =
@@ -138,9 +141,17 @@ function ReadingSheetBody({
               onClick={() => setShowAddForm((v) => !v)}
               className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition-colors ${
                 showAddForm
-                  ? "bg-[#3b6cf6] text-white"
+                  ? ""
                   : "bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
+              style={
+                showAddForm
+                  ? {
+                      backgroundColor: "var(--sys-accent-2)",
+                      color: "var(--sys-cta-fg, #ffffff)",
+                    }
+                  : undefined
+              }
             >
               <Plus size={13} />
               <span>Add book</span>
@@ -222,7 +233,11 @@ function ReadingSheetBody({
               <button
                 type="submit"
                 disabled={!newTitle.trim()}
-                className="w-full h-10 rounded-xl bg-[#3b6cf6] hover:bg-[#2f5ee5] disabled:opacity-40 text-white text-xs font-semibold transition-colors"
+                className="w-full h-10 rounded-xl disabled:opacity-40 text-xs font-semibold transition-opacity hover:opacity-90"
+                style={{
+                  backgroundColor: "var(--sys-accent-2)",
+                  color: "var(--sys-cta-fg, #ffffff)",
+                }}
               >
                 Save &amp; start tracking
               </button>
@@ -295,7 +310,7 @@ function ReadingSheetBody({
                       key={book.id}
                       className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
                         isActive
-                          ? "bg-[#3b6cf6]/10 border-[#3b6cf6]/40"
+                          ? "bg-[var(--surface-1)] border-[var(--border-accent)]"
                           : "bg-[var(--surface-2)] border-transparent"
                       }`}
                     >
@@ -313,7 +328,7 @@ function ReadingSheetBody({
                         {!isActive && (
                           <button
                             onClick={() => store.setActiveBook(book.id)}
-                            className="h-7 px-2.5 rounded-lg bg-[var(--surface-0)] hover:bg-[#3b6cf6] text-[11px] font-medium text-[var(--text-primary)] transition-colors"
+                            className="h-7 px-2.5 rounded-lg bg-[var(--surface-0)] hover:bg-[var(--surface-3)] text-[11px] font-medium text-[var(--text-primary)] transition-colors"
                           >
                             Switch
                           </button>
@@ -441,7 +456,7 @@ function ActiveBookPanel({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <BookOpen size={14} className="text-[#60a5fa] shrink-0" />
+            <BookOpen size={14} className="shrink-0" style={{ color: "var(--sys-accent)" }} />
             <h4 className="text-sm font-semibold text-[var(--text-primary)] truncate">
               {activeBook.title}
             </h4>
@@ -519,7 +534,11 @@ function ActiveBookPanel({
           </div>
           <button
             type="submit"
-            className="w-full h-8 rounded-lg bg-[#3b6cf6] text-white text-xs font-semibold"
+            className="w-full h-8 rounded-lg text-xs font-semibold"
+            style={{
+              backgroundColor: "var(--sys-accent-2)",
+              color: "var(--sys-cta-fg, #ffffff)",
+            }}
           >
             Save changes
           </button>
@@ -568,7 +587,7 @@ function ActiveBookPanel({
             aria-label="Current page number"
             value={draftPageInput}
             onChange={(e) => setDraftPageInput(e.target.value)}
-            className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] text-center font-mono text-sm font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[#3b6cf6]"
+            className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] text-center font-mono text-sm font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--sys-accent)]"
           />
           <button
             type="button"
@@ -597,7 +616,11 @@ function ActiveBookPanel({
           type="button"
           onClick={handleUpdatePage}
           disabled={draftDelta === 0}
-          className="w-full h-10 rounded-xl bg-[#3b6cf6] hover:bg-[#2f5ee5] disabled:opacity-40 text-white text-xs font-semibold transition-colors"
+          className="w-full h-10 rounded-xl disabled:opacity-40 text-xs font-semibold transition-opacity hover:opacity-90"
+          style={{
+            backgroundColor: "var(--sys-accent-2)",
+            color: "var(--sys-cta-fg, #ffffff)",
+          }}
         >
           Update page
         </button>

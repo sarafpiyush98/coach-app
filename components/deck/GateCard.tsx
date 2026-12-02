@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, ChevronDown, ChevronUp, Shield } from "lucide-react";
+import { Check, Shield } from "lucide-react";
 import { useToastStore } from "@/components/ui/system-toast";
 import {
   ARENAS,
@@ -46,8 +46,7 @@ export function GateCard({
   igrisShieldedThisWeek,
   bellionUnlocked,
   workoutDoneToday,
-  switchOpen: controlledSwitchOpen,
-  onToggleSwitch,
+  switchOpen = false,
   onClear5mFloor,
   onQuickMove,
 }: {
@@ -57,15 +56,11 @@ export function GateCard({
   bellionUnlocked: boolean;
   workoutDoneToday: boolean;
   switchOpen?: boolean;
-  onToggleSwitch?: () => void;
   onClear5mFloor: (coords?: { x?: number; y?: number }) => void;
   onQuickMove: (kind: MovementKind, coords?: { x?: number; y?: number }) => void;
 }) {
   const store = useMonarchStore();
   const addToast = useToastStore((s) => s.add);
-  const [localSwitchOpen, setLocalSwitchOpen] = useState(false);
-  const switchOpen = controlledSwitchOpen ?? localSwitchOpen;
-  const toggleSwitch = onToggleSwitch ?? (() => setLocalSwitchOpen((v) => !v));
 
   const mesocycleBlock = store.mesocycleBlock ?? "block_1";
   const normGateRank = normalizeGateRankInput(store.gateRank as string);
@@ -134,26 +129,19 @@ export function GateCard({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {workoutDoneToday ? (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#22c55e]/15 text-[#4ade80] text-[10px] font-medium">
-              <Check size={10} /> Done
-            </span>
-          ) : today.restDay ? (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--surface-2)] text-[var(--sys-accent)] text-[10px] font-medium">
-              Rest
-            </span>
-          ) : null}
-          <button
-            type="button"
-            onClick={toggleSwitch}
-            className="inline-flex items-center gap-0.5 text-xs font-medium transition-colors"
-            style={{ color: "var(--sys-accent)" }}
-          >
-            <span>Change</span>
-            {switchOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-          </button>
-        </div>
+        {(workoutDoneToday || today.restDay) && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {workoutDoneToday ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#22c55e]/15 text-[#4ade80] text-[10px] font-medium">
+                <Check size={10} /> Done
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--surface-2)] text-[var(--sys-accent)] text-[10px] font-medium">
+                Rest
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="flex items-center justify-between gap-2 min-w-0">

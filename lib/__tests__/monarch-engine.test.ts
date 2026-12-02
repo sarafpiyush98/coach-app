@@ -17,6 +17,9 @@ import {
   applyNov30CleanStart,
   applyShadowStateReset,
   computeDailyQuestStatus,
+  computeDungeonRaidState,
+  computeMinimumEarnedXpFromDays,
+  computeMonarchStatBreakdown,
   computeMonarchStats,
   computeMovementStepEquiv,
   computePenaltyQuestStatus,
@@ -29,6 +32,8 @@ import {
   createEmptyDay,
   DEC1_BBQ_NATION_DATE,
   DEC2_BADMINTON_DATE,
+  decodeStorageEnvelope,
+  encodeStorageEnvelope,
   EPOCH_BASELINE_KG,
   EPOCH_RESET_VERSION,
   EPOCH_START_DATE,
@@ -37,6 +42,7 @@ import {
   getDailyTotals,
   getLastWorkoutEffort,
   getTodayKey,
+  isActiveSessionAliveForDate,
   isRealActivityDay,
   MOVEMENT_PRESETS,
   SHADOW_EXTRACTION_RULES,
@@ -2067,5 +2073,272 @@ describe("Monarch v2.9 Polish Engine", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("Monarch v3.5 Store Integrity, Streaks, Stat Math & Combat Regressions (B-P3-07)", () => {
+  it("keeps Penalty Quest streak bridge alive on day +2 and later without burning Igris Shield", () => {
+    const days: Record<string, DayRecord> = {
+      "2026-12-01": { ...createEmptyDay("2026-12-01"), survivalFloorCleared: true },
+      "2026-12-02": { ...createEmptyDay("2026-12-02"), survivalFloorCleared: true },
+      // 2026-12-03: MISSED
+      "2026-12-04": { ...createEmptyDay("2026-12-04"), penaltyQuestCleared: true },
+      "2026-12-05": { ...createEmptyDay("2026-12-05"), survivalFloorCleared: true },
+      "2026-12-06": { ...createEmptyDay("2026-12-06"), survivalFloorCleared: true },
+    };
+
+    // On Dec 4 (day 0 of clearing penalty)
+    const onPenaltyDay = computeStreakAndCombo(days, new Date(2026, 11, 4, 15, 0, 0));
+    expect(onPenaltyDay.activeStreak).toBe(3);
+    expect(onPenaltyDay.igrisShieldedThisWeek).toBe(false);
+
+    // On Dec 5 (day +1 after penalty)
+    const nextDay = computeStreakAndCombo(days, new Date(2026, 11, 5, 15, 0, 0));
+    expect(nextDay.activeStreak).toBe(4);
+    expect(nextDay.igrisShieldedThisWeek).toBe(false);
+
+    // On Dec 6 (day +2 after penalty)
+    const dayPlus2 = computeStreakAndCombo(days, new Date(2026, 11, 6, 15, 0, 0));
+    expect(dayPlus2.activeStreak).toBe(5);
+    expect(dayPlus2.igrisShieldedThisWeek).toBe(false);
+  });
+
+  it("does not double-count lateNightsSaved + dinnerSkipped for VIT omadSeals", () => {
+    const base = useMonarchStore.getState();
+    const res = computeMonarchStatBreakdown({
+      ...base,
+      lateNightsSaved: 5,
+      statAllocations: {},
+      legacyWorkouts: 0,
+      totalPrs: 0,
+      weightEma: 114.8,
+      books: [],
+      bestActiveStreak: 0,
+      days: {
+        "2026-12-01": { ...createEmptyDay("2026-12-01"), dinnerSkipped: true },
+        "2026-12-02": { ...createEmptyDay("2026-12-02"), dinnerSkipped: true },
+        "2026-12-03": { ...createEmptyDay("2026-12-03"), dinnerSkipped: false },
+      },
+    });
+    const omadSource = res.breakdown.VIT.sources.find((s) => s.label === "OMAD Seals");
+    expect(omadSource?.value).toBe(2);
+    expect(res.totals.VIT).toBe(2);
+  });
+
+  it("computes minimum earnedXp floor matching logged activities", () => {
+    const days: Record<string, DayRecord> = {
+      "2026-12-01": {
+        ...createEmptyDay("2026-12-01"),
+        workouts: [
+          {
+            id: "w1",
+            timeIso: "2026-12-01T10:00:00+05:30",
+            split: "upper_a",
+            arena: "cg_gym",
+            gateRank: "regular",
+            setsCompleted: 15,
+            xpAwarded: 120,
+          },
+        ],
+        survivalFloorCleared: true, // ignored since workouts.length > 0
+        foods: [
+          {
+            id: "f1",
+            timeIso: "2026-12-01T14:00:00+05:30",
+            label: "OMAD",
+            kcal: 1500,
+            proteinG: 150,
+            multiplier: 1,
+          },
+        ],
+        earlySealXpAwarded: true, // +30
+        readingFloorXpAwarded: true, // +20
+        ritualXpAwarded: { water: true, electrolytes: true, creatine: false }, // +10
+      },
+      "2026-12-02": {
+        ...createEmptyDay("2026-12-02"),
+        survivalFloorCleared: true, // +35 since workouts.length === 0
+        samsungSteps: 15500, // +30 + 15 = +45
+        movements: [
+          {
+            id: "m1",
+            timeIso: "2026-12-02T19:00:00+05:30",
+            kind: "badminton_1h",
+            label: "1h Badminton",
+            grantsFlex: true,
+            xpAwarded: 45,
+          },
+        ],
+      },
+    };
+    // Day 1: 120 + 20 + 30 + 20 + 10 = 200
+    // Day 2: 35 + 45 + 30 + 15 = 125
+    // Total: 325
+    expect(computeMinimumEarnedXpFromDays(days)).toBe(325);
+  });
+
+  it("removes a logged workout cleanly via removeWorkoutEntry and clamps earnedXp safely", () => {
+    const prev = useMonarchStore.getState();
+    const dayKey = "2026-12-05";
+    useMonarchStore.setState({
+      ...prev,
+      earnedXp: 200,
+      totalPrs: 2,
+      pendingSyncDates: [],
+      days: {
+        [dayKey]: {
+          ...createEmptyDay(dayKey),
+          survivalFloorCleared: true,
+          workouts: [
+            {
+              id: "wo_keep",
+              timeIso: "2026-12-05T09:00:00+05:30",
+              split: "upper_a",
+              arena: "cg_gym",
+              gateRank: "regular",
+              setsCompleted: 12,
+              xpAwarded: 100,
+              prsHit: 1,
+            },
+            {
+              id: "wo_drop",
+              timeIso: "2026-12-05T18:00:00+05:30",
+              split: "lower_a",
+              arena: "cg_gym",
+              gateRank: "regular",
+              setsCompleted: 12,
+              xpAwarded: 100,
+              prsHit: 1,
+            },
+          ],
+        },
+      },
+    });
+
+    useMonarchStore.getState().removeWorkoutEntry(dayKey, "wo_drop");
+    const afterOne = useMonarchStore.getState();
+    expect(afterOne.days[dayKey]?.workouts).toHaveLength(1);
+    expect(afterOne.days[dayKey]?.workouts[0].id).toBe("wo_keep");
+    expect(afterOne.earnedXp).toBe(100);
+    expect(afterOne.totalPrs).toBe(1);
+    expect(afterOne.pendingSyncDates).toContain(dayKey);
+
+    // Removing the last workout clears survivalFloorCleared so floor XP doesn't linger
+    useMonarchStore.getState().removeWorkoutEntry(dayKey, "wo_keep");
+    const afterTwo = useMonarchStore.getState();
+    expect(afterTwo.days[dayKey]?.workouts).toHaveLength(0);
+    expect(afterTwo.days[dayKey]?.survivalFloorCleared).toBe(false);
+    expect(afterTwo.earnedXp).toBe(0);
+    expect(afterTwo.totalPrs).toBe(0);
+  });
+
+  it("handles storage envelopes, midnight active session survival, Set 1 rep cascade, and 1/day non-step boss dmg cap", () => {
+    // Storage envelope encode/decode + legacy compatibility
+    const encoded = encodeStorageEnvelope('{"earnedXp":500}', 123456);
+    expect(decodeStorageEnvelope(encoded)).toEqual({
+      savedAtMs: 123456,
+      raw: '{"earnedXp":500}',
+    });
+    expect(decodeStorageEnvelope('{"earnedXp":400}')).toEqual({
+      savedAtMs: 0,
+      raw: '{"earnedXp":400}',
+    });
+
+    // Midnight active session survival (<12h with checked sets survives; >=12h or 0 progress expires)
+    const startMs = new Date(2026, 11, 5, 23, 30, 0).getTime();
+    const midnightSession: ActiveWorkoutSession = {
+      date: "2026-12-05",
+      split: "upper_a",
+      arena: "cg_gym",
+      gateRank: "regular",
+      completedSets: { cg_bench: [true, false, false] },
+      benchWeight: 60,
+      benchReps: 8,
+      startedAtMs: startMs,
+      lastSetAtMs: null,
+    };
+    expect(
+      isActiveSessionAliveForDate(midnightSession, "2026-12-06", startMs + 2 * 3600 * 1000)
+    ).toBe(true);
+    expect(
+      isActiveSessionAliveForDate(midnightSession, "2026-12-06", startMs + 13 * 3600 * 1000)
+    ).toBe(false);
+
+    // Set 1 rep cascade updates uncustomized unchecked sets even after Set 1 weight edit
+    const todayKey = getTodayKey();
+    useMonarchStore.setState({
+      activeSession: {
+        date: todayKey,
+        split: "upper_a",
+        arena: "cg_gym",
+        gateRank: "regular",
+        completedSets: { cg_bench: [false, false, false] },
+        setLogs: {
+          cg_bench_heavy: [
+            { weightKg: 60, reps: 8, done: false },
+            { weightKg: 60, reps: 8, done: false },
+            { weightKg: 60, reps: 8, done: false },
+          ],
+        },
+        benchWeight: 60,
+        benchReps: 8,
+        lastSetAtMs: null,
+      },
+    });
+    // Customize Set 3 reps explicitly
+    useMonarchStore.getState().setActiveSetLog("cg_bench_heavy", 2, 3, 60, 6);
+    // Change Set 1 weight (does not block later rep cascade on Set 2)
+    useMonarchStore
+      .getState()
+      .setActiveSetLog("cg_bench_heavy", 0, 3, 65, 8, {
+        exId: "cg_bench",
+        cascadeUnchecked: true,
+      });
+    // Change Set 1 reps from 8 -> 10: Set 2 cascades to 10, Set 3 stays 6!
+    useMonarchStore
+      .getState()
+      .setActiveSetLog("cg_bench_heavy", 0, 3, 65, 10, {
+        exId: "cg_bench",
+        cascadeUnchecked: true,
+      });
+    const logs = useMonarchStore.getState().activeSession?.setLogs?.cg_bench_heavy;
+    expect(logs?.[0].reps).toBe(10);
+    expect(logs?.[1].reps).toBe(10);
+    expect(logs?.[2].reps).toBe(6);
+
+    // Boss damage caps non-step quick-movements to max 1 per day
+    const spamDays: Record<string, DayRecord> = {
+      "2026-12-05": {
+        ...createEmptyDay("2026-12-05"),
+        movements: [
+          {
+            id: "m1",
+            timeIso: "2026-12-05T10:00:00+05:30",
+            kind: "zone2_jog",
+            label: "Jog 1",
+            grantsFlex: true,
+            xpAwarded: 45,
+          },
+          {
+            id: "m2",
+            timeIso: "2026-12-05T11:00:00+05:30",
+            kind: "zone2_jog",
+            label: "Jog 2",
+            grantsFlex: true,
+            xpAwarded: 45,
+          },
+          {
+            id: "m3",
+            timeIso: "2026-12-05T12:00:00+05:30",
+            kind: "badminton_1h", // 3500 > 3000 jog
+            label: "Badminton",
+            grantsFlex: true,
+            xpAwarded: 45,
+          },
+        ],
+      },
+    };
+    const raid = computeDungeonRaidState(spamDays, "2026-12-05");
+    expect(raid.todayDamageDealt).toBe(3500);
   });
 });

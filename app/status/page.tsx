@@ -60,7 +60,20 @@ import {
   parseNativeAppInfo,
 } from "@/lib/native-bridge";
 
+type StatusTab = "status" | "armory" | "system";
+
 const noopSubscribe = () => () => {};
+
+function subscribeHash(onStoreChange: () => void) {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("hashchange", onStoreChange);
+  return () => window.removeEventListener("hashchange", onStoreChange);
+}
+
+function getHashTabSnapshot(): StatusTab | null {
+  if (typeof window === "undefined") return null;
+  return window.location.hash === "#store" ? "armory" : null;
+}
 
 function subscribeNativeOta(onStoreChange: () => void) {
   if (typeof window === "undefined") return () => {};
@@ -115,7 +128,7 @@ function computeShadowGrade(
   if (tierScore >= 20) {
     return {
       grade: "Knight",
-      badgeClass: "bg-[#3b82f6]/18 border-[#3b82f6]/45 text-[#93c5fd]",
+      badgeClass: "bg-[#06b6d4]/18 border-[#06b6d4]/45 text-[#67e8f9]",
     };
   }
   return {
@@ -158,10 +171,114 @@ const FATIGUE_STYLES: Record<FatigueBand, string> = {
   CRITICAL: "text-[#fca5a5]",
 };
 
+function DailyTargetsForm({
+  initialKcal,
+  initialProtein,
+  initialSteps,
+  initialPages,
+  onSave,
+}: {
+  initialKcal: number;
+  initialProtein: number;
+  initialSteps: number;
+  initialPages: number;
+  onSave: (targets: {
+    kcalTarget: number;
+    proteinTargetG: number;
+    stepTarget: number;
+    readingMinPages: number;
+  }) => void;
+}) {
+  const [targetKcal, setTargetKcal] = useState(String(initialKcal || 1800));
+  const [targetProtein, setTargetProtein] = useState(String(initialProtein || 165));
+  const [targetSteps, setTargetSteps] = useState(String(initialSteps || 12000));
+  const [targetPages, setTargetPages] = useState(String(initialPages || 5));
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    onSave({
+      kcalTarget: Number(targetKcal) || 1800,
+      proteinTargetG: Number(targetProtein) || 165,
+      stepTarget: Number(targetSteps) || 12000,
+      readingMinPages: Number(targetPages) || 5,
+    });
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="grid grid-cols-2 gap-2.5">
+      <div>
+        <label className="block text-[10px] text-[var(--text-muted)] mb-1">
+          Calories (min 1450)
+        </label>
+        <input
+          type="number"
+          min={1450}
+          max={3500}
+          value={targetKcal}
+          onChange={(e) => setTargetKcal(e.target.value)}
+          className="w-full px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono tabular-nums text-xs"
+        />
+      </div>
+      <div>
+        <label className="block text-[10px] text-[var(--text-muted)] mb-1">
+          Protein floor (g)
+        </label>
+        <input
+          type="number"
+          min={100}
+          max={260}
+          value={targetProtein}
+          onChange={(e) => setTargetProtein(e.target.value)}
+          className="w-full px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono tabular-nums text-xs"
+        />
+      </div>
+      <div>
+        <label className="block text-[10px] text-[var(--text-muted)] mb-1">
+          Step goal
+        </label>
+        <input
+          type="number"
+          min={4000}
+          max={30000}
+          step={500}
+          value={targetSteps}
+          onChange={(e) => setTargetSteps(e.target.value)}
+          className="w-full px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono tabular-nums text-xs"
+        />
+      </div>
+      <div>
+        <label className="block text-[10px] text-[var(--text-muted)] mb-1">
+          Reading min (pages)
+        </label>
+        <input
+          type="number"
+          min={1}
+          max={100}
+          value={targetPages}
+          onChange={(e) => setTargetPages(e.target.value)}
+          className="w-full px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono tabular-nums text-xs"
+        />
+      </div>
+      <button
+        type="submit"
+        className="col-span-2 h-9 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold text-[var(--text-primary)] transition-colors"
+      >
+        Save daily targets
+      </button>
+    </form>
+  );
+}
+
 export default function HunterStatusPage() {
   const store = useMonarchStore();
   const addToast = useToastStore((s) => s.add);
   const todayKey = useTodayKey();
+
+  const hashTab = useSyncExternalStore(subscribeHash, getHashTabSnapshot, () => null);
+  const [selectedTab, setSelectedTab] = useState<StatusTab | null>(null);
+  const activeTab: StatusTab = selectedTab ?? hashTab ?? "status";
+
+  const [titlesOpen, setTitlesOpen] = useState(false);
   const [importText, setImportText] = useState("");
   const [importOpen, setImportOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -205,10 +322,13 @@ export default function HunterStatusPage() {
     };
   }, [nativeApk]);
 
-  const [targetKcal, setTargetKcal] = useState(String(store.kcalTarget || 1800));
-  const [targetProtein, setTargetProtein] = useState(String(store.proteinTargetG || 165));
-  const [targetSteps, setTargetSteps] = useState(String(store.stepTarget || 12000));
-  const [targetPages, setTargetPages] = useState(String(store.readingMinPages || 5));
+  function handleSelectTab(tab: StatusTab) {
+    haptic("tick");
+    setSelectedTab(tab);
+    if (typeof window !== "undefined" && tab !== "armory" && window.location.hash === "#store") {
+      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    }
+  }
 
   const sheetUrl = store.ledgerSheetId.trim()
     ? `https://docs.google.com/spreadsheets/d/${store.ledgerSheetId.trim()}/edit`
@@ -247,17 +367,16 @@ export default function HunterStatusPage() {
     });
   }
 
-  function handleSaveTargets(e: React.FormEvent) {
-    e.preventDefault();
-    store.setTargets({
-      kcalTarget: Number(targetKcal) || 1800,
-      proteinTargetG: Number(targetProtein) || 165,
-      stepTarget: Number(targetSteps) || 12000,
-      readingMinPages: Number(targetPages) || 5,
-    });
+  function handleSaveTargets(targets: {
+    kcalTarget: number;
+    proteinTargetG: number;
+    stepTarget: number;
+    readingMinPages: number;
+  }) {
+    store.setTargets(targets);
     addToast({
       title: "TARGETS UPDATED",
-      message: `${Math.max(1450, Number(targetKcal) || 1800)} kcal · ${Math.max(100, Number(targetProtein) || 165)}g P`,
+      message: `${Math.max(1450, targets.kcalTarget)} kcal · ${Math.max(100, targets.proteinTargetG)}g P`,
       variant: "success",
     });
   }
@@ -467,12 +586,9 @@ export default function HunterStatusPage() {
     : null;
 
   return (
-    <div className="max-w-lg mx-auto px-4 sm:px-5 pt-6 pb-24 space-y-5">
-      {/* 1. CANON SOLO LEVELING STATUS WINDOW */}
-      <section
-        aria-label="Canon Status Window"
-        className="rounded-2xl system-window hud-corners p-4 space-y-4 min-w-0 max-w-full"
-      >
+    <div className="max-w-lg mx-auto px-4 sm:px-5 pt-6 pb-24 space-y-4">
+      {/* CANON STATUS HEADER */}
+      <header className="rounded-2xl system-window hud-corners p-4 min-w-0 max-w-full">
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <Image
@@ -496,1141 +612,1200 @@ export default function HunterStatusPage() {
           </div>
           <a
             href="#store"
+            onClick={() => handleSelectTab("armory")}
             className="shrink-0 px-2.5 py-1 rounded-full bg-[#f59e0b]/15 border border-[#f59e0b]/45 font-mono tabular-nums text-xs font-bold text-[#fbbf24] inline-flex items-center gap-1 hover:bg-[#f59e0b]/25 transition-colors"
           >
             <Coins size={12} />
             <span>{identity.goldBalance.toLocaleString()} G</span>
           </a>
         </div>
+      </header>
 
-        {/* Canon Jin-Woo Identity Grid */}
-        <div className="grid grid-cols-2 gap-2 p-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[11px]">
-          <div className="min-w-0">
-            <span className="text-[9px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
-              NAME
-            </span>
-            <span className="font-[family-name:var(--font-rajdhani)] text-sm font-bold tracking-wider text-[var(--text-primary)] truncate block">
-              PIYUSH
-            </span>
-          </div>
-          <div className="min-w-0">
-            <span className="text-[9px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
-              LEVEL
-            </span>
-            <span
-              className="font-mono tabular-nums text-xs font-bold truncate block"
-              style={{ color: "var(--sys-accent)" }}
+      {/* 3-TAB SEGMENTED CONTROL (Status | Armory | System) */}
+      <nav
+        aria-label="Status window tabs"
+        className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[var(--surface-1)] border border-[var(--border-subtle)]"
+      >
+        {(
+          [
+            { id: "status", label: "Status" },
+            { id: "armory", label: "Armory" },
+            { id: "system", label: "System" },
+          ] as const
+        ).map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleSelectTab(tab.id)}
+              aria-current={active ? "page" : undefined}
+              className={`h-9 px-2 rounded-xl font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider transition-all min-w-0 truncate border ${
+                active
+                  ? ""
+                  : "text-[var(--text-muted)] hover:text-[var(--text-secondary)] border-transparent"
+              }`}
+              style={
+                active
+                  ? {
+                      backgroundColor: "rgba(var(--sys-rgb), 0.18)",
+                      borderColor: "rgba(var(--sys-rgb), 0.52)",
+                      color: "var(--sys-accent)",
+                    }
+                  : undefined
+              }
             >
-              {lvl.level} ({lvl.rank.title})
-            </span>
-          </div>
-          <div className="min-w-0">
-            <span className="text-[9px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
-              JOB
-            </span>
-            <span className="font-semibold text-[var(--text-primary)] truncate block">
-              {identity.jobClass}
-            </span>
-          </div>
-          <div className="min-w-0">
-            <span className="text-[9px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
-              TITLE
-            </span>
-            <span className="font-semibold text-[#c4b5fd] truncate block">
-              {identity.equippedTitle?.name ?? "None"}
-            </span>
-          </div>
-          <div className="min-w-0">
-            <span className="text-[9px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
-              FATIGUE
-            </span>
-            <span
-              className={`font-mono tabular-nums font-bold truncate block ${FATIGUE_STYLES[identity.fatigueBand]}`}
-            >
-              {identity.fatigueScore}/100 ({identity.fatigueBand})
-            </span>
-          </div>
-          <div className="min-w-0">
-            <span className="text-[9px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
-              GOLD
-            </span>
-            <span className="font-mono tabular-nums font-bold text-[#fbbf24] truncate block">
-              {identity.goldBalance.toLocaleString()} G
-            </span>
-          </div>
-          {identity.nextJobClass && identity.nextJobRequirement && (
-            <div className="col-span-2 pt-1.5 mt-0.5 border-t border-[var(--border-subtle)] text-[10px] text-[var(--text-muted)] truncate">
-              Next Job:{" "}
-              <span className="text-[var(--text-secondary)] font-medium">
-                {identity.nextJobClass}
-              </span>{" "}
-              ({identity.nextJobRequirement})
-            </div>
-          )}
-        </div>
+              {tab.label}
+            </button>
+          );
+        })}
+      </nav>
 
-        {/* XP Ring + 5-Stat Radar */}
-        <div className="flex flex-col sm:flex-row items-center justify-around gap-4">
-          <XPRing
-            level={lvl.level}
-            xpProgress={lvl.xpIntoLevel / Math.max(lvl.currentLevelXp, 1)}
-            rank={lvl.rank.title}
-            size={128}
-          />
-          <RadarChart stats={radarData} size={200} />
-        </div>
-
-        {/* Combo / Streak / Best Trend Tiles */}
-        <div className="grid grid-cols-3 gap-1.5 sm:gap-2 text-center font-mono tabular-nums text-[11px]">
-          <div className="p-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0 overflow-hidden">
-            <div className="text-[9px] text-[var(--text-muted)] truncate">XP MULTIPLIER</div>
-            <div
-              className="text-sm font-bold mt-0.5 truncate"
-              style={{ color: "var(--sys-accent)" }}
-            >
-              {streak.comboMultiplier}x
-            </div>
-          </div>
-          <div className="p-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0 overflow-hidden">
-            <div className="text-[9px] text-[var(--text-muted)] truncate">BEST STREAK</div>
-            <div className="text-sm font-bold text-[#4ade80] mt-0.5 truncate">
-              {bestStreak}d
-            </div>
-          </div>
-          <div className="p-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0 overflow-hidden">
-            <div className="text-[9px] text-[var(--text-muted)] truncate">BEST TREND</div>
-            <div className="text-sm font-bold text-[#c4b5fd] mt-0.5 truncate">
-              {store.bestWeightEma} kg
-            </div>
-          </div>
-        </div>
-
-        {/* 2. INTERACTIVE MULTI-SOURCE STAT BREAKDOWN & POINT ALLOCATION */}
-        <div className="space-y-2.5 min-w-0">
-          <div className="px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 min-w-0">
-            <div className="min-w-0 flex-1">
-              <p className="font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--text-muted)] truncate">
-                STATUS POINT ALLOCATION
-              </p>
-              <p
-                className="font-mono tabular-nums text-xs font-bold mt-0.5 truncate"
-                style={{
-                  color: availablePts > 0 ? "var(--sys-accent)" : "var(--text-secondary)",
-                }}
-              >
-                {availablePts > 0 ? `+${availablePts} PTS AVAILABLE` : "0 PTS AVAILABLE"}
-              </p>
-            </div>
-            {allocatedTotal > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  store.resetStatAllocations();
-                  haptic("tick");
-                  playSystemPing();
-                }}
-                className="shrink-0 h-7 px-2.5 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-white inline-flex items-center gap-1 transition-colors"
-              >
-                <RotateCcw size={11} />
-                <span>Reset</span>
-              </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-5 gap-1 sm:gap-1.5 text-center">
-            {(Object.keys(stats) as Array<keyof PlayerStats>).map((k) => {
-              const allocBonus = Math.max(0, Math.floor(store.statAllocations?.[k] ?? 0));
-              const entry = statBreakdown.breakdown[k];
-              const isSelected = selectedStat === k;
-              const topSource = entry.sources[0];
-              const compactSummary =
-                allocBonus > 0
-                  ? `+${allocBonus} alloc`
-                  : topSource
-                    ? `${formatShortSourceLabel(topSource.label)}+${topSource.value}`
-                    : "0 src";
-
-              return (
-                <div
-                  key={k}
-                  className={`py-1.5 px-1 sm:p-1.5 rounded-xl border flex flex-col items-center gap-1 min-w-0 overflow-hidden transition-all ${
-                    isSelected
-                      ? "bg-[var(--surface-2)]"
-                      : "bg-[var(--surface-0)] border-[var(--border-subtle)]"
-                  }`}
-                  style={
-                    isSelected
-                      ? {
-                          borderColor: "rgba(var(--sys-rgb), 0.65)",
-                          boxShadow: "0 0 12px rgba(var(--sys-rgb), 0.16)",
-                        }
-                      : undefined
-                  }
+      {/* TAB 1: STATUS */}
+      {activeTab === "status" && (
+        <div className="space-y-4">
+          <section
+            aria-label="Canon Status Window"
+            className="rounded-2xl sys-panel p-4 space-y-4 min-w-0 max-w-full"
+          >
+            {/* Canon Jin-Woo Identity Grid */}
+            <div className="grid grid-cols-2 gap-2 p-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[11px]">
+              <div className="min-w-0">
+                <span className="text-[9px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
+                  NAME
+                </span>
+                <span className="font-[family-name:var(--font-rajdhani)] text-sm font-bold tracking-wider text-[var(--text-primary)] truncate block">
+                  PIYUSH
+                </span>
+              </div>
+              <div className="min-w-0">
+                <span className="text-[9px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
+                  LEVEL
+                </span>
+                {!store.hasHydrated ? (
+                  <span
+                    className="inline-block h-4 w-20 rounded bg-[var(--surface-2)] animate-pulse"
+                    aria-label="Loading level"
+                  />
+                ) : (
+                  <span
+                    className="font-mono tabular-nums text-xs font-bold truncate block"
+                    style={{ color: "var(--sys-accent)" }}
+                  >
+                    {lvl.level} ({lvl.rank.title})
+                  </span>
+                )}
+              </div>
+              <div className="min-w-0">
+                <span className="text-[9px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
+                  JOB
+                </span>
+                <span className="font-semibold text-[var(--text-primary)] truncate block">
+                  {identity.jobClass}
+                </span>
+              </div>
+              <div className="min-w-0">
+                <span className="text-[9px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
+                  TITLE
+                </span>
+                <span className="font-semibold text-[#c4b5fd] truncate block">
+                  {identity.equippedTitle?.name ?? "None"}
+                </span>
+              </div>
+              <div className="min-w-0">
+                <span className="text-[9px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
+                  FATIGUE
+                </span>
+                <span
+                  className={`font-mono tabular-nums font-bold truncate block ${FATIGUE_STYLES[identity.fatigueBand]}`}
                 >
+                  {identity.fatigueScore}/100 ({identity.fatigueBand})
+                </span>
+              </div>
+              <div className="min-w-0">
+                <span className="text-[9px] font-mono uppercase tracking-wider text-[var(--text-muted)] block">
+                  GOLD
+                </span>
+                <span className="font-mono tabular-nums font-bold text-[#fbbf24] truncate block">
+                  {identity.goldBalance.toLocaleString()} G
+                </span>
+              </div>
+              {identity.nextJobClass && identity.nextJobRequirement && (
+                <div className="col-span-2 pt-1.5 mt-0.5 border-t border-[var(--border-subtle)] text-[10px] text-[var(--text-muted)] truncate">
+                  Next Job:{" "}
+                  <span className="text-[var(--text-secondary)] font-medium">
+                    {identity.nextJobClass}
+                  </span>{" "}
+                  ({identity.nextJobRequirement})
+                </div>
+              )}
+            </div>
+
+            {/* XP Ring + 5-Stat Radar */}
+            <div className="flex flex-col sm:flex-row items-center justify-around gap-4">
+              <XPRing
+                level={lvl.level}
+                xpProgress={lvl.xpIntoLevel / Math.max(lvl.currentLevelXp, 1)}
+                rank={lvl.rank.title}
+                size={128}
+              />
+              <RadarChart stats={radarData} size={200} />
+            </div>
+
+            {/* Combo / Streak / Best Trend Tiles */}
+            <div className="grid grid-cols-3 gap-1.5 sm:gap-2 text-center font-mono tabular-nums text-[11px]">
+              <div className="p-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0 overflow-hidden">
+                <div className="text-[9px] text-[var(--text-muted)] truncate">XP MULTIPLIER</div>
+                <div
+                  className="text-sm font-bold mt-0.5 truncate"
+                  style={{ color: "var(--sys-accent)" }}
+                >
+                  {streak.comboMultiplier}x
+                </div>
+              </div>
+              <div className="p-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0 overflow-hidden">
+                <div className="text-[9px] text-[var(--text-muted)] truncate">BEST STREAK</div>
+                <div className="text-sm font-bold text-[#4ade80] mt-0.5 truncate">
+                  {bestStreak}d
+                </div>
+              </div>
+              <div className="p-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0 overflow-hidden">
+                <div className="text-[9px] text-[var(--text-muted)] truncate">BEST TREND</div>
+                <div className="text-sm font-bold text-[#c4b5fd] mt-0.5 truncate">
+                  {store.bestWeightEma} kg
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive Multi-Source Stat Breakdown & Point Allocation */}
+            <div className="space-y-2.5 min-w-0">
+              <div className="px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 min-w-0">
+                <div className="min-w-0 flex-1">
+                  <p className="font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--text-muted)] truncate">
+                    STATUS POINT ALLOCATION
+                  </p>
+                  <p
+                    className="font-mono tabular-nums text-xs font-bold mt-0.5 truncate"
+                    style={{
+                      color: availablePts > 0 ? "var(--sys-accent)" : "var(--text-secondary)",
+                    }}
+                  >
+                    {availablePts > 0 ? `+${availablePts} PTS AVAILABLE` : "0 PTS AVAILABLE"}
+                  </p>
+                </div>
+                {allocatedTotal > 0 && (
                   <button
                     type="button"
                     onClick={() => {
-                      haptic("tick");
-                      setSelectedStat((prev) => (prev === k ? null : k));
-                    }}
-                    aria-expanded={isSelected}
-                    aria-label={`Inspect ${k} multi-source breakdown`}
-                    className="w-full flex flex-col items-center gap-0.5 min-w-0 overflow-hidden cursor-pointer"
-                  >
-                    <div className="flex items-center justify-center gap-0.5 w-full min-w-0">
-                      <span
-                        className="font-[family-name:var(--font-rajdhani)] text-[10px] font-bold"
-                        style={{ color: STAT_COLORS[k] }}
-                      >
-                        {k}
-                      </span>
-                      {isSelected ? (
-                        <ChevronUp size={9} className="text-[var(--text-secondary)] shrink-0" />
-                      ) : (
-                        <ChevronDown size={9} className="text-[var(--text-muted)] shrink-0" />
-                      )}
-                    </div>
-                    <div className="font-mono tabular-nums text-xs font-bold leading-none text-[var(--text-primary)]">
-                      {stats[k]}
-                    </div>
-                    <div className="font-mono tabular-nums text-[9px] sm:text-[10px] text-[var(--text-muted)] truncate w-full leading-tight mt-0.5">
-                      {compactSummary}
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={availablePts <= 0}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      store.allocateStatPoint(k);
+                      store.resetStatAllocations();
                       haptic("tick");
                       playSystemPing();
                     }}
-                    aria-label={`Allocate point to ${k}`}
-                    className="w-full min-w-0 h-6 rounded-lg border disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center transition-colors"
-                    style={{
-                      backgroundColor: "rgba(var(--sys-rgb), 0.14)",
-                      borderColor: "rgba(var(--sys-rgb), 0.42)",
-                      color: "var(--sys-accent)",
-                    }}
+                    className="shrink-0 h-7 px-2.5 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-white inline-flex items-center gap-1 transition-colors"
                   >
-                    <Plus size={12} />
+                    <RotateCcw size={11} />
+                    <span>Reset</span>
                   </button>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Expanded Multi-Source Breakdown Drawer */}
-          {selectedStat && activeBreakdown && (
-            <div
-              className="p-3 rounded-xl bg-[var(--surface-0)] border space-y-2"
-              style={{ borderColor: "rgba(var(--sys-rgb), 0.35)" }}
-            >
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-mono tabular-nums font-bold text-[var(--text-primary)]">
-                  <span style={{ color: STAT_COLORS[selectedStat] }}>{selectedStat}</span>{" "}
-                  {activeBreakdown.total}
-                  {activeBreakdown.sources.length > 0 ? " =" : ""}
-                </span>
-                <span className="text-[10px] text-[var(--text-muted)]">
-                  Tap stat cards to compare sources
-                </span>
-              </div>
-              {activeBreakdown.sources.length > 0 ? (
-                <>
-                  <p className="font-mono tabular-nums text-[11px] text-[var(--text-secondary)] leading-relaxed">
-                    {activeBreakdown.sources
-                      .map((s) => `${s.label} +${s.value}`)
-                      .join(" · ")}
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {activeBreakdown.sources.map((src) => (
-                      <span
-                        key={src.label}
-                        className="px-2 py-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--border-subtle)] font-mono tabular-nums text-[10px] text-[var(--text-primary)]"
-                      >
-                        {src.label}:{" "}
-                        <span style={{ color: "var(--sys-accent)" }}>+{src.value}</span>
-                      </span>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <p className="text-[11px] text-[var(--text-muted)]">
-                  No stat sources logged yet for {selectedStat}. Complete workouts, cardio, OMAD seals, or allocate points.
-                </p>
-              )}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* 3. EQUIPPABLE TITLES SELECTOR */}
-      <section aria-label="Equippable Titles" className="rounded-2xl sys-panel p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="sys-eyebrow flex items-center gap-1.5">
-            <Award size={12} /> SYSTEM TITLES
-          </span>
-          <span className="font-mono tabular-nums text-[10px] text-[var(--text-muted)]">
-            {identity.unlockedTitles.length}/{SYSTEM_TITLES.length} UNLOCKED
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {SYSTEM_TITLES.map((title) => {
-            const isUnlocked = identity.unlockedTitleIds.includes(title.id);
-            const isEquipped = identity.equippedTitle.id === title.id;
-            return (
-              <div
-                key={title.id}
-                className={`p-3 rounded-xl border text-xs flex flex-col justify-between gap-2 transition-colors min-w-0 ${
-                  isEquipped
-                    ? "bg-[var(--surface-2)]"
-                    : isUnlocked
-                      ? "bg-[var(--surface-0)] border-[var(--border-subtle)]"
-                      : "bg-[var(--surface-0)] border-[var(--border-subtle)] opacity-65"
-                }`}
-                style={
-                  isEquipped
-                    ? {
-                        borderColor: "rgba(var(--sys-rgb), 0.65)",
-                        boxShadow: "0 0 16px rgba(var(--sys-rgb), 0.14)",
-                      }
-                    : undefined
-                }
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="font-[family-name:var(--font-rajdhani)] font-bold uppercase text-sm text-[var(--text-primary)] truncate">
-                      {title.name}
-                    </span>
-                    <span className="shrink-0 px-1.5 py-0.5 rounded bg-[var(--surface-2)] border border-[var(--border-subtle)] font-mono text-[9px] text-[var(--text-secondary)]">
-                      {title.bonusTag}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
-                    {title.description}
-                  </p>
-                </div>
-
-                {isUnlocked ? (
-                  <button
-                    type="button"
-                    disabled={isEquipped}
-                    onClick={() => {
-                      const res = store.equipTitle(title.id);
-                      if (res.ok) {
-                        haptic("tick");
-                        playSystemPing();
-                        addToast({
-                          title: `TITLE EQUIPPED: ${title.name.toUpperCase()}`,
-                          variant: "success",
-                        });
-                      }
-                    }}
-                    className={`h-7 px-2.5 rounded-lg font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1 transition-colors border ${
-                      isEquipped
-                        ? "bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80]"
-                        : "hover:opacity-90"
-                    }`}
-                    style={
-                      !isEquipped
-                        ? {
-                            backgroundColor: "rgba(var(--sys-rgb), 0.14)",
-                            borderColor: "rgba(var(--sys-rgb), 0.42)",
-                            color: "var(--sys-accent)",
-                          }
-                        : undefined
-                    }
-                  >
-                    {isEquipped ? (
-                      <>
-                        <Check size={11} />
-                        <span>EQUIPPED ✓</span>
-                      </>
-                    ) : (
-                      <span>EQUIP</span>
-                    )}
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-1 text-[10px] font-mono text-[#fbbf24]">
-                    <Lock size={10} className="shrink-0" />
-                    <span className="truncate">{title.requirement}</span>
-                  </div>
                 )}
               </div>
-            );
-          })}
-        </div>
-      </section>
 
-      {/* 4. SHADOW ARMY BARRACKS */}
-      <section aria-label="Shadow Army Barracks" className="rounded-2xl sys-panel p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="sys-eyebrow flex items-center gap-1.5">
-            <Crown size={12} /> SHADOW ARMY BARRACKS
-          </span>
-          <div className="flex items-center gap-2 shrink-0">
-            {shadowExtraction.newlyUnlocked.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  const claimed = store.claimShadowExtractions();
-                  if (claimed.length > 0) {
-                    haptic("seal");
-                    playShadowArise();
-                    addToast({
-                      title: `ARISE · ${claimed.map((c) => c.name.toUpperCase()).join(", ")}`,
-                      variant: "success",
-                    });
-                  }
-                }}
-                className="h-6 px-2 rounded-full bg-[#8b5cf6]/25 border border-[#a855f7]/60 text-[#e9d5ff] font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider"
-              >
-                ARISE (+{shadowExtraction.newlyUnlocked.length})
-              </button>
-            )}
-            <span className="font-mono tabular-nums text-[10px] text-[var(--text-muted)]">
-              {extractedCount}/{shadowCards.length} ACTIVE
-            </span>
-          </div>
-        </div>
+              <div className="grid grid-cols-5 gap-1 sm:gap-1.5 text-center">
+                {(Object.keys(stats) as Array<keyof PlayerStats>).map((k) => {
+                  const allocBonus = Math.max(0, Math.floor(store.statAllocations?.[k] ?? 0));
+                  const entry = statBreakdown.breakdown[k];
+                  const isSelected = selectedStat === k;
+                  const topSource = entry.sources[0];
+                  const compactSummary =
+                    allocBonus > 0
+                      ? `+${allocBonus} alloc`
+                      : topSource
+                        ? `${formatShortSourceLabel(topSource.label)}+${topSource.value}`
+                        : "0 src";
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {shadowCards.map((sh) => {
-            const rule = SHADOW_EXTRACTION_RULES.find((r) => r.id === sh.id);
-            const isExtracted = rule ? extractedShadowSet.has(sh.id) : true;
-            const gradeInfo = computeShadowGrade(
-              sh.id,
-              lvl.level,
-              totalWorkoutsCompleted,
-              bestStreak
-            );
-            const runtimeNote =
-              sh.id === "igris"
-                ? streak.igrisShieldedThisWeek
-                  ? "SHIELD USED"
-                  : "SHIELD READY"
-                : sh.id === "bellion" && bellionActive
-                  ? "2x CRIT ON"
-                  : sh.id === "beru" && store.lowMana
-                    ? "LOW MANA ON"
-                    : sh.id === "tusk" && store.debloatMode
-                      ? "DE-BLOAT ON"
-                      : null;
-
-            const milestoneHint =
-              sh.id === "iron"
-                ? `${totalWorkoutsCompleted}/10 workouts or ${store.weightEma}/110 kg EMA`
-                : sh.id === "greed"
-                  ? `${store.lateNightsSaved ?? 0}/7 OMAD nights saved`
-                  : sh.id === "kaisel"
-                    ? `${cardioSportSessions}/8 cardio or ${Math.round(cumulativeEffectiveSteps / 1000)}k/80k steps`
-                    : sh.id === "vulcan"
-                      ? `${benchHeavyE1rm}/80 kg Bench e1RM`
-                      : sh.id === "bellion"
-                        ? `Lv.${lvl.level}/40 or ${store.weightEma}/<100 kg EMA`
-                        : rule?.reason ?? "";
-
-            return (
-              <div
-                key={sh.id}
-                className={`p-3 rounded-xl border text-xs transition-colors min-w-0 ${
-                  isExtracted
-                    ? "bg-[#8b5cf6]/10 border-[#22c55e]/45 shadow-[0_0_16px_rgba(139,92,246,0.14)]"
-                    : "bg-[var(--surface-0)] border-[var(--border-subtle)] opacity-75"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1.5">
-                  <div className="min-w-0">
-                    <span className="font-[family-name:var(--font-rajdhani)] font-bold uppercase text-sm text-[#c4b5fd] truncate block">
-                      {sh.name}
-                    </span>
-                    <span className="text-[10px] text-[var(--text-muted)] truncate block">
-                      {sh.role}
-                    </span>
-                  </div>
-                  <div className="flex flex-col items-end gap-1 shrink-0">
-                    <span
-                      className={`font-mono tabular-nums text-[9px] px-1.5 py-0.5 rounded border ${
-                        isExtracted
-                          ? "bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80] font-semibold"
-                          : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)]"
+                  return (
+                    <div
+                      key={k}
+                      className={`py-1.5 px-1 sm:p-1.5 rounded-xl border flex flex-col items-center gap-1 min-w-0 overflow-hidden transition-all ${
+                        isSelected
+                          ? "bg-[var(--surface-2)]"
+                          : "bg-[var(--surface-0)] border-[var(--border-subtle)]"
                       }`}
+                      style={
+                        isSelected
+                          ? {
+                              borderColor: "rgba(var(--sys-rgb), 0.65)",
+                              boxShadow: "0 0 12px rgba(var(--sys-rgb), 0.16)",
+                            }
+                          : undefined
+                      }
                     >
-                      {isExtracted ? "EXTRACTED ✓" : "LOCKED"}
-                    </span>
-                    {isExtracted && (
-                      <span
-                        className={`font-[family-name:var(--font-rajdhani)] text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border ${gradeInfo.badgeClass}`}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptic("tick");
+                          setSelectedStat((prev) => (prev === k ? null : k));
+                        }}
+                        aria-expanded={isSelected}
+                        aria-label={`Inspect ${k} multi-source breakdown`}
+                        className="w-full flex flex-col items-center gap-0.5 min-w-0 overflow-hidden cursor-pointer"
                       >
-                        {gradeInfo.grade}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <p className="text-[11px] text-[var(--text-secondary)] mt-1.5 leading-snug">
-                  {sh.trigger}
-                </p>
-                {isExtracted ? (
-                  runtimeNote && (
-                    <p
-                      className="font-mono text-[10px] mt-1"
-                      style={{ color: "var(--sys-accent)" }}
-                    >
-                      Status: {runtimeNote}
-                    </p>
-                  )
-                ) : (
-                  <p className="font-mono tabular-nums text-[10px] text-[#fbbf24] mt-1">
-                    Goal: {milestoneHint}
-                  </p>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </section>
+                        <div className="flex items-center justify-center gap-0.5 w-full min-w-0">
+                          <span
+                            className="font-[family-name:var(--font-rajdhani)] text-[10px] font-bold"
+                            style={{ color: STAT_COLORS[k] }}
+                          >
+                            {k}
+                          </span>
+                          {isSelected ? (
+                            <ChevronUp size={9} className="text-[var(--text-secondary)] shrink-0" />
+                          ) : (
+                            <ChevronDown size={9} className="text-[var(--text-muted)] shrink-0" />
+                          )}
+                        </div>
+                        <div className="font-mono tabular-nums text-xs font-bold leading-none text-[var(--text-primary)]">
+                          {stats[k]}
+                        </div>
+                        <div className="font-mono tabular-nums text-[9px] sm:text-[10px] text-[var(--text-muted)] truncate w-full leading-tight mt-0.5">
+                          {compactSummary}
+                        </div>
+                      </button>
 
-      {/* 5. SYSTEM GOLD STORE (#store) */}
-      <section
-        id="store"
-        aria-label="System Gold Store"
-        className="rounded-2xl system-window hud-corners p-4 space-y-4 scroll-mt-4"
-      >
-        <div className="flex items-center justify-between gap-2 min-w-0">
-          <div className="min-w-0">
-            <span className="sys-eyebrow flex items-center gap-1.5">
-              <ShoppingBag size={12} /> [ ! SYSTEM STORE ]
-            </span>
-            <p className="font-mono tabular-nums text-[10px] text-[var(--text-muted)] mt-0.5 truncate">
-              Earned: {identity.totalGoldEarned.toLocaleString()} G · Spent:{" "}
-              {identity.goldSpent.toLocaleString()} G
-            </p>
-          </div>
-          <div className="shrink-0 px-3 py-1.5 rounded-xl bg-[#f59e0b]/15 border border-[#f59e0b]/50 font-mono tabular-nums text-sm font-bold text-[#fbbf24] inline-flex items-center gap-1.5">
-            <Coins size={14} />
-            <span>{identity.goldBalance.toLocaleString()} G</span>
-          </div>
-        </div>
-
-        {/* Holographic HUD Themes */}
-        <div className="space-y-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.14em] text-[var(--text-secondary)]">
-            <Palette size={12} style={{ color: "var(--sys-accent)" }} />
-            <span>Holographic HUD Themes ({themeItems.length})</span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {themeItems.map((item) => {
-              const themeId = item.themeId!;
-              const isUnlocked = identity.unlockedThemeIds.includes(themeId);
-              const isActive = identity.activeThemeId === themeId;
-              const canAfford = identity.goldBalance >= item.costGold;
-
-              return (
-                <div
-                  key={item.id}
-                  className={`p-3 rounded-xl border flex flex-col justify-between gap-2.5 min-w-0 ${
-                    isActive
-                      ? "bg-[var(--surface-2)]"
-                      : "bg-[var(--surface-0)] border-[var(--border-subtle)]"
-                  }`}
-                  style={
-                    isActive
-                      ? {
-                          borderColor: item.accentHex,
-                          boxShadow: `0 0 18px ${item.accentHex}28`,
-                        }
-                      : undefined
-                  }
-                >
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center justify-between gap-1.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{
-                            backgroundColor: item.accentHex,
-                            boxShadow: `0 0 8px ${item.accentHex}`,
-                          }}
-                        />
-                        <span className="font-[family-name:var(--font-rajdhani)] font-bold uppercase text-sm text-[var(--text-primary)] truncate">
-                          {item.name}
-                        </span>
-                      </div>
-                      <span className="font-mono tabular-nums text-[9px] text-[var(--text-muted)] shrink-0">
-                        {item.costGold === 0 ? "FREE" : `${item.costGold.toLocaleString()} G`}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
-                      {item.description}
-                    </p>
-                  </div>
-
-                  {isActive ? (
-                    <div className="h-8 rounded-lg bg-[#22c55e]/15 border border-[#22c55e]/45 text-[#4ade80] font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1">
-                      <Check size={12} />
-                      <span>EQUIPPED</span>
-                    </div>
-                  ) : isUnlocked ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const res = store.setSystemTheme(themeId);
-                        if (res.ok) {
+                      <button
+                        type="button"
+                        disabled={availablePts <= 0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          store.allocateStatPoint(k);
                           haptic("tick");
                           playSystemPing();
-                          addToast({
-                            title: `THEME APPLIED: ${item.name.toUpperCase()}`,
-                            variant: "success",
-                          });
-                        }
-                      }}
-                      className="h-8 rounded-lg border font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider transition-colors"
-                      style={{
-                        backgroundColor: "rgba(var(--sys-rgb), 0.14)",
-                        borderColor: "rgba(var(--sys-rgb), 0.45)",
-                        color: "var(--sys-accent)",
-                      }}
-                    >
-                      EQUIP
-                    </button>
+                        }}
+                        aria-label={`Allocate point to ${k}`}
+                        className="w-full min-w-0 h-6 rounded-lg border disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center transition-colors"
+                        style={{
+                          backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                          borderColor: "rgba(var(--sys-rgb), 0.42)",
+                          color: "var(--sys-accent)",
+                        }}
+                      >
+                        <Plus size={12} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Expanded Multi-Source Breakdown Drawer */}
+              {selectedStat && activeBreakdown && (
+                <div
+                  className="p-3 rounded-xl bg-[var(--surface-0)] border space-y-2"
+                  style={{ borderColor: "rgba(var(--sys-rgb), 0.35)" }}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-mono tabular-nums font-bold text-[var(--text-primary)]">
+                      <span style={{ color: STAT_COLORS[selectedStat] }}>{selectedStat}</span>{" "}
+                      {activeBreakdown.total}
+                      {activeBreakdown.sources.length > 0 ? " =" : ""}
+                    </span>
+                    <span className="text-[10px] text-[var(--text-muted)]">
+                      Tap stat cards to compare sources
+                    </span>
+                  </div>
+                  {activeBreakdown.sources.length > 0 ? (
+                    <>
+                      <p className="font-mono tabular-nums text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                        {activeBreakdown.sources
+                          .map((s) => `${s.label} +${s.value}`)
+                          .join(" · ")}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {activeBreakdown.sources.map((src) => (
+                          <span
+                            key={src.label}
+                            className="px-2 py-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--border-subtle)] font-mono tabular-nums text-[10px] text-[var(--text-primary)]"
+                          >
+                            {src.label}:{" "}
+                            <span style={{ color: "var(--sys-accent)" }}>+{src.value}</span>
+                          </span>
+                        ))}
+                      </div>
+                    </>
                   ) : (
-                    <button
-                      type="button"
-                      disabled={!canAfford}
-                      onClick={() => {
-                        const res = store.purchaseStoreItem(item.id);
-                        if (res.ok) {
-                          haptic("seal");
-                          playQuestComplete();
-                          addToast({
-                            title: `UNLOCKED: ${item.name.toUpperCase()}`,
-                            message: `${res.goldBalance.toLocaleString()} G remaining`,
-                            variant: "success",
-                          });
-                        } else {
-                          addToast({
-                            title: "INSUFFICIENT GOLD",
-                            message: res.reason,
-                            variant: "warning",
-                          });
-                        }
-                      }}
-                      className={`h-8 rounded-lg border font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider transition-colors ${
-                        canAfford
-                          ? "bg-[#f59e0b]/20 border-[#f59e0b]/60 text-[#fcd34d] hover:bg-[#f59e0b]/30"
-                          : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)] opacity-60 cursor-not-allowed"
-                      }`}
-                    >
-                      UNLOCK {item.costGold.toLocaleString()} G
-                    </button>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      No stat sources logged yet for {selectedStat}. Complete workouts, cardio, OMAD seals, or allocate points.
+                    </p>
                   )}
                 </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Real-Life Sovereign Passes */}
-        <div className="space-y-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.14em] text-[var(--text-secondary)]">
-            <Ticket size={12} className="text-[#fbbf24]" />
-            <span>Real-Life Sovereign Passes ({passItems.length})</span>
-          </div>
-          <div className="space-y-2">
-            {passItems.map((item) => {
-              const canAfford = identity.goldBalance >= item.costGold;
-              const ownedCount = passCounts[item.id] ?? 0;
-              return (
-                <div
-                  key={item.id}
-                  className="p-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-3 min-w-0"
-                >
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="font-[family-name:var(--font-rajdhani)] font-bold uppercase text-sm text-[var(--text-primary)] truncate">
-                        {item.name}
-                      </span>
-                      {ownedCount > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-[#22c55e]/15 border border-[#22c55e]/40 font-mono tabular-nums text-[9px] text-[#4ade80]">
-                          Redeemed x{ownedCount}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
-                      {item.description}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!canAfford}
-                    onClick={() => {
-                      const res = store.purchaseStoreItem(item.id);
-                      if (res.ok) {
-                        haptic("seal");
-                        playQuestComplete();
-                        addToast({
-                          title: `REDEEMED: ${item.name.toUpperCase()}`,
-                          message: `${res.goldBalance.toLocaleString()} G remaining`,
-                          variant: "success",
-                        });
-                      } else {
-                        addToast({
-                          title: "INSUFFICIENT GOLD",
-                          message: res.reason,
-                          variant: "warning",
-                        });
-                      }
-                    }}
-                    className={`shrink-0 h-8 px-3 rounded-lg border font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider whitespace-nowrap transition-colors ${
-                      canAfford
-                        ? "bg-[#f59e0b]/20 border-[#f59e0b]/60 text-[#fcd34d] hover:bg-[#f59e0b]/30"
-                        : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)] opacity-60 cursor-not-allowed"
-                    }`}
-                  >
-                    REDEEM {item.costGold.toLocaleString()} G
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Store Redemption History */}
-        {purchases.length > 0 && (
-          <div className="p-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-1.5">
-            <div className="flex items-center justify-between text-[10px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-              <span className="inline-flex items-center gap-1">
-                <Shield size={10} /> Redemption Log
-              </span>
-              <span className="font-mono tabular-nums">{purchases.length} total</span>
+              )}
             </div>
-            <div className="space-y-1 max-h-36 overflow-y-auto">
-              {[...purchases]
-                .reverse()
-                .slice(0, 6)
-                .map((entry) => (
-                  <div
-                    key={entry.id}
-                    className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
-                  >
-                    <span className="text-[var(--text-secondary)] truncate">
-                      {entry.name}
-                    </span>
-                    <span className="text-[#fbbf24] shrink-0">
-                      -{entry.costGold} G · {entry.purchasedAtIso.slice(0, 10)}
-                    </span>
-                  </div>
-                ))}
-            </div>
-          </div>
-        )}
-      </section>
+          </section>
 
-      {/* 6. EDITABLE DAILY TARGETS */}
-      <section className="rounded-2xl sys-panel p-5 space-y-3">
-        <div className="flex items-center gap-1.5">
-          <Sliders size={14} style={{ color: "var(--sys-accent)" }} />
-          <h2 className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[var(--text-secondary)]">
-            Daily Targets &amp; Floors
-          </h2>
-        </div>
-        <form onSubmit={handleSaveTargets} className="grid grid-cols-2 gap-2.5">
-          <div>
-            <label className="block text-[10px] text-[var(--text-muted)] mb-1">
-              Calories (min 1450)
-            </label>
-            <input
-              type="number"
-              min={1450}
-              max={3500}
-              value={targetKcal}
-              onChange={(e) => setTargetKcal(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono tabular-nums text-xs"
-            />
-          </div>
-          <div>
-            <label className="block text-[10px] text-[var(--text-muted)] mb-1">
-              Protein floor (g)
-            </label>
-            <input
-              type="number"
-              min={100}
-              max={260}
-              value={targetProtein}
-              onChange={(e) => setTargetProtein(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono tabular-nums text-xs"
-            />
-          </div>
-          <div>
-            <label className="block text-[10px] text-[var(--text-muted)] mb-1">
-              Step goal
-            </label>
-            <input
-              type="number"
-              min={4000}
-              max={30000}
-              step={500}
-              value={targetSteps}
-              onChange={(e) => setTargetSteps(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono tabular-nums text-xs"
-            />
-          </div>
-          <div>
-            <label className="block text-[10px] text-[var(--text-muted)] mb-1">
-              Reading min (pages)
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={100}
-              value={targetPages}
-              onChange={(e) => setTargetPages(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono tabular-nums text-xs"
-            />
-          </div>
-          <button
-            type="submit"
-            className="col-span-2 h-9 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold text-[var(--text-primary)] transition-colors"
-          >
-            Save daily targets
-          </button>
-        </form>
-      </section>
-
-      {/* 7. ANDROID APK & OTA STATUS */}
-      <section className="rounded-2xl sys-panel p-5 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2
-            className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] flex items-center gap-1.5"
-            style={{ color: "var(--sys-accent)" }}
-          >
-            <Smartphone size={14} /> ANDROID APK &amp; OTA STATUS
-          </h2>
-          <span
-            className={`font-mono tabular-nums text-[10px] px-2 py-0.5 rounded-full border ${
-              nativeApk
-                ? "bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80]"
-                : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
-            }`}
-          >
-            {nativeApk ? "NATIVE APK" : "WEB PWA"}
-          </span>
-        </div>
-
-        {nativeApk ? (
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
-                <div className="text-[10px] text-[var(--text-muted)] uppercase">
-                  APK Version
+          {/* COMPACT EQUIPPED TITLE BAR + COLLAPSIBLE TITLE DRAWER */}
+          <section aria-label="Equipped Title" className="rounded-2xl sys-panel p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="sys-eyebrow inline-flex items-center gap-1">
+                    <Award size={11} /> EQUIPPED TITLE
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-[var(--surface-2)] border border-[var(--border-subtle)] font-mono text-[9px] text-[var(--text-secondary)]">
+                    {identity.equippedTitle.bonusTag}
+                  </span>
                 </div>
-                <div className="font-mono tabular-nums font-semibold text-[var(--text-primary)] mt-0.5 truncate">
-                  v{nativeInfo?.versionName ?? "3.4.0"} ({nativeInfo?.versionCode ?? 340})
-                </div>
+                <p className="font-[family-name:var(--font-rajdhani)] font-bold uppercase text-sm text-[var(--text-primary)] truncate">
+                  {identity.equippedTitle.name}
+                </p>
               </div>
-              <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
-                <div className="text-[10px] text-[var(--text-muted)] uppercase">
-                  Active Bundle
-                </div>
-                <div
-                  className="font-mono tabular-nums font-semibold mt-0.5 truncate"
-                  style={{ color: "var(--sys-accent)" }}
-                >
-                  {nativeInfo?.activeOtaVersion ?? "Embedded (v3.4.0)"}
-                </div>
-              </div>
-            </div>
-
-            {nativeInfo?.pendingOtaVersion && (
-              <div className="px-3 py-2 rounded-xl bg-[#22c55e]/12 border border-[#22c55e]/45 flex items-center justify-between gap-2 text-xs">
-                <span className="text-[#4ade80] font-semibold">Pending OTA</span>
-                <span className="font-mono tabular-nums text-[var(--text-primary)] truncate">
-                  {nativeInfo.pendingOtaVersion}
-                </span>
-              </div>
-            )}
-
-            {otaStatusNote && (
-              <p className="font-mono text-[11px] text-[var(--text-secondary)]">
-                {otaStatusNote}
-              </p>
-            )}
-
-            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => {
                   haptic("tick");
-                  setOtaStatusNote("Checking for OTA update...");
-                  checkNativeOtaUpdate();
+                  setTitlesOpen((v) => !v);
                 }}
-                className="h-9 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                aria-expanded={titlesOpen}
+                className="shrink-0 h-8 px-2.5 rounded-xl border font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1 transition-colors"
                 style={{
                   backgroundColor: "rgba(var(--sys-rgb), 0.14)",
                   borderColor: "rgba(var(--sys-rgb), 0.42)",
                   color: "var(--sys-accent)",
                 }}
               >
-                <RefreshCw size={13} />
-                <span>Check for Update</span>
-              </button>
-              <button
-                type="button"
-                disabled={!nativeInfo?.pendingOtaVersion}
-                onClick={() => {
-                  haptic("seal");
-                  applyNativeOtaUpdate();
-                }}
-                className="h-9 rounded-xl bg-[#22c55e] hover:bg-[#16a34a] disabled:bg-[var(--surface-2)] disabled:text-[var(--text-muted)] disabled:opacity-50 text-[#051b0e] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
-              >
-                <Download size={13} />
-                <span>Apply &amp; Reload</span>
+                <span>
+                  Change Title ({identity.unlockedTitles.length}/{SYSTEM_TITLES.length})
+                </span>
+                {titlesOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
               </button>
             </div>
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            <div className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
-              <span className="font-mono tabular-nums text-[var(--text-primary)]">
-                Web PWA · OTA Bundle Ready (v3.4.0)
-              </span>
-            </div>
-            <a
-              href="https://github.com/sarafpiyush98/coach-app/releases"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-full h-9 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
-              style={{
-                backgroundColor: "rgba(var(--sys-rgb), 0.14)",
-                borderColor: "rgba(var(--sys-rgb), 0.42)",
-                color: "var(--sys-accent)",
-              }}
-            >
-              <Download size={13} />
-              <span>Download Android APK</span>
-              <ExternalLink size={11} />
-            </a>
-          </div>
-        )}
-      </section>
 
-      {/* 8. S25 ULTRA WEBAPK SHORTCUTS & MODES */}
-      <section className="rounded-2xl sys-panel p-5 space-y-2.5">
-        <h2 className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[#4ade80] flex items-center gap-1.5">
-          <Smartphone size={14} /> S25 Ultra Long-Press Shortcuts
-        </h2>
-        <p className="text-[11px] text-[var(--text-secondary)]">
-          Install as Chrome WebAPK -&gt; long-press icon or launch via Samsung Modes &amp; Routines:
-        </p>
-        <div className="space-y-1.5">
-          {S25_INTENTS.map((item) => (
-            <div
-              key={item.url}
-              className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[11px] min-w-0"
-            >
-              <span className="truncate">{item.label}</span>
-              <code
-                className="font-mono shrink-0"
+            {titlesOpen && (
+              <div className="pt-2 border-t border-[var(--border-subtle)] grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {SYSTEM_TITLES.map((title) => {
+                  const isUnlocked = identity.unlockedTitleIds.includes(title.id);
+                  const isEquipped = identity.equippedTitle.id === title.id;
+                  return (
+                    <div
+                      key={title.id}
+                      className={`p-3 rounded-xl border text-xs flex flex-col justify-between gap-2 transition-colors min-w-0 ${
+                        isEquipped
+                          ? "bg-[var(--surface-2)]"
+                          : isUnlocked
+                            ? "bg-[var(--surface-0)] border-[var(--border-subtle)]"
+                            : "bg-[var(--surface-0)] border-[var(--border-subtle)] opacity-65"
+                      }`}
+                      style={
+                        isEquipped
+                          ? {
+                              borderColor: "rgba(var(--sys-rgb), 0.65)",
+                              boxShadow: "0 0 16px rgba(var(--sys-rgb), 0.14)",
+                            }
+                          : undefined
+                      }
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="font-[family-name:var(--font-rajdhani)] font-bold uppercase text-sm text-[var(--text-primary)] truncate">
+                            {title.name}
+                          </span>
+                          <span className="shrink-0 px-1.5 py-0.5 rounded bg-[var(--surface-2)] border border-[var(--border-subtle)] font-mono text-[9px] text-[var(--text-secondary)]">
+                            {title.bonusTag}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
+                          {title.description}
+                        </p>
+                      </div>
+
+                      {isUnlocked ? (
+                        <button
+                          type="button"
+                          disabled={isEquipped}
+                          onClick={() => {
+                            const res = store.equipTitle(title.id);
+                            if (res.ok) {
+                              haptic("tick");
+                              playSystemPing();
+                              addToast({
+                                title: `TITLE EQUIPPED: ${title.name.toUpperCase()}`,
+                                variant: "success",
+                              });
+                            }
+                          }}
+                          className={`h-7 px-2.5 rounded-lg font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1 transition-colors border ${
+                            isEquipped
+                              ? "bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80]"
+                              : "hover:opacity-90"
+                          }`}
+                          style={
+                            !isEquipped
+                              ? {
+                                  backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                                  borderColor: "rgba(var(--sys-rgb), 0.42)",
+                                  color: "var(--sys-accent)",
+                                }
+                              : undefined
+                          }
+                        >
+                          {isEquipped ? (
+                            <>
+                              <Check size={11} />
+                              <span>EQUIPPED ✓</span>
+                            </>
+                          ) : (
+                            <span>EQUIP</span>
+                          )}
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-1 text-[10px] font-mono text-[#fbbf24]">
+                          <Lock size={10} className="shrink-0" />
+                          <span className="truncate">{title.requirement}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 2: ARMORY (HUD Themes, Shadow Army Barracks, Gold Passes & Store #store) */}
+      {activeTab === "armory" && (
+        <div className="space-y-4">
+          {/* SYSTEM GOLD STORE & HUD THEMES (#store) */}
+          <section
+            id="store"
+            aria-label="System Gold Store"
+            className="rounded-2xl sys-panel p-4 space-y-4 scroll-mt-4"
+          >
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div className="min-w-0">
+                <span className="sys-eyebrow flex items-center gap-1.5">
+                  <ShoppingBag size={12} /> [ ! SYSTEM STORE ]
+                </span>
+                <p className="font-mono tabular-nums text-[10px] text-[var(--text-muted)] mt-0.5 truncate">
+                  Earned: {identity.totalGoldEarned.toLocaleString()} G · Spent:{" "}
+                  {identity.goldSpent.toLocaleString()} G
+                </p>
+              </div>
+              <div className="shrink-0 px-3 py-1.5 rounded-xl bg-[#f59e0b]/15 border border-[#f59e0b]/50 font-mono tabular-nums text-sm font-bold text-[#fbbf24] inline-flex items-center gap-1.5">
+                <Coins size={14} />
+                <span>{identity.goldBalance.toLocaleString()} G</span>
+              </div>
+            </div>
+
+            {/* Holographic HUD Themes (2x2 compact grid) */}
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.14em] text-[var(--text-secondary)]">
+                <Palette size={12} style={{ color: "var(--sys-accent)" }} />
+                <span>System HUD Themes ({themeItems.length})</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {themeItems.map((item) => {
+                  const themeId = item.themeId!;
+                  const isUnlocked = identity.unlockedThemeIds.includes(themeId);
+                  const isActive = identity.activeThemeId === themeId;
+                  const canAfford = identity.goldBalance >= item.costGold;
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`p-2.5 sm:p-3 rounded-xl border flex flex-col justify-between gap-2 min-w-0 ${
+                        isActive
+                          ? "bg-[var(--surface-2)]"
+                          : "bg-[var(--surface-0)] border-[var(--border-subtle)]"
+                      }`}
+                      style={
+                        isActive
+                          ? {
+                              borderColor: item.accentHex,
+                              boxShadow: `0 0 18px ${item.accentHex}28`,
+                            }
+                          : undefined
+                      }
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center justify-between gap-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{
+                                backgroundColor: item.accentHex,
+                                boxShadow: `0 0 8px ${item.accentHex}`,
+                              }}
+                            />
+                            <span className="font-[family-name:var(--font-rajdhani)] font-bold uppercase text-xs sm:text-sm text-[var(--text-primary)] truncate">
+                              {item.name}
+                            </span>
+                          </div>
+                          <span className="font-mono tabular-nums text-[9px] text-[var(--text-muted)] shrink-0">
+                            {item.costGold === 0 ? "FREE" : `${item.costGold.toLocaleString()} G`}
+                          </span>
+                        </div>
+                        <p className="text-[10.5px] sm:text-[11px] text-[var(--text-secondary)] leading-snug line-clamp-2">
+                          {item.description}
+                        </p>
+                      </div>
+
+                      {isActive ? (
+                        <div className="h-8 rounded-lg bg-[#22c55e]/15 border border-[#22c55e]/45 text-[#4ade80] font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1">
+                          <Check size={12} />
+                          <span>EQUIPPED</span>
+                        </div>
+                      ) : isUnlocked ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = store.setSystemTheme(themeId);
+                            if (res.ok) {
+                              haptic("tick");
+                              playSystemPing();
+                              addToast({
+                                title: `THEME APPLIED: ${item.name.toUpperCase()}`,
+                                variant: "success",
+                              });
+                            }
+                          }}
+                          className="h-8 rounded-lg border font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider transition-colors"
+                          style={{
+                            backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                            borderColor: "rgba(var(--sys-rgb), 0.45)",
+                            color: "var(--sys-accent)",
+                          }}
+                        >
+                          EQUIP
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!canAfford}
+                          onClick={() => {
+                            const res = store.purchaseStoreItem(item.id);
+                            if (res.ok) {
+                              haptic("seal");
+                              playQuestComplete();
+                              addToast({
+                                title: `UNLOCKED: ${item.name.toUpperCase()}`,
+                                message: `${res.goldBalance.toLocaleString()} G remaining`,
+                                variant: "success",
+                              });
+                            } else {
+                              addToast({
+                                title: "INSUFFICIENT GOLD",
+                                message: res.reason,
+                                variant: "warning",
+                              });
+                            }
+                          }}
+                          className={`h-8 rounded-lg border font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider transition-colors ${
+                            canAfford
+                              ? "bg-[#f59e0b]/20 border-[#f59e0b]/60 text-[#fcd34d] hover:bg-[#f59e0b]/30"
+                              : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)] opacity-60 cursor-not-allowed"
+                          }`}
+                        >
+                          UNLOCK {item.costGold.toLocaleString()} G
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Real-Life Sovereign Passes */}
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.14em] text-[var(--text-secondary)]">
+                <Ticket size={12} className="text-[#fbbf24]" />
+                <span>Sovereign Gold Passes ({passItems.length})</span>
+              </div>
+              <div className="space-y-2">
+                {passItems.map((item) => {
+                  const canAfford = identity.goldBalance >= item.costGold;
+                  const ownedCount = passCounts[item.id] ?? 0;
+                  return (
+                    <div
+                      key={item.id}
+                      className="p-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-3 min-w-0"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-[family-name:var(--font-rajdhani)] font-bold uppercase text-sm text-[var(--text-primary)] truncate">
+                            {item.name}
+                          </span>
+                          {ownedCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#22c55e]/15 border border-[#22c55e]/40 font-mono tabular-nums text-[9px] text-[#4ade80]">
+                              Redeemed x{ownedCount}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
+                          {item.description}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!canAfford}
+                        onClick={() => {
+                          const res = store.purchaseStoreItem(item.id);
+                          if (res.ok) {
+                            haptic("seal");
+                            playQuestComplete();
+                            const effectNote =
+                              item.id === "pass_guilt_free_feast"
+                                ? `Dinner Out Mode active today · ${res.goldBalance.toLocaleString()} G remaining`
+                                : item.id === "pass_recovery_spa"
+                                  ? `Rest Day activated today · ${res.goldBalance.toLocaleString()} G remaining`
+                                  : `${res.goldBalance.toLocaleString()} G remaining`;
+                            addToast({
+                              title: `REDEEMED: ${item.name.toUpperCase()}`,
+                              message: effectNote,
+                              variant: "success",
+                            });
+                          } else {
+                            addToast({
+                              title: "INSUFFICIENT GOLD",
+                              message: res.reason,
+                              variant: "warning",
+                            });
+                          }
+                        }}
+                        className={`shrink-0 h-8 px-3 rounded-lg border font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider whitespace-nowrap transition-colors ${
+                          canAfford
+                            ? "bg-[#f59e0b]/20 border-[#f59e0b]/60 text-[#fcd34d] hover:bg-[#f59e0b]/30"
+                            : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)] opacity-60 cursor-not-allowed"
+                        }`}
+                      >
+                        REDEEM {item.costGold.toLocaleString()} G
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Store Redemption History (collapsed by default) */}
+            {purchases.length > 0 && (
+              <details className="rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] p-3">
+                <summary className="list-none cursor-pointer flex items-center justify-between text-[10px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                  <span className="inline-flex items-center gap-1">
+                    <Shield size={10} /> Redemption Log
+                  </span>
+                  <span className="font-mono tabular-nums">{purchases.length} total</span>
+                </summary>
+                <div className="mt-2 pt-2 border-t border-[var(--border-subtle)] space-y-1 max-h-36 overflow-y-auto">
+                  {[...purchases]
+                    .reverse()
+                    .slice(0, 6)
+                    .map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
+                      >
+                        <span className="text-[var(--text-secondary)] truncate">
+                          {entry.name}
+                        </span>
+                        <span className="text-[#fbbf24] shrink-0">
+                          -{entry.costGold} G · {entry.purchasedAtIso.slice(0, 10)}
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              </details>
+            )}
+          </section>
+
+          {/* SHADOW ARMY BARRACKS */}
+          <section aria-label="Shadow Army Barracks" className="rounded-2xl sys-panel p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="sys-eyebrow flex items-center gap-1.5">
+                <Crown size={12} /> SHADOW ARMY BARRACKS
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                {shadowExtraction.newlyUnlocked.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const claimed = store.claimShadowExtractions();
+                      if (claimed.length > 0) {
+                        haptic("seal");
+                        playShadowArise();
+                        addToast({
+                          title: `ARISE · ${claimed.map((c) => c.name.toUpperCase()).join(", ")}`,
+                          variant: "success",
+                        });
+                      }
+                    }}
+                    className="h-6 px-2 rounded-full bg-[#8b5cf6]/25 border border-[#a855f7]/60 text-[#e9d5ff] font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider"
+                  >
+                    ARISE (+{shadowExtraction.newlyUnlocked.length})
+                  </button>
+                )}
+                <span className="font-mono tabular-nums text-[10px] text-[var(--text-muted)]">
+                  {extractedCount}/{shadowCards.length} ACTIVE
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {shadowCards.map((sh) => {
+                const rule = SHADOW_EXTRACTION_RULES.find((r) => r.id === sh.id);
+                const isExtracted = rule ? extractedShadowSet.has(sh.id) : true;
+                const gradeInfo = computeShadowGrade(
+                  sh.id,
+                  lvl.level,
+                  totalWorkoutsCompleted,
+                  bestStreak
+                );
+                const runtimeNote =
+                  sh.id === "igris"
+                    ? streak.igrisShieldedThisWeek
+                      ? "SHIELD USED"
+                      : "SHIELD READY"
+                    : sh.id === "bellion" && bellionActive
+                      ? "2x CRIT ON"
+                      : sh.id === "beru" && store.lowMana
+                        ? "LOW MANA ON"
+                        : sh.id === "tusk" && store.debloatMode
+                          ? "DE-BLOAT ON"
+                          : null;
+
+                const milestoneHint =
+                  sh.id === "iron"
+                    ? `${totalWorkoutsCompleted}/10 workouts or ${store.weightEma}/110 kg EMA`
+                    : sh.id === "greed"
+                      ? `${store.lateNightsSaved ?? 0}/7 OMAD nights saved`
+                      : sh.id === "kaisel"
+                        ? `${cardioSportSessions}/8 cardio or ${Math.round(cumulativeEffectiveSteps / 1000)}k/80k steps`
+                        : sh.id === "vulcan"
+                          ? `${benchHeavyE1rm}/80 kg Bench e1RM`
+                          : sh.id === "bellion"
+                            ? `Lv.${lvl.level}/40 or ${store.weightEma}/<100 kg EMA`
+                            : rule?.reason ?? "";
+
+                return (
+                  <div
+                    key={sh.id}
+                    className={`p-3 rounded-xl border text-xs transition-colors min-w-0 ${
+                      isExtracted
+                        ? "bg-[#8b5cf6]/10 border-[#22c55e]/45 shadow-[0_0_16px_rgba(139,92,246,0.14)]"
+                        : "bg-[var(--surface-0)] border-[var(--border-subtle)] opacity-75"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="min-w-0">
+                        <span className="font-[family-name:var(--font-rajdhani)] font-bold uppercase text-sm text-[#c4b5fd] truncate block">
+                          {sh.name}
+                        </span>
+                        <span className="text-[10px] text-[var(--text-muted)] truncate block">
+                          {sh.role}
+                        </span>
+                      </div>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span
+                          className={`font-mono tabular-nums text-[9px] px-1.5 py-0.5 rounded border ${
+                            isExtracted
+                              ? "bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80] font-semibold"
+                              : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)]"
+                          }`}
+                        >
+                          {isExtracted ? "EXTRACTED ✓" : "LOCKED"}
+                        </span>
+                        {isExtracted && (
+                          <span
+                            className={`font-[family-name:var(--font-rajdhani)] text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border ${gradeInfo.badgeClass}`}
+                          >
+                            {gradeInfo.grade}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-[var(--text-secondary)] mt-1.5 leading-snug">
+                      {sh.trigger}
+                    </p>
+                    {isExtracted ? (
+                      runtimeNote && (
+                        <p
+                          className="font-mono text-[10px] mt-1"
+                          style={{ color: "var(--sys-accent)" }}
+                        >
+                          Status: {runtimeNote}
+                        </p>
+                      )
+                    ) : (
+                      <p className="font-mono tabular-nums text-[10px] text-[#fbbf24] mt-1">
+                        Goal: {milestoneHint}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 3: SYSTEM (Daily Targets, APK/OTA, 2-Way Sync & Backup) */}
+      {activeTab === "system" && (
+        <div className="space-y-4">
+          {/* DAILY TARGETS */}
+          <section className="rounded-2xl sys-panel p-5 space-y-3">
+            <div className="flex items-center gap-1.5">
+              <Sliders size={14} style={{ color: "var(--sys-accent)" }} />
+              <h2 className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[var(--text-secondary)]">
+                Daily Targets &amp; Floors
+              </h2>
+            </div>
+            <DailyTargetsForm
+              key={store.hasHydrated ? "hydrated" : "pre"}
+              initialKcal={store.kcalTarget}
+              initialProtein={store.proteinTargetG}
+              initialSteps={store.stepTarget}
+              initialPages={store.readingMinPages}
+              onSave={handleSaveTargets}
+            />
+          </section>
+
+          {/* ANDROID APK & OTA STATUS */}
+          <section className="rounded-2xl sys-panel p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2
+                className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] flex items-center gap-1.5"
                 style={{ color: "var(--sys-accent)" }}
               >
-                {item.url}
-              </code>
+                <Smartphone size={14} /> ANDROID APK &amp; OTA UPDATES
+              </h2>
+              <span
+                className={`font-mono tabular-nums text-[10px] px-2 py-0.5 rounded-full border ${
+                  nativeApk
+                    ? "bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80]"
+                    : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                }`}
+              >
+                {nativeApk ? "NATIVE APK" : "WEB PWA"}
+              </span>
             </div>
-          ))}
-        </div>
-      </section>
 
-      {/* 9. 2-WAY GOOGLE SHEET SPINE + CLOUD BACKUP + AI BRIEF */}
-      <section className="rounded-2xl sys-panel p-5 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[#f59e0b]">
-            MONARCH_LEDGER (2-WAY SYNC &amp; BACKUP)
-          </h2>
-          {sheetUrl && (
-            <a
-              href={sheetUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase shrink-0"
+            {nativeApk ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
+                    <div className="text-[10px] text-[var(--text-muted)] uppercase">
+                      APK Version
+                    </div>
+                    <div className="font-mono tabular-nums font-semibold text-[var(--text-primary)] mt-0.5 truncate">
+                      v{nativeInfo?.versionName ?? "3.5.0"} ({nativeInfo?.versionCode ?? 30500})
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
+                    <div className="text-[10px] text-[var(--text-muted)] uppercase">
+                      Active Bundle
+                    </div>
+                    <div
+                      className="font-mono tabular-nums font-semibold mt-0.5 truncate"
+                      style={{ color: "var(--sys-accent)" }}
+                    >
+                      {nativeInfo?.activeOtaVersion ?? "Embedded (v3.5.0)"}
+                    </div>
+                  </div>
+                </div>
+
+                {nativeInfo?.pendingOtaVersion && (
+                  <div className="px-3 py-2 rounded-xl bg-[#22c55e]/12 border border-[#22c55e]/45 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[#4ade80] font-semibold">Pending OTA</span>
+                    <span className="font-mono tabular-nums text-[var(--text-primary)] truncate">
+                      {nativeInfo.pendingOtaVersion}
+                    </span>
+                  </div>
+                )}
+
+                {otaStatusNote && (
+                  <p className="font-mono text-[11px] text-[var(--text-secondary)]">
+                    {otaStatusNote}
+                  </p>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptic("tick");
+                      setOtaStatusNote("Checking for OTA update...");
+                      checkNativeOtaUpdate();
+                    }}
+                    className="h-9 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                    style={{
+                      backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                      borderColor: "rgba(var(--sys-rgb), 0.42)",
+                      color: "var(--sys-accent)",
+                    }}
+                  >
+                    <RefreshCw size={13} />
+                    <span>Check for Update</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!nativeInfo?.pendingOtaVersion}
+                    onClick={() => {
+                      haptic("seal");
+                      applyNativeOtaUpdate();
+                    }}
+                    className="h-9 rounded-xl bg-[#22c55e] hover:bg-[#16a34a] disabled:bg-[var(--surface-2)] disabled:text-[var(--text-muted)] disabled:opacity-50 text-[#051b0e] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Download size={13} />
+                    <span>Apply &amp; Reload</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <div className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
+                  <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                    Web PWA · OTA Bundle Ready (v3.5.0)
+                  </span>
+                </div>
+                <a
+                  href="https://github.com/sarafpiyush98/coach-app/releases"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full h-9 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                  style={{
+                    backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                    borderColor: "rgba(var(--sys-rgb), 0.42)",
+                    color: "var(--sys-accent)",
+                  }}
+                >
+                  <Download size={13} />
+                  <span>Download Android APK</span>
+                  <ExternalLink size={11} />
+                </a>
+              </div>
+            )}
+          </section>
+
+          {/* 2-WAY GOOGLE SHEET SPINE + CLOUD BACKUP + AI BRIEF */}
+          <section className="rounded-2xl sys-panel p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[#f59e0b]">
+                MONARCH_LEDGER (2-WAY SYNC &amp; BACKUP)
+              </h2>
+              {sheetUrl && (
+                <a
+                  href={sheetUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase shrink-0"
+                  style={{
+                    backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                    borderColor: "rgba(var(--sys-rgb), 0.42)",
+                    color: "var(--sys-accent)",
+                  }}
+                >
+                  OPEN SHEET <ExternalLink size={11} />
+                </a>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                    Apps Script Web App URL
+                  </label>
+                  <span className="font-mono tabular-nums text-[9px] text-[var(--text-muted)]">
+                    {store.pendingSyncDates.length > 0
+                      ? `${store.pendingSyncDates.length} day(s) queued`
+                      : store.lastSyncedAt
+                        ? `Synced ${store.lastSyncedAt.slice(11, 16)}`
+                        : "Offline-first ready"}
+                  </span>
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="url"
+                    placeholder="https://script.google.com/macros/s/.../exec"
+                    value={store.webhookUrl}
+                    onChange={(e) => store.setWebhookUrl(e.target.value)}
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSyncNow}
+                    disabled={syncing}
+                    className="px-3.5 shrink-0 rounded-xl bg-[#22c55e] hover:bg-[#16a34a] font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase text-[#051b0e] inline-flex items-center gap-1 disabled:opacity-50"
+                  >
+                    <RefreshCw size={12} className={syncing ? "animate-spin" : ""} /> Sync Now
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                    Sync Secret Token
+                  </label>
+                  <input
+                    type="password"
+                    placeholder="MONARCH_SYNC_SECRET"
+                    value={store.syncToken ?? ""}
+                    onChange={(e) => store.setSyncToken(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                    Sheet ID (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Google Sheet ID"
+                    value={store.ledgerSheetId}
+                    onChange={(e) => store.setLedgerSheetId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleCopyAiBrief}
+              className="w-full h-9 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
               style={{
                 backgroundColor: "rgba(var(--sys-rgb), 0.14)",
                 borderColor: "rgba(var(--sys-rgb), 0.42)",
                 color: "var(--sys-accent)",
               }}
             >
-              OPEN SHEET <ExternalLink size={11} />
-            </a>
-          )}
-        </div>
+              <Sparkles size={13} /> Copy 14-Day AI Coach Brief
+            </button>
 
-        <div className="p-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[11px] space-y-1 text-[var(--text-secondary)]">
-          <p>
-            <strong className="text-[var(--text-primary)]">1.</strong> Paste{" "}
-            <code style={{ color: "var(--sys-accent)" }}>MONARCH_APPS_SCRIPT.gs</code> (v8) into{" "}
-            <code style={{ color: "var(--sys-accent)" }}>MONARCH_LEDGER</code> -&gt; Deploy Web App.
-          </p>
-          <p>
-            <strong className="text-[var(--text-primary)]">2.</strong> Set Script Property{" "}
-            <code style={{ color: "var(--sys-accent)" }}>MONARCH_SYNC_SECRET</code> and enter the same token below (plus{" "}
-            <code style={{ color: "var(--sys-accent)" }}>?token=...</code> on HC Webhook).
-          </p>
-        </div>
-
-        <div className="space-y-2">
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                Apps Script Web App URL
-              </label>
-              <span className="font-mono tabular-nums text-[9px] text-[var(--text-muted)]">
-                {store.pendingSyncDates.length > 0
-                  ? `${store.pendingSyncDates.length} day(s) queued`
-                  : store.lastSyncedAt
-                    ? `Synced ${store.lastSyncedAt.slice(11, 16)}`
-                    : "Offline-first ready"}
-              </span>
-            </div>
-            <div className="flex gap-1.5">
-              <input
-                type="url"
-                placeholder="https://script.google.com/macros/s/.../exec"
-                value={store.webhookUrl}
-                onChange={(e) => store.setWebhookUrl(e.target.value)}
-                className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs"
-              />
+            {/* Full State Cloud Backup & Restore */}
+            <div className="grid grid-cols-2 gap-2 pt-1">
               <button
                 type="button"
-                onClick={handleSyncNow}
-                disabled={syncing}
-                className="px-3.5 shrink-0 rounded-xl bg-[#22c55e] hover:bg-[#16a34a] font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase text-[#051b0e] inline-flex items-center gap-1 disabled:opacity-50"
+                onClick={handleCloudBackup}
+                disabled={cloudBusy}
+                className="h-9 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                style={{
+                  backgroundColor: "rgba(var(--sys-rgb), 0.12)",
+                  borderColor: "rgba(var(--sys-rgb), 0.35)",
+                  color: "var(--sys-accent)",
+                }}
               >
-                <RefreshCw size={12} className={syncing ? "animate-spin" : ""} /> SYNC
+                <CloudUpload size={14} />
+                <span>Backup to Cloud</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCloudRestore}
+                disabled={cloudBusy}
+                className="h-9 rounded-xl bg-[#8b5cf6]/15 border border-[#8b5cf6]/35 text-[#c4b5fd] text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <CloudDownload size={14} />
+                <span>Restore Cloud Backup</span>
               </button>
             </div>
-          </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="block font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                Sync Secret Token
-              </label>
-              <input
-                type="password"
-                placeholder="MONARCH_SYNC_SECRET"
-                value={store.syncToken ?? ""}
-                onChange={(e) => store.setSyncToken(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs"
-              />
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadBackup}
+                className="flex-1 min-w-0 h-9 px-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1.5"
+              >
+                <Download size={13} className="shrink-0" />
+                <span className="truncate">Export JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyBackup}
+                className="flex-1 min-w-0 h-9 px-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1.5"
+              >
+                <Copy size={13} className="shrink-0" />
+                <span className="truncate">Copy JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportOpen((v) => !v)}
+                className="px-3 h-9 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1 shrink-0"
+              >
+                <Upload size={13} className="shrink-0" />
+                <span>Import JSON</span>
+              </button>
             </div>
-            <div>
-              <label className="block font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                Sheet ID (Optional)
-              </label>
-              <input
-                type="text"
-                placeholder="Google Sheet ID"
-                value={store.ledgerSheetId}
-                onChange={(e) => store.setLedgerSheetId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs"
-              />
+
+            {importOpen && (
+              <div className="space-y-2">
+                <textarea
+                  rows={3}
+                  placeholder="Paste exported Monarch JSON here..."
+                  value={importText}
+                  onChange={(e) => setImportText(e.target.value)}
+                  className="w-full p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-[11px]"
+                />
+                <button
+                  type="button"
+                  onClick={handleImport}
+                  className="w-full h-9 rounded-xl text-xs font-semibold border transition-opacity hover:opacity-90"
+                  style={{
+                    backgroundColor: "var(--sys-accent-2)",
+                    borderColor: "rgba(var(--sys-rgb), 0.55)",
+                    color: "var(--sys-cta-fg, #ffffff)",
+                  }}
+                >
+                  RESTORE STATE
+                </button>
+              </div>
+            )}
+
+            {/* Collapsible Setup Disclosures */}
+            <div className="space-y-2 pt-1">
+              <details className="rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] p-3">
+                <summary className="cursor-pointer font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.14em] text-[var(--text-secondary)]">
+                  Apps Script Setup Guide
+                </summary>
+                <div className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-[11px] space-y-1 text-[var(--text-secondary)]">
+                  <p>
+                    <strong className="text-[var(--text-primary)]">1.</strong> Paste{" "}
+                    <code style={{ color: "var(--sys-accent)" }}>MONARCH_APPS_SCRIPT.gs</code> (v8) into{" "}
+                    <code style={{ color: "var(--sys-accent)" }}>MONARCH_LEDGER</code> -&gt; Deploy Web App.
+                  </p>
+                  <p>
+                    <strong className="text-[var(--text-primary)]">2.</strong> Set Script Property{" "}
+                    <code style={{ color: "var(--sys-accent)" }}>MONARCH_SYNC_SECRET</code> and enter the same token above (plus{" "}
+                    <code style={{ color: "var(--sys-accent)" }}>?token=...</code> on HC Webhook).
+                  </p>
+                </div>
+              </details>
+
+              <details className="rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] p-3">
+                <summary className="cursor-pointer font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.14em] text-[#4ade80]">
+                  S25 Ultra Long-Press Shortcuts
+                </summary>
+                <div className="mt-2 pt-2 border-t border-[var(--border-subtle)] space-y-2">
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    Install as Chrome WebAPK -&gt; long-press icon or launch via Samsung Modes &amp; Routines:
+                  </p>
+                  <div className="space-y-1.5">
+                    {S25_INTENTS.map((item) => (
+                      <div
+                        key={item.url}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[11px] min-w-0"
+                      >
+                        <span className="truncate">{item.label}</span>
+                        <code
+                          className="font-mono shrink-0"
+                          style={{ color: "var(--sys-accent)" }}
+                        >
+                          {item.url}
+                        </code>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </details>
             </div>
-          </div>
+          </section>
         </div>
-
-        <button
-          type="button"
-          onClick={handleCopyAiBrief}
-          className="w-full h-9 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
-          style={{
-            backgroundColor: "rgba(var(--sys-rgb), 0.14)",
-            borderColor: "rgba(var(--sys-rgb), 0.42)",
-            color: "var(--sys-accent)",
-          }}
-        >
-          <Sparkles size={13} /> Copy 14-Day AI Coach Brief
-        </button>
-
-        {/* Full State Cloud Backup & Restore */}
-        <div className="grid grid-cols-2 gap-2 pt-1">
-          <button
-            type="button"
-            onClick={handleCloudBackup}
-            disabled={cloudBusy}
-            className="h-9 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-            style={{
-              backgroundColor: "rgba(var(--sys-rgb), 0.12)",
-              borderColor: "rgba(var(--sys-rgb), 0.35)",
-              color: "var(--sys-accent)",
-            }}
-          >
-            <CloudUpload size={14} />
-            <span>Cloud Backup</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleCloudRestore}
-            disabled={cloudBusy}
-            className="h-9 rounded-xl bg-[#8b5cf6]/15 border border-[#8b5cf6]/35 text-[#c4b5fd] text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-          >
-            <CloudDownload size={14} />
-            <span>Cloud Restore</span>
-          </button>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={handleDownloadBackup}
-            className="flex-1 min-w-0 h-9 px-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1.5"
-          >
-            <Download size={13} className="shrink-0" />
-            <span className="truncate">Download JSON</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleCopyBackup}
-            className="flex-1 min-w-0 h-9 px-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1.5"
-          >
-            <Copy size={13} className="shrink-0" />
-            <span className="truncate">Copy JSON</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setImportOpen((v) => !v)}
-            className="px-3 h-9 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1 shrink-0"
-          >
-            <Upload size={13} className="shrink-0" />
-            <span>Import</span>
-          </button>
-        </div>
-
-        {importOpen && (
-          <div className="space-y-2">
-            <textarea
-              rows={3}
-              placeholder="Paste exported Monarch JSON here..."
-              value={importText}
-              onChange={(e) => setImportText(e.target.value)}
-              className="w-full p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-[11px]"
-            />
-            <button
-              type="button"
-              onClick={handleImport}
-              className="w-full h-9 rounded-xl text-white text-xs font-semibold border"
-              style={{
-                backgroundColor: "rgba(var(--sys-accent-2-rgb), 0.9)",
-                borderColor: "rgba(var(--sys-rgb), 0.5)",
-              }}
-            >
-              RESTORE STATE
-            </button>
-          </div>
-        )}
-      </section>
+      )}
     </div>
   );
 }

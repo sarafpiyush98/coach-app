@@ -11,7 +11,6 @@ import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -20,10 +19,14 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.FileInputStream
@@ -32,6 +35,9 @@ import java.io.InputStream
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+
+    @Volatile
+    private var openModalCount: Int = 0
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
@@ -46,12 +52,16 @@ class MainActivity : AppCompatActivity() {
         requestNotificationPermissionIfNeeded()
 
         val bgColor = Color.parseColor("#04070F")
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+        insetsController.isAppearanceLightStatusBars = false
+        insetsController.isAppearanceLightNavigationBars = false
         window.decorView.setBackgroundColor(bgColor)
 
         webView = WebView(this).apply {
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
             )
             setBackgroundColor(bgColor)
             overScrollMode = WebView.OVER_SCROLL_NEVER
@@ -72,12 +82,30 @@ class MainActivity : AppCompatActivity() {
         webView.webChromeClient = WebChromeClient()
         webView.webViewClient = MonarchWebViewClient()
 
-        setContentView(webView)
+        val rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(bgColor)
+            addView(webView)
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
+            val bars = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        setContentView(rootContainer)
+        ViewCompat.requestApplyInsets(rootContainer)
 
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
+                    if (openModalCount > 0) {
+                        dispatchJsEvent("monarch:back", JSONObject())
+                        return
+                    }
                     if (webView.canGoBack()) {
                         webView.goBack()
                     } else {
@@ -183,6 +211,11 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun cancelRestNotification() {
             RestTimerReceiver.cancel(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun setOpenModalCount(count: Int) {
+            openModalCount = count.coerceAtLeast(0)
         }
 
         @JavascriptInterface

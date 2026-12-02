@@ -303,9 +303,16 @@ export function computeDungeonRaidState(
     for (const wo of rec.workouts ?? []) {
       dayDmg += computeWorkoutBossDamage(wo, armorBroken).damage;
     }
+    let maxNonStepMoveDmg = 0;
     for (const mv of rec.movements ?? []) {
-      dayDmg += computeMovementBossDamage(mv.kind);
+      const dmg = computeMovementBossDamage(mv.kind);
+      if (mv.kind === "steps_10k" || mv.kind === "steps_15k") {
+        dayDmg += dmg;
+      } else if (dmg > maxNonStepMoveDmg) {
+        maxNonStepMoveDmg = dmg;
+      }
     }
+    dayDmg += maxNonStepMoveDmg;
     if (rec.dinnerSkipped) {
       dayDmg += 2000;
     }

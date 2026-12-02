@@ -139,6 +139,10 @@ export interface ExerciseSpec {
   swap: ExerciseSwap;
 }
 
+export function resolveExerciseProgressKey(ex: ExerciseSpec, isSwapped: boolean): string {
+  return isSwapped ? `swap_${ex.id}` : (ex.progressKey ?? ex.id);
+}
+
 export interface ArenaInfo {
   id: ArenaId;
   label: string;

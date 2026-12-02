@@ -7,7 +7,6 @@ import { motion } from "framer-motion";
 import { ChevronDown, ChevronRight, Scale, X } from "lucide-react";
 import { DailyQuestModal, PenaltyQuestCard } from "@/components/daily-quest-modal";
 import { ActiveBossCard } from "@/components/deck/ActiveBossCard";
-import { ActiveResumeBanner } from "@/components/deck/ActiveResumeBanner";
 import { DeckModals } from "@/components/deck/DeckModals";
 import { FuelCard } from "@/components/deck/FuelCard";
 import { formatSplitTitle, GateCard } from "@/components/deck/GateCard";
@@ -42,6 +41,7 @@ import {
   getPrescribedWorkout,
   getTodayWeekdayKey,
   normalizeGateRankInput,
+  resolveExerciseProgressKey,
   type ContextId,
 } from "@/lib/monarch-catalog";
 import {
@@ -64,6 +64,8 @@ import {
   getDailyReadingPages,
   getDailyTotals,
   getLastWorkoutEffort,
+  getTodayKey,
+  isActiveSessionAliveForDate,
   isBellionUnlocked,
   levelFromMonarchXp,
   MOVEMENT_PRESETS,
@@ -81,10 +83,18 @@ import {
   playSystemPing,
 } from "@/lib/sounds";
 import { useTodayKey } from "@/lib/use-today-key";
-import { DEFAULT_EMA_ALPHA, recomputeWeightTrend } from "@/lib/weight-engine";
+import { DEFAULT_EMA_ALPHA, recomputeWeightTrend, shiftDateKey } from "@/lib/weight-engine";
 
 function nowEpochMs(): number {
   return Date.now();
+}
+
+function dateKeyToLocalNoon(dateKey: string): Date {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  if (y && m && d) {
+    return new Date(y, m - 1, d, 12, 0, 0);
+  }
+  return new Date();
 }
 
 export default function CommandDeckPage() {
@@ -95,6 +105,9 @@ export default function CommandDeckPage() {
   const hasHydrated = useMonarchStore((s) => s.hasHydrated);
   const webhookUrl = useMonarchStore((s) => s.webhookUrl);
   const syncWithLedger = useMonarchStore((s) => s.syncWithLedger);
+  const systemModalOpen = useSystemFxStore((s) =>
+    Boolean(s.gateClearedModal || s.levelUpModal || s.ariseModal)
+  );
   const maybeAutoDetectContext = useMonarchStore((s) => s.maybeAutoDetectContext);
   const setContext = useMonarchStore((s) => s.setContext);
   const clearSurvivalFloor = useMonarchStore((s) => s.clearSurvivalFloor);
@@ -122,17 +135,24 @@ export default function CommandDeckPage() {
   const autoClaimedSweepDayRef = useRef<string | null>(null);
 
   const todayKey = useTodayKey();
+  const refDate = useMemo(() => dateKeyToLocalNoon(todayKey), [todayKey]);
   const today = store.days[todayKey] ?? createEmptyDay(todayKey);
   const totals = getDailyTotals(today, store.kcalTarget, store.proteinTargetG);
-  const weekly = useMemo(() => computeWeeklyTraining(store.days), [store.days]);
-  const weeklyAvgKcal = useMemo(() => computeWeeklyAvgKcal(store.days), [store.days]);
+  const weekly = useMemo(
+    () => computeWeeklyTraining(store.days, refDate),
+    [store.days, refDate]
+  );
+  const weeklyAvgKcal = useMemo(
+    () => computeWeeklyAvgKcal(store.days, refDate),
+    [store.days, refDate]
+  );
   const calorieBank = useMemo(
-    () => computeWeeklyCalorieBank(store.days, store.kcalTarget),
-    [store.days, store.kcalTarget]
+    () => computeWeeklyCalorieBank(store.days, store.kcalTarget, refDate),
+    [store.days, store.kcalTarget, refDate]
   );
   const deload = useMemo(
-    () => computeDeloadAdvisory(store.days, store.lastDeloadDate),
-    [store.days, store.lastDeloadDate]
+    () => computeDeloadAdvisory(store.days, store.lastDeloadDate, refDate),
+    [store.days, store.lastDeloadDate, refDate]
   );
   const weightTrend = useMemo(
     () =>
@@ -145,19 +165,27 @@ export default function CommandDeckPage() {
       ),
     [store.days, store.rawWeight, todayKey]
   );
-  const directive = getAmbientShadow(store);
-  const penaltyStatus = useMemo(() => computePenaltyQuestStatus(store.days), [store.days]);
-  const weeklyDebrief = useMemo(
-    () =>
-      computeWeeklyDebrief({
+  const directive = getAmbientShadow(store, refDate);
+  const penaltyStatus = useMemo(
+    () => computePenaltyQuestStatus(store.days, refDate),
+    [store.days, refDate]
+  );
+  const weeklyDebrief = useMemo(() => {
+    const debriefDate = todayKey === getTodayKey() ? new Date() : refDate;
+    return computeWeeklyDebrief(
+      {
         days: store.days,
         rawWeight: store.rawWeight,
         weightEma: store.weightEma,
         lastDebriefWeekKey: store.lastDebriefWeekKey,
-      }),
-    [store.days, store.rawWeight, store.weightEma, store.lastDebriefWeekKey]
+      },
+      debriefDate
+    );
+  }, [store.days, store.rawWeight, store.weightEma, store.lastDebriefWeekKey, todayKey, refDate]);
+  const streakSummary = useMemo(
+    () => computeStreakAndCombo(store.days, refDate),
+    [store.days, refDate]
   );
-  const streakSummary = useMemo(() => computeStreakAndCombo(store.days), [store.days]);
   const bellionUnlocked = useMemo(
     () =>
       isBellionUnlocked({
@@ -173,22 +201,25 @@ export default function CommandDeckPage() {
   );
   const identity = useMemo(
     () =>
-      computePlayerIdentity({
-        legacyXp: store.legacyXp,
-        earnedXp: store.earnedXp,
-        days: store.days,
-        legacyWorkouts: store.legacyWorkouts,
-        extractedShadowIds: store.extractedShadowIds,
-        lowMana: store.lowMana,
-        totalPrs: store.totalPrs,
-        goldSpent: store.goldSpent,
-        benchBest: store.benchBest,
-        exerciseLogs: store.exerciseLogs,
-        bestActiveStreak: store.bestActiveStreak,
-        equippedTitleId: store.equippedTitleId,
-        unlockedThemeIds: store.unlockedThemeIds,
-        activeThemeId: store.activeThemeId,
-      }),
+      computePlayerIdentity(
+        {
+          legacyXp: store.legacyXp,
+          earnedXp: store.earnedXp,
+          days: store.days,
+          legacyWorkouts: store.legacyWorkouts,
+          extractedShadowIds: store.extractedShadowIds,
+          lowMana: store.lowMana,
+          totalPrs: store.totalPrs,
+          goldSpent: store.goldSpent,
+          benchBest: store.benchBest,
+          exerciseLogs: store.exerciseLogs,
+          bestActiveStreak: store.bestActiveStreak,
+          equippedTitleId: store.equippedTitleId,
+          unlockedThemeIds: store.unlockedThemeIds,
+          activeThemeId: store.activeThemeId,
+        },
+        refDate
+      ),
     [
       store.legacyXp,
       store.earnedXp,
@@ -204,6 +235,7 @@ export default function CommandDeckPage() {
       store.equippedTitleId,
       store.unlockedThemeIds,
       store.activeThemeId,
+      refDate,
     ]
   );
   const raid = useMemo(
@@ -221,15 +253,15 @@ export default function CommandDeckPage() {
   const readingMin = store.readingMinPages || 5;
   const readingDone = todayPages >= readingMin;
   const readingStreak = useMemo(
-    () => computeReadingStreak(store.days, readingMin),
-    [store.days, readingMin]
+    () => computeReadingStreak(store.days, readingMin, refDate),
+    [store.days, readingMin, refDate]
   );
   const dailyQuest = useMemo(
     () => computeDailyQuestStatus(today, totals, readingMin, store.stepTarget || 12000),
     [today, totals, readingMin, store.stepTarget]
   );
 
-  const todayWeekday = getTodayWeekdayKey();
+  const todayWeekday = getTodayWeekdayKey(refDate);
   const weeklyPlan = store.weeklyMealPlan ?? DEFAULT_WEEKLY_MEAL_PLAN;
   const todayPlan = weeklyPlan[todayWeekday];
   const dinnerOutMode = Boolean(
@@ -239,7 +271,7 @@ export default function CommandDeckPage() {
   const mesocycleBlock = store.mesocycleBlock ?? "block_1";
   const activeResumeProgress = useMemo(() => {
     const sess = store.activeSession;
-    if (!sess || sess.date !== todayKey) return null;
+    if (!sess || !isActiveSessionAliveForDate(sess, todayKey)) return null;
     const exercises = getPrescribedWorkout(sess.arena, sess.split, sess.gateRank, mesocycleBlock);
     const extraSetsByEx = sess.extraSetsByEx ?? {};
     const bonusList = sess.bonusExercises ?? [];
@@ -258,9 +290,16 @@ export default function CommandDeckPage() {
     return { checkedSets, totalSets };
   }, [store.activeSession, store.swappedExercises, mesocycleBlock, todayKey]);
 
+  const yesterdayRec = store.days[shiftDateKey(todayKey, -1)];
+  const isOvernightFasting =
+    !today.dinnerSkipped &&
+    today.foods.length === 0 &&
+    Boolean(yesterdayRec?.dinnerSkipped);
+
   // Lightweight 60s clock for OMAD fasting duration & afternoon nudge
   const needsMinuteClock =
     (today.dinnerSkipped && !dinnerOutMode) ||
+    isOvernightFasting ||
     (store.context === "cg_home" &&
       !today.workouts.length &&
       !today.movements.length &&
@@ -271,9 +310,9 @@ export default function CommandDeckPage() {
     return () => clearInterval(id);
   }, [needsMinuteClock]);
 
-  // Auto-pop [ ! QUEST INFO ] once per day after hydration (unless launched via shortcut)
+  // Auto-pop [ ! QUEST INFO ] once per day after hydration (unless launched via shortcut or system modal open)
   useEffect(() => {
-    if (!hasHydrated || typeof window === "undefined") return;
+    if (!hasHydrated || systemModalOpen || typeof window === "undefined") return;
     if (autoOpenedQuestDayRef.current === todayKey) return;
     const params = new URLSearchParams(window.location.search);
     if (params.get("quick") || params.get("sheet")) return;
@@ -289,11 +328,13 @@ export default function CommandDeckPage() {
       });
       return () => cancelAnimationFrame(raf);
     }
-  }, [hasHydrated, todayKey, dailyQuest.allDone]);
+  }, [hasHydrated, systemModalOpen, todayKey, dailyQuest.allDone]);
 
-  // Award +50 XP Daily Sweep Bonus when all 5 Daily Quests hit 5/5
+  // Award +50 XP Daily Sweep Bonus when all 5 Daily Quests hit 5/5 (defer while system modal open)
   useEffect(() => {
-    if (!hasHydrated || !dailyQuest.allDone || today.dailyQuestSweepXpAwarded) return;
+    if (!hasHydrated || systemModalOpen || !dailyQuest.allDone || today.dailyQuestSweepXpAwarded) {
+      return;
+    }
     if (autoClaimedSweepDayRef.current === todayKey) return;
     autoClaimedSweepDayRef.current = todayKey;
 
@@ -309,12 +350,43 @@ export default function CommandDeckPage() {
     return () => cancelAnimationFrame(raf);
   }, [
     hasHydrated,
+    systemModalOpen,
     todayKey,
     dailyQuest.allDone,
     today.dailyQuestSweepXpAwarded,
     claimDailyQuestSweep,
     spawnFloat,
   ]);
+
+  // Fresh-APK cloud snapshot auto-restore once per browser session when local store is empty
+  useEffect(() => {
+    if (!hasHydrated || !webhookUrl.trim() || typeof window === "undefined") return;
+    try {
+      if (window.sessionStorage.getItem("monarch-auto-restore-checked")) return;
+      window.sessionStorage.setItem("monarch-auto-restore-checked", "1");
+    } catch {
+      // ignore sessionStorage errors
+    }
+    const snap = useMonarchStore.getState();
+    const totalWorkouts = Object.values(snap.days ?? {}).reduce(
+      (sum, d) => sum + (d?.workouts?.length ?? 0),
+      0
+    );
+    if (snap.legacyXp === 0 && snap.earnedXp <= 60 && totalWorkouts === 0) {
+      snap
+        .restoreSnapshotFromLedger()
+        .then((res) => {
+          if (res.ok) {
+            addToast({
+              title: "CLOUD BACKUP RESTORED",
+              message: res.message,
+              variant: "success",
+            });
+          }
+        })
+        .catch(() => {});
+    }
+  }, [hasHydrated, webhookUrl, addToast]);
 
   useEffect(() => {
     if (!hasHydrated) return;
@@ -625,7 +697,11 @@ export default function CommandDeckPage() {
   const fastingAnchorIso =
     today.dinnerSkipped && !dinnerOutMode
       ? today.omadSealedAtIso ?? today.foods[today.foods.length - 1]?.timeIso ?? null
-      : null;
+      : isOvernightFasting
+        ? yesterdayRec?.omadSealedAtIso ??
+          yesterdayRec?.foods?.[yesterdayRec.foods.length - 1]?.timeIso ??
+          null
+        : null;
   const fastingMinutes = fastingAnchorIso
     ? Math.max(0, Math.floor((nowMs - new Date(fastingAnchorIso).getTime()) / 60_000))
     : null;
@@ -645,9 +721,7 @@ export default function CommandDeckPage() {
       const repsStr = isSwapped ? ex.swap.reps : ex.reps;
       const repsMatch = repsStr.match(/\d+/);
       const repCount = repsMatch ? parseInt(repsMatch[0], 10) : 8;
-      const progKey = isSwapped
-        ? `${ex.progressKey ?? ex.id}_swap`
-        : (ex.progressKey ?? ex.id);
+      const progKey = resolveExerciseProgressKey(ex, isSwapped);
       const loggedW = store.exerciseLogs?.[progKey]?.lastWeightKg;
       const defaultW = isSwapped ? (ex.swap.defaultWeightKg ?? 0) : (ex.defaultWeightKg ?? 0);
       const bw = isSwapped ? ex.swap.bodyweightOnly : ex.bodyweightOnly;
@@ -718,7 +792,7 @@ export default function CommandDeckPage() {
               <span
                 className={`w-2 h-2 rounded-full transition-colors ${
                   syncingLedger
-                    ? "bg-[#60a5fa] animate-pulse"
+                    ? "bg-[var(--sys-accent)] animate-pulse"
                     : hasPendingSync
                       ? "bg-[#f59e0b] shadow-[0_0_6px_rgba(245,158,11,0.65)]"
                       : "bg-[#22c55e] shadow-[0_0_6px_rgba(34,197,94,0.55)]"
@@ -747,6 +821,36 @@ export default function CommandDeckPage() {
         </header>
 
         {/* Row 2: Dedicated Solo Leveling Player Level Strip */}
+        {!hasHydrated ? (
+          <div
+            className="sys-panel rounded-xl px-3 py-2.5 space-y-2 animate-pulse"
+            aria-label="Loading hunter status"
+          >
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                <span
+                  className="font-[family-name:var(--font-rajdhani)] text-base font-bold leading-none shrink-0"
+                  style={{ color: "var(--sys-accent)" }}
+                >
+                  LV. --
+                </span>
+                <span className="h-4 w-16 rounded bg-[var(--surface-2)]" />
+                <span className="h-3.5 w-24 rounded bg-[var(--surface-2)]" />
+              </div>
+              <div className="shrink-0 flex items-center gap-1.5">
+                <span className="h-5 w-14 rounded-full bg-[var(--surface-2)]" />
+                <span className="h-5 w-20 rounded-full bg-[var(--surface-2)]" />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <div className="h-1.5 w-full rounded-full bg-[var(--surface-2)]" />
+              <div className="flex items-center justify-between gap-2">
+                <span className="h-2.5 w-24 rounded bg-[var(--surface-2)]" />
+                <span className="h-2.5 w-20 rounded bg-[var(--surface-2)]" />
+              </div>
+            </div>
+          </div>
+        ) : (
         <div className="sys-panel rounded-xl px-3 py-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2 min-w-0">
             <Link
@@ -811,6 +915,7 @@ export default function CommandDeckPage() {
             </div>
           </Link>
         </div>
+        )}
 
         {/* Compact [ ! DAILY QUEST · X/5 ] Trigger Strip */}
         <motion.button
@@ -883,7 +988,6 @@ export default function CommandDeckPage() {
         bellionUnlocked={bellionUnlocked}
         workoutDoneToday={workoutDoneToday}
         switchOpen={changeSplitOpen}
-        onToggleSwitch={() => setChangeSplitOpen((v) => !v)}
         onClear5mFloor={handleClear5mFloor}
         onQuickMove={handleQuickMove}
       />
@@ -892,7 +996,6 @@ export default function CommandDeckPage() {
       {((penaltyStatus.active && !penaltyStatus.clearedToday) ||
         weeklyDebrief.shouldPromptBanner ||
         store.coachBanner.trim() ||
-        activeResumeProgress ||
         sleepLowAlert ||
         fatigueGuardAlert ||
         wfhStasisAlert ||
@@ -906,9 +1009,18 @@ export default function CommandDeckPage() {
             />
           )}
           {weeklyDebrief.shouldPromptBanner && (
-            <div className="rounded-2xl px-4 py-3 bg-[#3b6cf6]/12 border border-[#3b6cf6]/45 flex items-center justify-between gap-2.5">
+            <div
+              className="rounded-2xl px-4 py-3 border flex items-center justify-between gap-2.5"
+              style={{
+                backgroundColor: "rgba(var(--sys-rgb), 0.1)",
+                borderColor: "rgba(var(--sys-rgb), 0.42)",
+              }}
+            >
               <div className="min-w-0">
-                <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider text-[#93c5fd] truncate">
+                <p
+                  className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider truncate"
+                  style={{ color: "var(--sys-accent)" }}
+                >
                   SOVEREIGN WEEKLY DEBRIEF READY
                 </p>
                 <p className="text-[11px] text-[var(--text-secondary)] truncate">
@@ -922,7 +1034,12 @@ export default function CommandDeckPage() {
                     playSystemPing();
                     setWeeklyDebriefOpen(true);
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-[#3b6cf6] hover:bg-[#2a5be6] text-white text-xs font-semibold transition-colors"
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold border transition-opacity hover:opacity-90"
+                  style={{
+                    backgroundColor: "var(--sys-accent-2)",
+                    borderColor: "rgba(var(--sys-rgb), 0.55)",
+                    color: "var(--sys-cta-fg, #ffffff)",
+                  }}
                 >
                   Open Report
                 </button>
@@ -941,12 +1058,16 @@ export default function CommandDeckPage() {
             <button
               type="button"
               onClick={(e) => handleQuickMove("brisk_walk", { x: e.clientX, y: e.clientY })}
-              className="w-full rounded-2xl px-4 py-3 bg-[#3b6cf6]/10 border border-[#3b6cf6]/35 flex items-center justify-between gap-2 text-left hover:border-[#3b6cf6]/60 transition-colors"
+              className="w-full rounded-2xl px-4 py-3 border flex items-center justify-between gap-2 text-left transition-colors hover:opacity-90"
+              style={{
+                backgroundColor: "rgba(var(--sys-rgb), 0.09)",
+                borderColor: "rgba(var(--sys-rgb), 0.35)",
+              }}
             >
-              <span className="text-xs font-medium text-[#93c5fd]">
+              <span className="text-xs font-medium" style={{ color: "var(--sys-accent)" }}>
                 WFH Stasis · 0 commute steps -&gt; 10m CG Loop Walk (+25 XP / +3k eq)
               </span>
-              <ChevronRight size={14} className="text-[#60a5fa] shrink-0" />
+              <ChevronRight size={14} className="shrink-0" style={{ color: "var(--sys-accent)" }} />
             </button>
           )}
           {store.coachBanner.trim() && (
@@ -1040,19 +1161,6 @@ export default function CommandDeckPage() {
               </button>
             </div>
           )}
-
-          <ActiveResumeBanner
-            activeSession={store.activeSession}
-            swappedExercises={store.swappedExercises}
-            mesocycleBlock={mesocycleBlock}
-            todayKey={todayKey}
-            onResume={(split, arena, gateRank) => {
-              store.setSplit(split);
-              store.setArena(arena);
-              store.setGateRank(gateRank);
-              setCombatOpen(true);
-            }}
-          />
 
           {actionableDirective && (
             <div

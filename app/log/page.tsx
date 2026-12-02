@@ -84,7 +84,7 @@ function effortStyle(effort?: SessionEffort): {
   if (effort === "solid") {
     return {
       label: "Solid",
-      className: "bg-[#3b6cf6]/15 border-[#3b6cf6]/40 text-[#93c5fd]",
+      className: "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--sys-accent)]",
     };
   }
   if (effort === "grinder") {
@@ -121,7 +121,7 @@ function LiftProgressionChart({
           Log 2+ sessions of this lift to unlock its e1RM curve
         </p>
         {single && (
-          <p className="font-mono tabular-nums text-[11px] text-[#93c5fd]">
+          <p className="font-mono tabular-nums text-[11px]" style={{ color: "var(--sys-accent)" }}>
             Latest ({single.date}): {single.topSetLabel} - e1RM {single.bestE1rm} kg
           </p>
         )}
@@ -172,8 +172,8 @@ function LiftProgressionChart({
       >
         <defs>
           <linearGradient id="liftArea" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#3b6cf6" stopOpacity="0.24" />
-            <stop offset="100%" stopColor="#3b6cf6" stopOpacity="0.0" />
+            <stop offset="0%" stopColor="var(--sys-accent)" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="var(--sys-accent)" stopOpacity="0.0" />
           </linearGradient>
         </defs>
 
@@ -212,7 +212,7 @@ function LiftProgressionChart({
 
         <polyline
           fill="none"
-          stroke="#3b6cf6"
+          stroke="var(--sys-accent)"
           strokeWidth={2.2}
           strokeLinejoin="round"
           strokeLinecap="round"
@@ -229,7 +229,7 @@ function LiftProgressionChart({
               cx={x}
               cy={y}
               r={isPeak ? 4 : 3.2}
-              fill={isPeak ? "#22c55e" : "#93c5fd"}
+              fill={isPeak ? "#22c55e" : "var(--sys-accent)"}
               stroke="#0b0c10"
               strokeWidth={1.2}
             />
@@ -279,7 +279,14 @@ export default function ChronicleLogPage() {
   const [overrideDate, setOverrideDate] = useState<string | null>(null);
   const [selectedExerciseKey, setSelectedExerciseKey] = useState<string>("");
   const [collapsedWorkouts, setCollapsedWorkouts] = useState<Record<string, boolean>>({});
+  const [confirmDeleteWorkoutId, setConfirmDeleteWorkoutId] = useState<string | null>(null);
   const [debriefOpen, setDebriefOpen] = useState(false);
+
+  useEffect(() => {
+    if (!confirmDeleteWorkoutId) return;
+    const t = setTimeout(() => setConfirmDeleteWorkoutId(null), 3000);
+    return () => clearTimeout(t);
+  }, [confirmDeleteWorkoutId]);
 
   useEffect(() => {
     const rafId = window.requestAnimationFrame(() => {
@@ -461,12 +468,12 @@ export default function ChronicleLogPage() {
       : selectedIsRealActive
         ? {
             label: "Active",
-            cls: "bg-[#3b6cf6]/15 border-[#3b6cf6]/45 text-[#93c5fd]",
+            cls: "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--sys-accent)]",
           }
         : selectedDay.restDay
           ? {
               label: "Rest Day",
-              cls: "bg-[#3b6cf6]/10 border-[#3b6cf6]/30 text-[#60a5fa]",
+              cls: "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--sys-accent)]",
             }
           : {
               label: "Unlogged",
@@ -481,7 +488,7 @@ export default function ChronicleLogPage() {
       <header className="flex flex-wrap items-start justify-between gap-2 min-w-0">
         <div className="min-w-0 flex-1">
           <h1 className="font-[family-name:var(--font-rajdhani)] text-xl font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-1.5 min-w-0">
-            <ScrollText size={18} className="text-[#3b6cf6] shrink-0" />
+            <ScrollText size={18} className="shrink-0" style={{ color: "var(--sys-accent)" }} />
             <span className="truncate">Hunter&apos;s Chronicle</span>
           </h1>
           <p className="text-xs text-[var(--text-secondary)] truncate">
@@ -496,7 +503,7 @@ export default function ChronicleLogPage() {
               playSystemPing();
               setDebriefOpen(true);
             }}
-            className="h-8 px-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white hover:border-[#3b6cf6]/50 transition-colors inline-flex items-center gap-1 font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-wider whitespace-nowrap"
+            className="h-8 px-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white hover:border-[var(--border-accent)] transition-colors inline-flex items-center gap-1 font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-wider whitespace-nowrap"
           >
             <FileText size={11} />
             <span>Weekly Review</span>
@@ -504,7 +511,12 @@ export default function ChronicleLogPage() {
           <button
             type="button"
             onClick={handleCopyAiBrief}
-            className="h-8 px-2 rounded-xl bg-[#3b6cf6]/15 border border-[#3b6cf6]/45 text-[#93c5fd] hover:bg-[#3b6cf6]/25 transition-colors inline-flex items-center gap-1 font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-wider whitespace-nowrap"
+            className="h-8 px-2 rounded-xl border transition-opacity hover:opacity-90 inline-flex items-center gap-1 font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-wider whitespace-nowrap"
+            style={{
+              backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+              borderColor: "rgba(var(--sys-rgb), 0.42)",
+              color: "var(--sys-accent)",
+            }}
           >
             <Copy size={11} />
             <span>AI Brief</span>
@@ -527,7 +539,7 @@ export default function ChronicleLogPage() {
           <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
             <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
               <span>WORKOUTS</span>
-              <Dumbbell size={11} className="text-[#60a5fa]" />
+              <Dumbbell size={11} style={{ color: "var(--sys-accent)" }} />
             </div>
             <div className="text-base font-bold text-[var(--text-primary)] mt-0.5">
               {adherence.workoutsCount}
@@ -540,26 +552,44 @@ export default function ChronicleLogPage() {
           <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
             <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
               <span>PROTEIN HIT</span>
-              <Flame size={11} className="text-[#4ade80]" />
+              <Flame
+                size={11}
+                className={adherence.loggedDays === 0 ? "text-[var(--text-muted)]" : "text-[#4ade80]"}
+              />
             </div>
-            <div className="text-base font-bold text-[#4ade80] mt-0.5">
-              {adherence.proteinHitRatePct}%
+            <div
+              className={`text-base font-bold mt-0.5 ${
+                adherence.loggedDays === 0 ? "text-[var(--text-muted)]" : "text-[#4ade80]"
+              }`}
+            >
+              {adherence.loggedDays === 0 ? "--" : `${adherence.proteinHitRatePct}%`}
             </div>
             <div className="text-[10px] text-[var(--text-muted)] truncate">
-              {adherence.proteinHitDays}/{adherence.windowDays}d floor hit
+              {adherence.loggedDays === 0
+                ? "0 logged days"
+                : `${adherence.proteinHitDays}/${adherence.windowDays}d floor hit`}
             </div>
           </div>
 
           <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
             <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
               <span>OMAD SEAL</span>
-              <ShieldCheck size={11} className="text-[#c4b5fd]" />
+              <ShieldCheck
+                size={11}
+                className={adherence.loggedDays === 0 ? "text-[var(--text-muted)]" : "text-[#c4b5fd]"}
+              />
             </div>
-            <div className="text-base font-bold text-[#c4b5fd] mt-0.5">
-              {adherence.omadSealRatePct}%
+            <div
+              className={`text-base font-bold mt-0.5 ${
+                adherence.loggedDays === 0 ? "text-[var(--text-muted)]" : "text-[#c4b5fd]"
+              }`}
+            >
+              {adherence.loggedDays === 0 ? "--" : `${adherence.omadSealRatePct}%`}
             </div>
             <div className="text-[10px] text-[var(--text-muted)] truncate">
-              {adherence.omadSealedDays}/{adherence.windowDays}d sealed
+              {adherence.loggedDays === 0
+                ? "0 logged days"
+                : `${adherence.omadSealedDays}/${adherence.windowDays}d sealed`}
             </div>
           </div>
 
@@ -589,10 +619,18 @@ export default function ChronicleLogPage() {
               <span className="w-2 h-2 rounded-xs bg-[#22c55e]/60" /> W+Seal
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="w-2 h-2 rounded-xs bg-[#3b6cf6]/60" /> Active
+              <span
+                className="w-2 h-2 rounded-xs"
+                style={{ backgroundColor: "rgba(var(--sys-rgb), 0.65)" }}
+              />{" "}
+              Active
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="w-2 h-2 rounded-xs bg-[#3b6cf6]/25" /> Rest
+              <span
+                className="w-2 h-2 rounded-xs"
+                style={{ backgroundColor: "rgba(var(--sys-rgb), 0.28)" }}
+              />{" "}
+              Rest
             </span>
           </div>
         </div>
@@ -601,16 +639,29 @@ export default function ChronicleLogPage() {
           {last28Days.map((cell) => {
             const isSelected = cell.key === selectedDate;
             const isToday = cell.key === todayKey;
+            const isActiveCell = !(cell.workout && cell.seal) && cell.realActive;
+            const isRestCell = !(cell.workout && cell.seal) && !cell.realActive && cell.restOnly;
             const colorCls =
               cell.workout && cell.seal
                 ? "bg-[#22c55e]/20 border-[#22c55e]/50 text-[#4ade80]"
-                : cell.realActive
-                  ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd]"
-                  : cell.restOnly
-                    ? "bg-[#3b6cf6]/10 border-[#3b6cf6]/30 text-[#60a5fa]"
-                    : `bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-muted)] ${
-                        cell.isPreEpoch ? "opacity-50" : ""
-                      }`;
+                : isActiveCell || isRestCell
+                  ? ""
+                  : `bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-muted)] ${
+                      cell.isPreEpoch ? "opacity-50" : ""
+                    }`;
+            const cellStyle = isActiveCell
+              ? {
+                  backgroundColor: "rgba(var(--sys-rgb), 0.18)",
+                  borderColor: "rgba(var(--sys-rgb), 0.5)",
+                  color: "var(--sys-accent)",
+                }
+              : isRestCell
+                ? {
+                    backgroundColor: "rgba(var(--sys-rgb), 0.09)",
+                    borderColor: "rgba(var(--sys-rgb), 0.3)",
+                    color: "var(--sys-accent)",
+                  }
+                : undefined;
             return (
               <button
                 key={cell.key}
@@ -621,10 +672,11 @@ export default function ChronicleLogPage() {
                 }}
                 aria-label={`Inspect ${cell.key}`}
                 aria-pressed={isSelected}
+                style={cellStyle}
                 className={`relative h-8 min-w-0 rounded-lg border flex items-center justify-center font-mono tabular-nums text-[10px] transition-all ${colorCls} ${
                   isSelected
-                    ? "ring-2 ring-[#3b6cf6] ring-offset-1 ring-offset-[#0b0c10]"
-                    : "hover:border-[#3b6cf6]/60"
+                    ? "ring-2 ring-[var(--sys-accent)] ring-offset-1 ring-offset-[var(--surface-0)]"
+                    : "hover:border-[var(--border-accent)]"
                 }`}
               >
                 {cell.key.slice(8)}
@@ -663,7 +715,7 @@ export default function ChronicleLogPage() {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono tabular-nums">
             <div className="p-2 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
               <div className="text-[9px] text-[var(--text-muted)] flex items-center gap-1">
-                <Scale size={10} className="text-[#60a5fa]" /> WT
+                <Scale size={10} style={{ color: "var(--sys-accent)" }} /> WT
               </div>
               <div className="text-xs font-bold text-[var(--text-primary)] mt-0.5 truncate">
                 {selectedDay.scaleWeightKg ? `${selectedDay.scaleWeightKg}kg` : "-"}
@@ -723,7 +775,7 @@ export default function ChronicleLogPage() {
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <p className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--text-secondary)] flex items-center gap-1.5">
-                <Dumbbell size={12} className="text-[#60a5fa]" /> Workouts (
+                <Dumbbell size={12} style={{ color: "var(--sys-accent)" }} /> Workouts (
                 {selectedDay.workouts.length})
               </p>
               {selectedDay.survivalFloorCleared &&
@@ -759,44 +811,79 @@ export default function ChronicleLogPage() {
                       key={wo.id}
                       className="rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] overflow-hidden"
                     >
-                      <button
-                        type="button"
-                        onClick={() => toggleWorkoutExpanded(wo.id)}
-                        className="w-full p-3 flex items-center justify-between gap-2 text-left hover:bg-[var(--surface-2)]/40 transition-colors"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-xs font-semibold text-[var(--text-primary)]">
-                              {splitLabel}
-                            </span>
-                            <span className="text-[10px] text-[var(--text-muted)]">
-                              - {arenaLabel}
-                            </span>
-                            <span
-                              className={`px-1.5 py-0.2 rounded border font-mono text-[9px] ${eff.className}`}
-                            >
-                              {eff.label}
-                            </span>
+                      <div className="flex items-center justify-between gap-2 p-3 hover:bg-[var(--surface-2)]/40 transition-colors">
+                        <button
+                          type="button"
+                          onClick={() => toggleWorkoutExpanded(wo.id)}
+                          className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs font-semibold text-[var(--text-primary)]">
+                                {splitLabel}
+                              </span>
+                              <span className="text-[10px] text-[var(--text-muted)]">
+                                - {arenaLabel}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.2 rounded border font-mono text-[9px] ${eff.className}`}
+                              >
+                                {eff.label}
+                              </span>
+                            </div>
+                            <div className="font-mono tabular-nums text-[10px] text-[var(--text-muted)] mt-0.5">
+                              {wo.setsCompleted} sets
+                              {wo.durationMin ? ` · ${wo.durationMin}m` : ""}
+                              {wo.tonnageKg ? ` · ${wo.tonnageKg.toLocaleString("en-US")} kg` : ""}
+                              {` · +${wo.xpAwarded} XP`}
+                            </div>
                           </div>
-                          <div className="font-mono tabular-nums text-[10px] text-[var(--text-muted)] mt-0.5">
-                            {wo.setsCompleted} sets
-                            {wo.durationMin ? ` · ${wo.durationMin}m` : ""}
-                            {wo.tonnageKg ? ` · ${wo.tonnageKg.toLocaleString("en-US")} kg` : ""}
-                            {` · +${wo.xpAwarded} XP`}
-                          </div>
-                        </div>
-                        {isExpanded ? (
-                          <ChevronUp
-                            size={14}
-                            className="text-[var(--text-muted)] shrink-0"
-                          />
-                        ) : (
-                          <ChevronDown
-                            size={14}
-                            className="text-[var(--text-muted)] shrink-0"
-                          />
-                        )}
-                      </button>
+                          {isExpanded ? (
+                            <ChevronUp
+                              size={14}
+                              className="text-[var(--text-muted)] shrink-0"
+                            />
+                          ) : (
+                            <ChevronDown
+                              size={14}
+                              className="text-[var(--text-muted)] shrink-0"
+                            />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptic("tick");
+                            if (confirmDeleteWorkoutId !== wo.id) {
+                              setConfirmDeleteWorkoutId(wo.id);
+                              playSystemPing();
+                              return;
+                            }
+                            setConfirmDeleteWorkoutId(null);
+                            store.removeWorkoutEntry(selectedDate, wo.id);
+                            playSystemPing();
+                            addToast({ title: "WORKOUT REMOVED", variant: "info" });
+                          }}
+                          aria-label={
+                            confirmDeleteWorkoutId === wo.id
+                              ? `Confirm delete ${splitLabel}`
+                              : `Delete ${splitLabel}`
+                          }
+                          title={
+                            confirmDeleteWorkoutId === wo.id
+                              ? "Tap again to permanently remove workout"
+                              : "Delete workout"
+                          }
+                          className={`shrink-0 h-7 px-2 rounded-lg border flex items-center justify-center gap-1 text-[10px] font-medium transition-colors ${
+                            confirmDeleteWorkoutId === wo.id
+                              ? "bg-[#ef4444]/20 border-[#ef4444]/50 text-[#fca5a5]"
+                              : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[#fca5a5] hover:border-[#ef4444]/40"
+                          }`}
+                        >
+                          <Trash2 size={12} />
+                          {confirmDeleteWorkoutId === wo.id && <span>Confirm?</span>}
+                        </button>
+                      </div>
 
                       {isExpanded && (
                         <div className="px-3 pb-3 pt-1 border-t border-[var(--border-subtle)] space-y-2">
@@ -839,7 +926,7 @@ export default function ChronicleLogPage() {
                                       </p>
                                     </div>
                                     <div className="shrink-0 text-right font-mono tabular-nums text-[10px]">
-                                      <span className="text-[#93c5fd] font-semibold">
+                                      <span className="font-semibold" style={{ color: "var(--sys-accent)" }}>
                                         {topLabel}
                                       </span>
                                       {ex.tonnageKg > 0 && (
@@ -873,7 +960,7 @@ export default function ChronicleLogPage() {
                               <span className="text-[var(--text-primary)]">
                                 Flat Barbell Bench Press
                               </span>
-                              <span className="text-[#93c5fd]">
+                              <span style={{ color: "var(--sys-accent)" }}>
                                 {wo.benchWeightKg}kg x {wo.benchReps} (e1RM{" "}
                                 {wo.e1rm ??
                                   epley1Rm(wo.benchWeightKg!, wo.benchReps!)}
@@ -1030,7 +1117,10 @@ export default function ChronicleLogPage() {
       <section className="rounded-2xl monarch-card p-4 space-y-3 min-w-0 overflow-hidden">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[#60a5fa] flex items-center gap-1.5">
+            <p
+              className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] flex items-center gap-1.5"
+              style={{ color: "var(--sys-accent)" }}
+            >
               <TrendingUp size={13} /> Strength e1RM Curves
             </p>
             {activeExerciseMeta && (
@@ -1070,9 +1160,18 @@ export default function ChronicleLogPage() {
                     }}
                     className={`shrink-0 px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-colors ${
                       isActive
-                        ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/55 text-[#93c5fd]"
+                        ? ""
                         : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     }`}
+                    style={
+                      isActive
+                        ? {
+                            backgroundColor: "rgba(var(--sys-rgb), 0.16)",
+                            borderColor: "rgba(var(--sys-rgb), 0.55)",
+                            color: "var(--sys-accent)",
+                          }
+                        : undefined
+                    }
                   >
                     <span>{ex.name}</span>
                     <span className="ml-1.5 font-mono tabular-nums text-[10px] opacity-75">
@@ -1105,7 +1204,7 @@ export default function ChronicleLogPage() {
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums">
-                        <span className="text-[#93c5fd] text-[10px]">
+                        <span className="text-[10px]" style={{ color: "var(--sys-accent)" }}>
                           {pt.bestE1rm}kg
                         </span>
                         {pt.effort && (
@@ -1161,7 +1260,7 @@ export default function ChronicleLogPage() {
               bucket.status === "optimal"
                 ? "text-[#4ade80]"
                 : bucket.status === "high"
-                  ? "text-[#93c5fd]"
+                  ? ""
                   : "text-[#fcd34d]";
             return (
               <div
@@ -1174,6 +1273,11 @@ export default function ChronicleLogPage() {
                   </span>
                   <span
                     className={`font-mono tabular-nums text-[10px] font-semibold shrink-0 ${textColor}`}
+                    style={
+                      bucket.status === "high"
+                        ? { color: "var(--sys-accent)" }
+                        : undefined
+                    }
                   >
                     {bucket.sets} / {bucket.targetMin}-{bucket.targetMax}
                   </span>

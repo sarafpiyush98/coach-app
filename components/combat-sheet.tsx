@@ -23,6 +23,7 @@ import {
   getSplitWarmupRoutine,
   normalizeGateRankInput,
   parseMinRepTarget,
+  resolveExerciseProgressKey,
   SPLITS,
   type ArenaId,
   type GateRankId,
@@ -36,11 +37,14 @@ import {
   formatRestDuration,
   getLastWorkoutEffort,
   getTodayKey,
+  hasActiveSessionProgress,
+  isActiveSessionAliveForDate,
   useMonarchStore,
   type ActiveSetDraft,
   type LoggedExerciseDetail,
   type LoggedSetDetail,
 } from "@/lib/monarch-store";
+import { useModalBackDismiss } from "@/lib/use-modal-back";
 import { useTodayKey } from "@/lib/use-today-key";
 import {
   playPrCrit,
@@ -133,6 +137,8 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   const [openTips, setOpenTips] = useState<Record<string, boolean>>({});
   const [warmupOpen, setWarmupOpen] = useState<boolean>(true);
   const [zeroFinishPrompt, setZeroFinishPrompt] = useState(false);
+  const [confirmPartialFinish, setConfirmPartialFinish] = useState(false);
+  const [confirmSwapId, setConfirmSwapId] = useState<string | null>(null);
   const [editingCell, setEditingCell] = useState<{
     key: string;
     field: "weight" | "reps";
@@ -150,10 +156,8 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   const scheduleRestNotificationRef = useRef<(fallbackSec?: number) => void>(() => {});
 
   const activeSessionHasProgress = Boolean(
-    activeSession &&
-      activeSession.date === todayKey &&
-      (Object.values(activeSession.completedSets).some((arr) => arr.some(Boolean)) ||
-        (activeSession.bonusExercises ?? []).some((b) => b.sets.some((s) => s.done)))
+    isActiveSessionAliveForDate(activeSession, todayKey) &&
+      hasActiveSessionProgress(activeSession)
   );
 
   const sessionMismatch = Boolean(
@@ -164,10 +168,10 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
         normalizeGateRankInput(activeSession.gateRank as string) !== normRank)
   );
 
-  // Initialize IndexedDB activeSession cleanly (never silently wipe partial another-split progress)
+  // Initialize IndexedDB activeSession cleanly (never silently wipe partial another-split progress or <12h midnight sessions)
   useEffect(() => {
     if (!open) return;
-    if (!activeSession || activeSession.date !== todayKey) {
+    if (!activeSession || !isActiveSessionAliveForDate(activeSession, todayKey)) {
       syncActiveSession({ reset: true, split, arena, gateRank: normRank });
     } else if (
       !activeSessionHasProgress &&
@@ -178,6 +182,18 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
       syncActiveSession({ reset: true, split, arena, gateRank: normRank });
     }
   }, [open, arena, split, normRank, todayKey, activeSession, activeSessionHasProgress, syncActiveSession]);
+
+  useEffect(() => {
+    if (!confirmSwapId) return;
+    const t = setTimeout(() => setConfirmSwapId(null), 3000);
+    return () => clearTimeout(t);
+  }, [confirmSwapId]);
+
+  useEffect(() => {
+    if (!confirmPartialFinish) return;
+    const t = setTimeout(() => setConfirmPartialFinish(false), 4000);
+    return () => clearTimeout(t);
+  }, [confirmPartialFinish]);
 
   // Keep native APK screen awake while Combat HUD is open
   useEffect(() => {
@@ -230,18 +246,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
 
   const restTargetSec = activeSession?.activeRestTargetSec ?? 90;
 
-  // Dismiss modal cleanly with Escape key (ignore when editing inline input)
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        if ((e.target as HTMLElement | null)?.tagName === "INPUT") return;
-        onClose();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  useModalBackDismiss(open, onClose);
 
   const completedSets = activeSession?.completedSets ?? {};
   const extraSetsByEx = activeSession?.extraSetsByEx ?? {};
@@ -278,7 +283,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
       : Boolean(ex.bodyweightOnly);
     const baseSets = isSwapped ? ex.swap.sets : ex.sets;
     const activeSets = Math.max(1, Math.min(6, baseSets + (extraSetsByEx[ex.id] ?? 0)));
-    const progKey = isSwapped ? `swap_${ex.id}` : (ex.progressKey ?? ex.id);
+    const progKey = resolveExerciseProgressKey(ex, isSwapped);
     const prev = exerciseLogs?.[progKey];
     const draft = draftLoads[progKey];
     const stepKg = isSwapped ? (ex.swap.stepKg ?? 2.5) : (ex.stepKg ?? 2.5);
@@ -286,7 +291,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
       isSwapped ? ex.swap.isBarbellCompound : ex.isBarbellCompound
     );
     const isDumbbellLift = Boolean(
-      stepKg === 2.5 && !isBarbellLift && !activeBodyweightOnly
+      arena === "cg_gym" && stepKg === 2.5 && !isBarbellLift && !activeBodyweightOnly
     );
 
     const maxCap =
@@ -495,6 +500,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     opts?: { isLivePr?: boolean; x?: number; y?: number }
   ) {
     setZeroFinishPrompt(false);
+    setConfirmPartialFinish(false);
     const { turnedOn } = toggleActiveSet({
       split,
       arena,
@@ -522,6 +528,18 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   }
 
   function handleSwap(exId: string, name: string) {
+    const hasChecked = (completedSets[exId] ?? []).some(Boolean);
+    if (hasChecked && confirmSwapId !== exId) {
+      setConfirmSwapId(exId);
+      playSystemPing();
+      return;
+    }
+    if (hasChecked) {
+      const nextCompleted = { ...completedSets };
+      delete nextCompleted[exId];
+      syncActiveSession({ completedSets: nextCompleted });
+    }
+    setConfirmSwapId(null);
     toggleExerciseSwap(exId);
     playShadowArise();
     addToast({
@@ -714,6 +732,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     }
 
     setZeroFinishPrompt(false);
+    setConfirmPartialFinish(false);
     cancelNativeRestNotification();
     onClose();
     showGateCleared({
@@ -748,9 +767,16 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   function handleFinishClick() {
     if (doneSets === 0) {
       setZeroFinishPrompt(true);
+      setConfirmPartialFinish(false);
       playSystemPing();
       return;
     }
+    if (doneSets < totalSets && !confirmPartialFinish) {
+      setConfirmPartialFinish(true);
+      playSystemPing();
+      return;
+    }
+    setConfirmPartialFinish(false);
     submitWorkout(false);
   }
 
@@ -765,6 +791,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
       variant: "success",
     });
     setZeroFinishPrompt(false);
+    setConfirmPartialFinish(false);
     cancelNativeRestNotification();
     onClose();
   }
@@ -823,7 +850,11 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                   setArena(activeSession.arena);
                   setGateRank(normalizeGateRankInput(activeSession.gateRank as string));
                 }}
-                className="h-8 px-3 rounded-lg bg-[#3b6cf6] text-white text-xs font-semibold"
+                className="h-8 px-3 rounded-lg text-xs font-semibold"
+                style={{
+                  backgroundColor: "var(--sys-accent-2)",
+                  color: "var(--sys-cta-fg, #ffffff)",
+                }}
               >
                 Resume {formatSplitHeading(activeSession.split)}
               </button>
@@ -983,7 +1014,13 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
           return (
             <div key={ex.id} className="space-y-4">
               {showLowerDivider && (
-                <div className="px-4 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[#3b6cf6]/30 text-xs text-[#93c5fd] text-center font-medium">
+                <div
+                  className="px-4 py-2.5 rounded-xl bg-[var(--surface-0)] border text-xs text-center font-medium"
+                  style={{
+                    borderColor: "rgba(var(--sys-rgb), 0.3)",
+                    color: "var(--sys-accent)",
+                  }}
+                >
                   Lower Block - take a 5-min water/electrolyte reset before legs
                 </div>
               )}
@@ -1060,12 +1097,19 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                     <button
                       onClick={() => handleSwap(ex.id, activeName)}
                       className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition-colors ${
-                        isSwapped
-                          ? "bg-[#8b5cf6]/25 text-[#c4b5fd]"
-                          : "bg-[var(--surface-2)] text-[var(--text-secondary)]"
+                        confirmSwapId === ex.id
+                          ? "bg-[#f59e0b]/25 border border-[#f59e0b]/50 text-[#fcd34d]"
+                          : isSwapped
+                            ? "bg-[#8b5cf6]/25 text-[#c4b5fd]"
+                            : "bg-[var(--surface-2)] text-[var(--text-secondary)]"
                       }`}
                     >
-                      <RefreshCw size={11} /> {isSwapped ? "Revert" : "Swap"}
+                      <RefreshCw size={11} />{" "}
+                      {confirmSwapId === ex.id
+                        ? "Clear & Swap?"
+                        : isSwapped
+                          ? "Revert"
+                          : "Swap"}
                     </button>
                   </div>
                 </div>
@@ -1108,7 +1152,11 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                         setExerciseNote(progKey, noteDraft);
                         setOpenNoteKey(null);
                       }}
-                      className="h-8 px-2.5 rounded-lg bg-[#3b6cf6] text-white text-xs font-semibold shrink-0"
+                      className="h-8 px-2.5 rounded-lg text-xs font-semibold shrink-0"
+                      style={{
+                        backgroundColor: "var(--sys-accent-2)",
+                        color: "var(--sys-cta-fg, #ffffff)",
+                      }}
                     >
                       Save
                     </button>
@@ -1131,7 +1179,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                   <div className="mt-3 p-3 rounded-xl bg-[var(--surface-0)] text-xs text-[var(--text-secondary)] space-y-1">
                     {activeCue && <p>{activeCue}</p>}
                     {!isSwapped && ex.pairHint && (
-                      <p className="text-[#93c5fd]">{ex.pairHint}</p>
+                      <p style={{ color: "var(--sys-accent)" }}>{ex.pairHint}</p>
                     )}
                   </div>
                 )}
@@ -1168,7 +1216,14 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                         25 kg CG Cap -&gt; 3s Tempo / 1.5-Rep / Swap
                       </span>
                     ) : autoBumped ? (
-                      <span className="px-2 py-0.5 rounded-full bg-[#3b6cf6]/18 border border-[#3b6cf6]/45 text-[#93c5fd] text-[11px] font-semibold">
+                      <span
+                        className="px-2 py-0.5 rounded-full border text-[11px] font-semibold"
+                        style={{
+                          backgroundColor: "rgba(var(--sys-rgb), 0.16)",
+                          borderColor: "rgba(var(--sys-rgb), 0.45)",
+                          color: "var(--sys-accent)",
+                        }}
+                      >
                         AUTO +{stepKg} kg
                       </span>
                     ) : recoveryHeld ? (
@@ -1346,7 +1401,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                                         setEditingCell(null);
                                       }}
                                       aria-label={`Edit weight set ${setIdx + 1}`}
-                                      className="w-12 h-8 px-1 rounded-lg bg-[var(--surface-2)] border border-[#3b6cf6] text-center font-mono text-xs font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
+                                      className="w-12 h-8 px-1 rounded-lg bg-[var(--surface-2)] border border-[var(--sys-accent)] text-center font-mono text-xs font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
                                     />
                                   ) : (
                                     <button
@@ -1399,7 +1454,10 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                                     setIdx,
                                     activeSets,
                                     sItem.weightKg,
-                                    Math.max(1, sItem.reps - 1)
+                                    Math.max(1, sItem.reps - 1),
+                                    setIdx === 0
+                                      ? { exId: ex.id, cascadeUnchecked: true }
+                                      : undefined
                                   );
                                 }}
                                 className="h-8 w-7 rounded-lg bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white"
@@ -1443,13 +1501,16 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                                         setIdx,
                                         activeSets,
                                         sItem.weightKg,
-                                        Math.round(parsed)
+                                        Math.round(parsed),
+                                        setIdx === 0
+                                          ? { exId: ex.id, cascadeUnchecked: true }
+                                          : undefined
                                       );
                                     }
                                     setEditingCell(null);
                                   }}
                                   aria-label={`Edit reps set ${setIdx + 1}`}
-                                  className="w-10 h-8 px-1 rounded-lg bg-[var(--surface-2)] border border-[#3b6cf6] text-center font-mono text-xs font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
+                                  className="w-10 h-8 px-1 rounded-lg bg-[var(--surface-2)] border border-[var(--sys-accent)] text-center font-mono text-xs font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
                                 />
                               ) : (
                                 <button
@@ -1476,7 +1537,10 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                                     setIdx,
                                     activeSets,
                                     sItem.weightKg,
-                                    sItem.reps + 1
+                                    sItem.reps + 1,
+                                    setIdx === 0
+                                      ? { exId: ex.id, cascadeUnchecked: true }
+                                      : undefined
                                   );
                                 }}
                                 className="h-8 w-7 rounded-lg bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white"
@@ -1487,7 +1551,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                             </div>
                           </div>
                           {loggedRestSec !== undefined && (
-                            <p className="px-2 text-[11px] font-mono tabular-nums text-[#93c5fd]">
+                            <p className="px-2 text-[11px] font-mono tabular-nums" style={{ color: "var(--sys-accent)" }}>
                               Rested {formatRestDuration(loggedRestSec)} (target {formatRestDuration(ex.restSec)})
                             </p>
                           )}
@@ -1589,7 +1653,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
               className={`rounded-2xl p-4 border transition-colors ${
                 allBonusDone
                   ? "bg-[#0f1a15] border-[#22c55e]/35"
-                  : "bg-[var(--surface-1)] border-[#3b6cf6]/30"
+                  : "bg-[var(--surface-1)] border-[var(--border-accent)]"
               }`}
             >
               <div className="flex items-start justify-between gap-2">
@@ -1598,7 +1662,14 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                     <h3 className="text-[15px] font-semibold leading-snug text-[var(--text-primary)]">
                       {bonus.name}
                     </h3>
-                    <span className="px-1.5 py-0.5 rounded bg-[#3b6cf6]/15 border border-[#3b6cf6]/35 font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[#93c5fd]">
+                    <span
+                      className="px-1.5 py-0.5 rounded border font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider"
+                      style={{
+                        backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                        borderColor: "rgba(var(--sys-rgb), 0.35)",
+                        color: "var(--sys-accent)",
+                      }}
+                    >
                       BONUS
                     </span>
                     {allBonusDone && (
@@ -1708,7 +1779,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                                 }
                                 setEditingCell(null);
                               }}
-                              className="w-12 h-8 px-1 rounded-lg bg-[var(--surface-2)] border border-[#3b6cf6] text-center font-mono text-xs font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
+                              className="w-12 h-8 px-1 rounded-lg bg-[var(--surface-2)] border border-[var(--sys-accent)] text-center font-mono text-xs font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
                             />
                           ) : (
                             <button
@@ -1783,7 +1854,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                                 }
                                 setEditingCell(null);
                               }}
-                              className="w-10 h-8 px-1 rounded-lg bg-[var(--surface-2)] border border-[#3b6cf6] text-center font-mono text-xs font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
+                              className="w-10 h-8 px-1 rounded-lg bg-[var(--surface-2)] border border-[var(--sys-accent)] text-center font-mono text-xs font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
                             />
                           ) : (
                             <button
@@ -1815,7 +1886,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                         </div>
                       </div>
                       {loggedRestSec !== undefined && (
-                        <p className="px-2 text-[11px] font-mono tabular-nums text-[#93c5fd]">
+                        <p className="px-2 text-[11px] font-mono tabular-nums" style={{ color: "var(--sys-accent)" }}>
                           Rested {formatRestDuration(loggedRestSec)}
                         </p>
                       )}
@@ -1835,7 +1906,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
             className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left"
           >
             <div className="flex items-center gap-2">
-              <Plus size={14} className="text-[#60a5fa]" />
+              <Plus size={14} style={{ color: "var(--sys-accent)" }} />
               <span className="text-xs font-semibold text-[var(--text-primary)]">
                 Add Bonus Lift
               </span>
@@ -1854,7 +1925,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                 placeholder="Exercise name (e.g. Cable Lateral Raise)"
                 value={bonusName}
                 onChange={(e) => setBonusName(e.target.value)}
-                className="w-full h-9 px-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#3b6cf6]"
+                className="w-full h-9 px-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--sys-accent)]"
               />
               <div className="flex flex-wrap gap-1.5">
                 {["Chest", "Back", "Arms", "Shoulders", "Legs", "Core"].map((mg) => (
@@ -1864,7 +1935,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                     onClick={() => setBonusMuscle(mg)}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
                       bonusMuscle === mg
-                        ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd]"
+                        ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--sys-accent)]"
                         : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
                     }`}
                   >
@@ -1929,7 +2000,12 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                   setBonusName("");
                   setBonusPanelOpen(false);
                 }}
-                className="w-full h-9 rounded-xl bg-[#3b6cf6] hover:bg-[#2a5be6] text-white text-xs font-semibold transition-colors"
+                className="w-full h-9 rounded-xl border text-xs font-semibold transition-opacity hover:opacity-90"
+                style={{
+                  backgroundColor: "var(--sys-accent-2)",
+                  borderColor: "rgba(var(--sys-rgb), 0.55)",
+                  color: "var(--sys-cta-fg, #ffffff)",
+                }}
               >
                 Add to Gate
               </button>
@@ -1955,7 +2031,11 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                 </button>
                 <button
                   onClick={() => submitWorkout(true)}
-                  className="h-9 rounded-lg bg-[#3b6cf6] text-white text-xs font-semibold"
+                  className="h-9 rounded-lg text-xs font-semibold"
+                  style={{
+                    backgroundColor: "var(--sys-accent-2)",
+                    color: "var(--sys-cta-fg, #ffffff)",
+                  }}
                 >
                   Complete All {totalSets}
                 </button>
@@ -1972,11 +2052,27 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
           <motion.button
             whileTap={{ scale: 0.98 }}
             onClick={handleFinishClick}
-            className="w-full h-12 rounded-xl bg-[#3b6cf6] hover:bg-[#2a5be6] font-[family-name:var(--font-rajdhani)] uppercase tracking-wider font-bold text-sm text-white shadow-[0_0_20px_rgba(59,108,246,0.35)] transition-colors"
+            className={`w-full h-12 rounded-xl border font-[family-name:var(--font-rajdhani)] uppercase tracking-wider font-bold text-sm transition-colors ${
+              confirmPartialFinish
+                ? "bg-[#f59e0b] hover:bg-[#d97706] border-[#f59e0b] text-[#0b0c10] shadow-[0_0_20px_rgba(245,158,11,0.35)]"
+                : "hover:opacity-90"
+            }`}
+            style={
+              confirmPartialFinish
+                ? undefined
+                : {
+                    backgroundColor: "var(--sys-accent-2)",
+                    borderColor: "rgba(var(--sys-rgb), 0.55)",
+                    color: "var(--sys-cta-fg, #ffffff)",
+                    boxShadow: "0 0 20px rgba(var(--sys-rgb), 0.3)",
+                  }
+            }
           >
-            {doneSets > 0
-              ? `Finish Gate (${doneSets}/${totalSets} sets)`
-              : "Finish Workout"}
+            {confirmPartialFinish
+              ? `Finish early (${doneSets}/${totalSets})? Tap again to confirm`
+              : doneSets > 0
+                ? `Finish Gate (${doneSets}/${totalSets} sets)`
+                : "Finish Workout"}
           </motion.button>
         </div>
       </div>

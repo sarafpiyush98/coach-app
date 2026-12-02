@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   BookmarkPlus,
@@ -35,6 +35,7 @@ import {
   type SavedFoodItem,
 } from "@/lib/monarch-store";
 import { useTodayKey } from "@/lib/use-today-key";
+import { useModalBackDismiss } from "@/lib/use-modal-back";
 import { shiftDateKey } from "@/lib/weight-engine";
 import { playQuestComplete, playShadowArise, playSystemPing } from "@/lib/sounds";
 
@@ -256,16 +257,7 @@ function FuelSheetBody({
   const [customKcal, setCustomKcal] = useState("");
   const [customProtein, setCustomProtein] = useState("");
 
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.isComposing) return;
-      if (e.key === "Escape") {
-        onClose();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  useModalBackDismiss(true, onClose);
 
   const contextPresets = useMemo(
     () => getPresetsForContext(store.context),

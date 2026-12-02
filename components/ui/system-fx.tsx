@@ -12,6 +12,7 @@ import {
 } from "@/lib/monarch-store";
 import { rankAuraRgb } from "@/lib/ranks";
 import { haptic, playLevelUp, playRankUp, playShadowArise } from "@/lib/sounds";
+import { useModalBackDismiss } from "@/lib/use-modal-back";
 
 export type FloatTone = "blue" | "violet" | "gold" | "green";
 
@@ -136,7 +137,7 @@ export const useSystemFxStore = create<SystemFxState>((set) => ({
 }));
 
 const FLOAT_TONE_CLASS: Record<FloatTone, string> = {
-  blue: "text-[#93c5fd] drop-shadow-[0_0_10px_rgba(59,108,246,0.75)]",
+  blue: "text-[var(--sys-accent)] drop-shadow-[0_0_10px_rgba(var(--sys-rgb),0.75)]",
   violet: "text-[#c4b5fd] drop-shadow-[0_0_10px_rgba(139,92,246,0.75)]",
   gold: "text-[#fcd34d] drop-shadow-[0_0_12px_rgba(245,158,11,0.85)]",
   green: "text-[#4ade80] drop-shadow-[0_0_10px_rgba(34,197,94,0.75)]",
@@ -165,6 +166,7 @@ export function SystemFxOverlay() {
   const initializedRef = useRef(false);
   const prevLevelRef = useRef<number | null>(null);
   const prevRankRef = useRef<string | null>(null);
+  const pendingLevelUpRef = useRef<LevelUpPayload | null>(null);
   const prevFxDepsRef = useRef<{
     totalXp: number;
     legacyWorkouts: number;
@@ -232,20 +234,28 @@ export function SystemFxOverlay() {
       const prevLevel = prevLevelRef.current ?? curLvl.level;
       const prevRank = prevRankRef.current ?? curLvl.rank.title;
       if (curLvl.level > prevLevel) {
-        const rankChanged = curLvl.rank.title !== prevRank;
-        if (rankChanged) {
-          playRankUp();
-        } else {
-          playLevelUp();
-        }
-        useSystemFxStore.getState().showLevelUp({
-          prevLevel,
+        const existingPending = pendingLevelUpRef.current;
+        const effectivePrevLevel = existingPending ? existingPending.prevLevel : prevLevel;
+        const effectivePrevRank = existingPending ? existingPending.prevRank : prevRank;
+        const rankChanged = curLvl.rank.title !== effectivePrevRank;
+        const payload: LevelUpPayload = {
+          prevLevel: effectivePrevLevel,
           newLevel: curLvl.level,
-          prevRank,
+          prevRank: effectivePrevRank,
           newRank: curLvl.rank.title,
           rankChanged,
           benefit: curLvl.rank.benefit,
-        });
+        };
+        if (useSystemFxStore.getState().gateClearedModal) {
+          pendingLevelUpRef.current = payload;
+        } else {
+          if (rankChanged) {
+            playRankUp();
+          } else {
+            playLevelUp();
+          }
+          useSystemFxStore.getState().showLevelUp(payload);
+        }
       }
       prevLevelRef.current = curLvl.level;
       prevRankRef.current = curLvl.rank.title;
@@ -257,6 +267,17 @@ export function SystemFxOverlay() {
   }, []);
 
   useEffect(() => {
+    if (!gateClearedModal && pendingLevelUpRef.current) {
+      const pending = pendingLevelUpRef.current;
+      pendingLevelUpRef.current = null;
+      if (pending.rankChanged) {
+        playRankUp();
+      } else {
+        playLevelUp();
+      }
+      useSystemFxStore.getState().showLevelUp(pending);
+      return;
+    }
     if (ariseModal || levelUpModal || gateClearedModal) return;
     const state = useMonarchStore.getState();
     if (!state.hasHydrated) return;
@@ -271,18 +292,9 @@ export function SystemFxOverlay() {
     }
   }, [ariseModal, levelUpModal, gateClearedModal]);
 
-  useEffect(() => {
-    if (!levelUpModal && !gateClearedModal && !ariseModal) return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        if (ariseModal) dismissArise();
-        else if (levelUpModal) dismissLevelUp();
-        else if (gateClearedModal) dismissGateCleared();
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [ariseModal, levelUpModal, gateClearedModal, dismissArise, dismissLevelUp, dismissGateCleared]);
+  useModalBackDismiss(Boolean(gateClearedModal), dismissGateCleared);
+  useModalBackDismiss(Boolean(levelUpModal), dismissLevelUp);
+  useModalBackDismiss(Boolean(ariseModal), dismissArise);
 
   const gateAfterLvl = gateClearedModal
     ? levelFromMonarchXp(gateClearedModal.afterXp)
@@ -333,7 +345,6 @@ export function SystemFxOverlay() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={dismissGateCleared}
             className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-5 backdrop-blur-sm"
           >
             <motion.div
@@ -345,11 +356,18 @@ export function SystemFxOverlay() {
               className="w-full max-w-md rounded-2xl system-window hud-corners p-5 space-y-4"
             >
               <div className="text-center space-y-1">
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#3b6cf6]/15 border border-[#3b6cf6]/45 text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.2em] text-[#93c5fd]">
+                <div
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.2em]"
+                  style={{
+                    backgroundColor: "rgba(var(--sys-rgb), 0.15)",
+                    borderColor: "rgba(var(--sys-rgb), 0.45)",
+                    color: "var(--sys-accent)",
+                  }}
+                >
                   <Swords size={12} />
                   <span>[ ! GATE CLEARED ]</span>
                 </div>
-                <h2 className="font-[family-name:var(--font-rajdhani)] text-2xl font-bold uppercase tracking-wider text-white">
+                <h2 className="font-[family-name:var(--font-rajdhani)] text-2xl font-bold uppercase tracking-wider text-[var(--text-primary)]">
                   {gateClearedModal.splitTitle}
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
@@ -495,7 +513,14 @@ export function SystemFxOverlay() {
               </div>
 
               {gateClearedModal.nextSplitLabel && (
-                <div className="px-3 py-2 rounded-xl bg-[#3b6cf6]/10 border border-[#3b6cf6]/30 text-center font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider text-[#93c5fd]">
+                <div
+                  className="px-3 py-2 rounded-xl border text-center font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider"
+                  style={{
+                    backgroundColor: "rgba(var(--sys-rgb), 0.1)",
+                    borderColor: "rgba(var(--sys-rgb), 0.3)",
+                    color: "var(--sys-accent)",
+                  }}
+                >
                   NEXT GATE UNLOCKED -&gt; {gateClearedModal.nextSplitLabel}
                 </div>
               )}
@@ -506,7 +531,7 @@ export function SystemFxOverlay() {
                   <div className="flex items-center justify-between text-[10px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-widest text-[var(--text-muted)]">
                     <span>HOW DID THAT FEEL?</span>
                     {gateClearedModal.selectedEffort && (
-                      <span className="text-[#93c5fd]">
+                      <span style={{ color: "var(--sys-accent)" }}>
                         {gateClearedModal.selectedEffort === "easy"
                           ? "Ready to auto-bump"
                           : gateClearedModal.selectedEffort === "solid"
@@ -521,7 +546,7 @@ export function SystemFxOverlay() {
                     {(
                       [
                         { id: "easy", label: "Easy", tone: "border-[#22c55e]/55 bg-[#22c55e]/15 text-[#4ade80]" },
-                        { id: "solid", label: "Solid", tone: "border-[#3b6cf6]/55 bg-[#3b6cf6]/18 text-[#93c5fd]" },
+                        { id: "solid", label: "Solid", tone: "border-[var(--border-accent)] bg-[var(--surface-2)] text-[var(--sys-accent)]" },
                         { id: "grinder", label: "Grinder", tone: "border-[#f59e0b]/55 bg-[#f59e0b]/15 text-[#fbbf24]" },
                         { id: "fatigued", label: "Fatigued", tone: "border-[#8b5cf6]/55 bg-[#8b5cf6]/18 text-[#c4b5fd]" },
                       ] as const
@@ -563,7 +588,13 @@ export function SystemFxOverlay() {
                   haptic("tick");
                   dismissGateCleared();
                 }}
-                className="w-full h-11 rounded-xl bg-[#3b6cf6] hover:bg-[#2a5be6] font-[family-name:var(--font-rajdhani)] text-sm font-bold uppercase tracking-widest text-white shadow-[0_0_20px_rgba(59,108,246,0.4)] transition-colors"
+                className="w-full h-11 rounded-xl border font-[family-name:var(--font-rajdhani)] text-sm font-bold uppercase tracking-widest transition-opacity hover:opacity-90"
+                style={{
+                  backgroundColor: "var(--sys-accent-2)",
+                  borderColor: "rgba(var(--sys-rgb), 0.55)",
+                  color: "var(--sys-cta-fg, #ffffff)",
+                  boxShadow: "0 0 20px rgba(var(--sys-rgb), 0.3)",
+                }}
               >
                 CLAIM &amp; CONTINUE
               </motion.button>
@@ -595,20 +626,28 @@ export function SystemFxOverlay() {
                 {
                   "--hud-corner-color": levelUpModal.rankChanged
                     ? "rgba(245, 158, 11, 0.85)"
-                    : "rgba(96, 165, 250, 0.85)",
+                    : "rgba(var(--sys-rgb), 0.85)",
                 } as React.CSSProperties
               }
               className="w-full max-w-sm rounded-2xl system-window hud-corners p-6 text-center space-y-4"
             >
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#3b6cf6]/15 border border-[#3b6cf6]/45 text-xs font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.22em] text-[#93c5fd]">
+              <div
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.22em]"
+                style={{
+                  backgroundColor: "rgba(var(--sys-rgb), 0.15)",
+                  borderColor: "rgba(var(--sys-rgb), 0.45)",
+                  color: "var(--sys-accent)",
+                }}
+              >
                 {levelUpModal.rankChanged ? <Award size={13} className="text-[#fbbf24]" /> : <Sparkles size={13} />}
                 <span>{levelUpModal.rankChanged ? "[ ! RANK PROMOTION ]" : "[ ! LEVEL UP ]"}</span>
               </div>
 
               <div>
-                <p className="font-mono text-3xl font-bold text-white tracking-tight">
-                  Lv.{levelUpModal.prevLevel} <span className="text-[#60a5fa]">-&gt;</span>{" "}
-                  <span className="text-[#93c5fd]">Lv.{levelUpModal.newLevel}</span>
+                <p className="font-mono text-3xl font-bold text-[var(--text-primary)] tracking-tight">
+                  Lv.{levelUpModal.prevLevel}{" "}
+                  <span style={{ color: "var(--sys-accent)" }}>-&gt;</span>{" "}
+                  <span style={{ color: "var(--sys-accent)" }}>Lv.{levelUpModal.newLevel}</span>
                 </p>
                 <p className="font-[family-name:var(--font-rajdhani)] text-lg font-bold uppercase tracking-widest text-[#fcd34d] mt-1">
                   {levelUpModal.newRank}
@@ -619,10 +658,12 @@ export function SystemFxOverlay() {
                 {levelUpModal.rankChanged ? (
                   <p>
                     Hunter Authority elevated from{" "}
-                    <span className="text-white font-semibold">{levelUpModal.prevRank}</span> to{" "}
+                    <span className="text-[var(--text-primary)] font-semibold">{levelUpModal.prevRank}</span> to{" "}
                     <span className="text-[#fcd34d] font-semibold">{levelUpModal.newRank}</span>.
                     <br />
-                    <span className="text-[#93c5fd] mt-1 inline-block">{levelUpModal.benefit}</span>
+                    <span className="mt-1 inline-block" style={{ color: "var(--sys-accent)" }}>
+                      {levelUpModal.benefit}
+                    </span>
                   </p>
                 ) : (
                   <p>
@@ -638,7 +679,13 @@ export function SystemFxOverlay() {
                   haptic("tick");
                   dismissLevelUp();
                 }}
-                className="w-full h-11 rounded-xl bg-[#3b6cf6] hover:bg-[#2a5be6] font-[family-name:var(--font-rajdhani)] text-sm font-bold uppercase tracking-widest text-white shadow-[0_0_20px_rgba(59,108,246,0.45)] transition-colors"
+                className="w-full h-11 rounded-xl border font-[family-name:var(--font-rajdhani)] text-sm font-bold uppercase tracking-widest transition-opacity hover:opacity-90"
+                style={{
+                  backgroundColor: "var(--sys-accent-2)",
+                  borderColor: "rgba(var(--sys-rgb), 0.55)",
+                  color: "var(--sys-cta-fg, #ffffff)",
+                  boxShadow: "0 0 20px rgba(var(--sys-rgb), 0.35)",
+                }}
               >
                 ACCEPT
               </motion.button>

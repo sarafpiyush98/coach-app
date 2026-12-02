@@ -84,10 +84,11 @@ function HoldToSealButton({
       {!sealed && (
         <span
           aria-hidden="true"
-          className="absolute inset-y-0 left-0 bg-gradient-to-r from-[#8b5cf6]/45 via-[#3b6cf6]/45 to-[#8b5cf6]/65 transition-[width] ease-linear"
           style={{
             width: holding ? "100%" : "0%",
             transitionDuration: holding ? "520ms" : "120ms",
+            background:
+              "linear-gradient(90deg, rgba(139, 92, 246, 0.45), rgba(var(--sys-rgb), 0.45), rgba(139, 92, 246, 0.65))",
           }}
         />
       )}
@@ -283,6 +284,14 @@ export function FuelCard({
           )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          {!today.dinnerSkipped && fastingLabel && (
+            <span
+              className="px-2 py-0.5 rounded-full font-mono text-[10px] border bg-[#8b5cf6]/15 border-[#8b5cf6]/35 text-[#c4b5fd]"
+              title="Overnight OMAD fast active from yesterday's seal"
+            >
+              Fasting {fastingLabel}
+            </span>
+          )}
           {today.dinnerSkipped && !dinnerOutMode ? (
             <span
               className="px-2.5 py-1 rounded-full text-[11px] font-medium border bg-[#22c55e]/15 text-[#4ade80] border-[#22c55e]/35 select-none"

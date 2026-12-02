@@ -262,7 +262,7 @@ export function VitalsStrip({
                 }}
                 className={`py-2.5 px-2 rounded-xl border font-medium transition-colors ${
                   active
-                    ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd]"
+                    ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--sys-accent)]"
                     : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--surface-3)]"
                 }`}
               >

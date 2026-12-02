@@ -9,6 +9,7 @@ import {
   parseNativeAppInfo,
   scheduleNativeRestNotification,
   setNativeKeepScreenOn,
+  setNativeOpenModalCount,
   type MonarchNativeBridge,
 } from "@/lib/native-bridge";
 
@@ -26,11 +27,18 @@ describe("native-bridge", () => {
     expect(() => cancelNativeRestNotification()).not.toThrow();
     expect(() => checkNativeOtaUpdate()).not.toThrow();
     expect(() => applyNativeOtaUpdate()).not.toThrow();
+    expect(() => setNativeOpenModalCount(2)).not.toThrow();
   });
 
   it("parses valid native app info JSON and falls back cleanly on malformed JSON", () => {
     expect(parseNativeAppInfo("")).toBeNull();
     expect(parseNativeAppInfo("{bad-json")).toBeNull();
+    expect(parseNativeAppInfo("{}")).toEqual({
+      versionName: "3.5.0",
+      versionCode: 30500,
+      activeOtaVersion: null,
+      pendingOtaVersion: null,
+    });
     expect(
       parseNativeAppInfo(
         JSON.stringify({
@@ -64,6 +72,7 @@ describe("native-bridge", () => {
       cancelRestNotification: vi.fn(),
       checkOtaUpdate: vi.fn(),
       applyOtaUpdate: vi.fn(),
+      setOpenModalCount: vi.fn(),
     };
     vi.stubGlobal("window", { MonarchNative: mockBridge });
 
@@ -95,5 +104,10 @@ describe("native-bridge", () => {
 
     applyNativeOtaUpdate();
     expect(mockBridge.applyOtaUpdate).toHaveBeenCalledTimes(1);
+
+    setNativeOpenModalCount(-3);
+    setNativeOpenModalCount(2.4);
+    expect(mockBridge.setOpenModalCount).toHaveBeenNthCalledWith(1, 0);
+    expect(mockBridge.setOpenModalCount).toHaveBeenNthCalledWith(2, 2);
   });
 });

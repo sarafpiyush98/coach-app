@@ -110,14 +110,26 @@ function getShortBossLabel(name: string): string {
   }
 }
 
+function dateKeyToLocalNoon(dateKey: string): Date {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  if (y && m && d) {
+    return new Date(y, m - 1, d, 12, 0, 0);
+  }
+  return new Date();
+}
+
 export default function RaidsPage() {
   const store = useMonarchStore();
   const addToast = useToastStore((s) => s.add);
   const todayKey = useTodayKey();
+  const refDate = useMemo(() => dateKeyToLocalNoon(todayKey), [todayKey]);
   const [debriefOpen, setDebriefOpen] = useState(false);
   const [filterTab, setFilterTab] = useState<RaidFilterTab>("all");
 
-  const streak = computeStreakAndCombo(store.days);
+  const streak = useMemo(
+    () => computeStreakAndCombo(store.days, refDate),
+    [store.days, refDate]
+  );
   const todayRec = store.days[todayKey] ?? createEmptyDay(todayKey);
   const todayProtein = (todayRec.foods ?? []).reduce(
     (sum, f) => sum + (f.proteinG || 0),
@@ -149,8 +161,8 @@ export default function RaidsPage() {
   );
 
   const zone2Stats = useMemo(
-    () => computeWeeklyZone2Stats(store.days),
-    [store.days]
+    () => computeWeeklyZone2Stats(store.days, refDate),
+    [store.days, refDate]
   );
 
   const dungeonRaid = useMemo(
@@ -292,7 +304,7 @@ export default function RaidsPage() {
               }}
               className={`h-8 px-1.5 sm:px-2 rounded-xl font-[family-name:var(--font-rajdhani)] text-[10px] sm:text-[11px] font-bold uppercase tracking-wider transition-all min-w-0 truncate ${
                 active
-                  ? "text-white border"
+                  ? "border"
                   : "text-[var(--text-muted)] hover:text-[var(--text-secondary)] border border-transparent"
               }`}
               style={
@@ -319,7 +331,7 @@ export default function RaidsPage() {
         >
           <div className="flex items-center justify-between gap-2 flex-wrap min-w-0">
             <span className="sys-eyebrow truncate min-w-0">
-              [ ! DUNGEON GATE · FLOOR {dungeonRaid.demonCastleFloor}/100 ]
+              [ ! DEMON CASTLE · FLOOR {dungeonRaid.demonCastleFloor}/100 ]
             </span>
             <span
               className={`shrink-0 px-2 py-0.5 rounded border font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider ${floorRankBadge.toneClass}`}
@@ -687,10 +699,11 @@ export default function RaidsPage() {
                     variant: "info",
                   });
                 }}
-                className="shrink-0 px-2.5 py-1.5 rounded-lg text-white text-[11px] font-semibold border"
+                className="shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border"
                 style={{
                   backgroundColor: "rgba(var(--sys-accent-2-rgb), 0.9)",
                   borderColor: "rgba(var(--sys-rgb), 0.55)",
+                  color: "var(--sys-cta-fg, #ffffff)",
                 }}
               >
                 Apply {tdeeCheckin.recommendedKcal}

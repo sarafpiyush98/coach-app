@@ -13,6 +13,7 @@ export interface MonarchNativeBridge {
   cancelRestNotification(): void;
   checkOtaUpdate(): void;
   applyOtaUpdate(): void;
+  setOpenModalCount?(count: number): void;
 }
 
 declare global {
@@ -45,11 +46,11 @@ export function parseNativeAppInfo(raw: string): NativeAppInfo | null {
       versionName:
         typeof parsed.versionName === "string" && parsed.versionName.trim()
           ? parsed.versionName.trim()
-          : "3.4.0",
+          : "3.5.0",
       versionCode:
         typeof parsed.versionCode === "number" && Number.isFinite(parsed.versionCode)
           ? parsed.versionCode
-          : 340,
+          : 30500,
       activeOtaVersion:
         typeof parsed.activeOtaVersion === "string" && parsed.activeOtaVersion.trim()
           ? parsed.activeOtaVersion.trim()
@@ -141,6 +142,18 @@ export function applyNativeOtaUpdate(): void {
   }
   try {
     window.MonarchNative.applyOtaUpdate();
+  } catch {
+    // native bridge optional
+  }
+}
+
+export function setNativeOpenModalCount(count: number): void {
+  if (typeof window === "undefined" || !window.MonarchNative?.setOpenModalCount) {
+    return;
+  }
+  try {
+    const safeCount = Number.isFinite(count) ? Math.max(0, Math.round(count)) : 0;
+    window.MonarchNative.setOpenModalCount(safeCount);
   } catch {
     // native bridge optional
   }

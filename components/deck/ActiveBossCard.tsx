@@ -243,7 +243,7 @@ export function ActiveBossCard({
       {/* Top Eyebrow & Rank Badge */}
       <div className="flex items-center justify-between gap-2 min-w-0">
         <span className="sys-eyebrow truncate min-w-0">
-          [ ! DUNGEON GATE · FLOOR {raid.demonCastleFloor}/100 ]
+          [ ! DEMON CASTLE · FLOOR {raid.demonCastleFloor}/100 ]
         </span>
         <span
           className={`shrink-0 px-2 py-0.5 rounded border font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider ${rankBadge.toneClass}`}
@@ -355,11 +355,12 @@ export function ActiveBossCard({
             haptic("tick");
             onEnterGate();
           }}
-          className="h-12 w-full min-w-0 max-w-full overflow-hidden rounded-xl font-[family-name:var(--font-rajdhani)] uppercase tracking-wider font-bold text-sm text-white inline-flex items-center justify-center gap-2 px-3 transition-all border"
+          className="h-12 w-full min-w-0 max-w-full overflow-hidden rounded-xl font-[family-name:var(--font-rajdhani)] uppercase tracking-wider font-bold text-sm inline-flex items-center justify-center gap-2 px-3 transition-all border"
           style={{
             background:
               "linear-gradient(90deg, rgba(var(--sys-accent-2-rgb), 0.92), rgba(var(--sys-rgb), 0.85))",
             borderColor: "rgba(var(--sys-rgb), 0.72)",
+            color: "var(--sys-cta-fg, #ffffff)",
             boxShadow:
               "0 0 24px rgba(var(--sys-rgb), 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.25)",
           }}

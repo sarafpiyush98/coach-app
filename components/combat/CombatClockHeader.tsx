@@ -52,10 +52,17 @@ export const CombatClockHeader = memo(function CombatClockHeader({
   onClose,
 }: CombatClockHeaderProps) {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const pingedRestAtRef = useRef<number | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const pingedKeyRef = useRef<string | null>(null);
 
   const lastSetAtMs = activeSession?.lastSetAtMs ?? null;
   const sessionPaused = Boolean(activeSession?.pausedAtMs);
+
+  useEffect(() => {
+    if (!confirmReset) return;
+    const t = setTimeout(() => setConfirmReset(false), 3000);
+    return () => clearTimeout(t);
+  }, [confirmReset]);
 
   useEffect(() => {
     if (sessionPaused) return;
@@ -64,8 +71,9 @@ export const CombatClockHeader = memo(function CombatClockHeader({
       setNowMs(now);
       if (lastSetAtMs) {
         const sec = Math.floor((now - lastSetAtMs) / 1000);
-        if (targetSec > 0 && sec >= targetSec && pingedRestAtRef.current !== lastSetAtMs) {
-          pingedRestAtRef.current = lastSetAtMs;
+        const restKey = `${lastSetAtMs}:${targetSec}`;
+        if (targetSec > 0 && sec >= targetSec && pingedKeyRef.current !== restKey) {
+          pingedKeyRef.current = restKey;
           try {
             if (isNativeApk()) {
               nativeHaptic("quest");
@@ -114,8 +122,8 @@ export const CombatClockHeader = memo(function CombatClockHeader({
         : elapsedRestSec < targetSec + 90
           ? {
               label: "Ready",
-              color: "text-[#60a5fa]",
-              border: "border-[#3b6cf6]/45 bg-[#3b6cf6]/10",
+              color: "text-[var(--sys-accent)]",
+              border: "border-[var(--border-accent)] bg-[var(--surface-2)]",
             }
           : {
               label: "Long rest",
@@ -133,7 +141,14 @@ export const CombatClockHeader = memo(function CombatClockHeader({
               {splitTitle}
             </h2>
             {showBlockBadge && (
-              <span className="px-1.5 py-0.5 rounded bg-[#3b6cf6]/15 border border-[#3b6cf6]/35 font-mono text-[10px] font-semibold text-[#93c5fd] shrink-0">
+              <span
+                className="px-1.5 py-0.5 rounded border font-mono text-[10px] font-semibold shrink-0"
+                style={{
+                  backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                  borderColor: "rgba(var(--sys-rgb), 0.35)",
+                  color: "var(--sys-accent)",
+                }}
+              >
                 {blockLabel}
               </span>
             )}
@@ -171,11 +186,22 @@ export const CombatClockHeader = memo(function CombatClockHeader({
           )}
           {activeSessionHasProgress && (
             <button
-              onClick={onResetSession}
-              className="h-9 px-2.5 rounded-full bg-[var(--surface-2)] text-xs font-medium text-[var(--text-secondary)] inline-flex items-center gap-1"
-              title="Reset checked sets"
+              onClick={() => {
+                if (!confirmReset) {
+                  setConfirmReset(true);
+                  return;
+                }
+                setConfirmReset(false);
+                onResetSession();
+              }}
+              className={`h-9 px-2.5 rounded-full text-xs font-medium inline-flex items-center gap-1 transition-colors ${
+                confirmReset
+                  ? "bg-[#ef4444]/20 border border-[#ef4444]/50 text-[#fca5a5]"
+                  : "bg-[var(--surface-2)] text-[var(--text-secondary)]"
+              }`}
+              title={confirmReset ? "Tap again to confirm session reset" : "Reset checked sets"}
             >
-              <RotateCcw size={12} /> Reset
+              <RotateCcw size={12} /> {confirmReset ? "Confirm?" : "Reset"}
             </button>
           )}
           <button
@@ -206,7 +232,7 @@ export const CombatClockHeader = memo(function CombatClockHeader({
                 {clock.isPaused ? (
                   <Play size={10} className="text-[#4ade80]" />
                 ) : (
-                  <Pause size={10} className="text-[#60a5fa]" />
+                  <Pause size={10} style={{ color: "var(--sys-accent)" }} />
                 )}
                 <span>{formatRestDuration(workoutElapsedSec)}</span>
               </button>
@@ -229,7 +255,7 @@ export const CombatClockHeader = memo(function CombatClockHeader({
                       ? "text-[#fbbf24]"
                       : restRemainingSec <= 0
                         ? "text-[#4ade80]"
-                        : "text-[#93c5fd]"
+                        : "text-[var(--sys-accent)]"
                   }`}
                 >
                   {clock.isPaused
@@ -254,14 +280,14 @@ export const CombatClockHeader = memo(function CombatClockHeader({
                   className={`p-2.5 rounded-xl border transition-colors ${
                     (restRemainingSec ?? 0) <= 0 && !clock.isPaused
                       ? "bg-[#22c55e]/12 border-[#22c55e]/55 ready-pulse"
-                      : "bg-[#3b6cf6]/10 border-[#3b6cf6]/35"
+                      : "bg-[var(--surface-1)] border-[var(--border-accent)]"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span
                         className={`font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-widest ${
-                          (restRemainingSec ?? 0) <= 0 ? "text-[#4ade80]" : "text-[#93c5fd]"
+                          (restRemainingSec ?? 0) <= 0 ? "text-[#4ade80]" : "text-[var(--sys-accent)]"
                         }`}
                       >
                         {(restRemainingSec ?? 0) <= 0 ? "READY TO STRIKE" : "MANA RECOVERY"}
@@ -319,7 +345,7 @@ export const CombatClockHeader = memo(function CombatClockHeader({
                   }}
                   className={`h-7 px-2 rounded-lg font-mono text-[11px] border transition-colors ${
                     elapsedRestSec !== null && targetSec === sec
-                      ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd] font-semibold"
+                      ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--sys-accent)] font-semibold"
                       : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
@@ -334,7 +360,12 @@ export const CombatClockHeader = memo(function CombatClockHeader({
                   setNowMs(Date.now());
                   onUpdateRestTarget(targetSec);
                 }}
-                className="h-7 px-2.5 rounded-lg bg-[#3b6cf6]/15 border border-[#3b6cf6]/40 text-[#93c5fd] text-[11px] font-medium inline-flex items-center gap-1"
+                className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1"
+                style={{
+                  backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                  borderColor: "rgba(var(--sys-rgb), 0.42)",
+                  color: "var(--sys-accent)",
+                }}
               >
                 <Timer size={10} />
                 <span>{elapsedRestSec !== null ? "Reset" : "Start Rest"}</span>

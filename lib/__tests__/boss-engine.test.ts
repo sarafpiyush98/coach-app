@@ -15,6 +15,7 @@ import {
   computeMonarchStats,
   createEmptyDay,
   evaluateShadowExtractions,
+  getTodayKey,
   useMonarchStore,
   type DayRecord,
   type WorkoutLogSummary,
@@ -735,14 +736,14 @@ describe("Monarch v3.1 Boss Combat, Iron Trials, Identity & Store Engine", () =>
     const res = computeMonarchStatBreakdown(richState);
     expect(computeMonarchStats(richState)).toEqual(res.totals);
 
-    // STR: Lifts (1 + 1 + 1 + 2 = 5) + Tonnage (2) + PRs & Bench (8) + Allocated (2) = 17
+    // STR: Lifts (1 + 1 + 1 + 1 = 4) + Tonnage (2) + PRs & Bench (8) + Allocated (2) = 16
     expect(res.breakdown.STR.sources).toEqual([
-      { label: "Lifts", value: 5 },
+      { label: "Lifts", value: 4 },
       { label: "Tonnage", value: 2 },
       { label: "PRs & Bench", value: 8 },
       { label: "Allocated", value: 2 },
     ]);
-    expect(res.totals.STR).toBe(17);
+    expect(res.totals.STR).toBe(16);
 
     // AGI: Badminton & Cardio ((2 movements + 1 cardio_pool) * 2 = 6) + Steps (2) + Weight Lost (5) + Allocated (1) = 14
     expect(res.breakdown.AGI.sources).toEqual([
@@ -753,14 +754,14 @@ describe("Monarch v3.1 Boss Combat, Iron Trials, Identity & Store Engine", () =>
     ]);
     expect(res.totals.AGI).toBe(14);
 
-    // VIT: OMAD Seals (5) + Protein Days (2) + Recovery (3) + Allocated (3) = 13
+    // VIT: OMAD Seals (2 days dinnerSkipped, not double-counted with lateNightsSaved=3) + Protein Days (2) + Recovery (3) + Allocated (3) = 10
     expect(res.breakdown.VIT.sources).toEqual([
-      { label: "OMAD Seals", value: 5 },
+      { label: "OMAD Seals", value: 2 },
       { label: "Protein Days", value: 2 },
       { label: "Recovery", value: 3 },
       { label: "Allocated", value: 3 },
     ]);
-    expect(res.totals.VIT).toBe(13);
+    expect(res.totals.VIT).toBe(10);
 
     // INT: Reading (floor(35/15) + 1*5 = 7) + Macro Precision (2) + Good Weeks (1*2 = 2) + Allocated (1) = 12
     expect(res.breakdown.INT.sources).toEqual([
@@ -771,14 +772,14 @@ describe("Monarch v3.1 Boss Combat, Iron Trials, Identity & Store Engine", () =>
     ]);
     expect(res.totals.INT).toBe(12);
 
-    // DSC: Streak (6) + Sweeps & Comebacks ((1 + 1)*3 = 6) + Core Consistency (1 legacy + w1 + w2 = 3) + Allocated (4) = 19
+    // DSC: Streak (6) + Sweeps & Comebacks (1 + 1 = 2) + Core Consistency (1 legacy + w1 + w2 = 3) + Allocated (4) = 15
     expect(res.breakdown.DSC.sources).toEqual([
       { label: "Streak", value: 6 },
-      { label: "Sweeps & Comebacks", value: 6 },
+      { label: "Sweeps & Comebacks", value: 2 },
       { label: "Core Consistency", value: 3 },
       { label: "Allocated", value: 4 },
     ]);
-    expect(res.totals.DSC).toBe(19);
+    expect(res.totals.DSC).toBe(15);
 
       for (const k of ["STR", "AGI", "VIT", "INT", "DSC"] as const) {
         const sum = res.breakdown[k].sources.reduce((s, x) => s + x.value, 0);
@@ -786,6 +787,55 @@ describe("Monarch v3.1 Boss Combat, Iron Trials, Identity & Store Engine", () =>
         expect(res.totals[k]).toBe(sum);
         expect(res.breakdown[k].sources.every((s) => s.value > 0)).toBe(true);
       }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("activates dinnerOutMode for Sovereign Feast Pass and restDay for Hunter Recovery Pass", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 10, 12, 0, 0));
+      const todayKey = getTodayKey();
+      useMonarchStore.setState({
+        earnedXp: 6000,
+        totalPrs: 20,
+        days: {
+          "2026-12-08": {
+            ...createEmptyDay("2026-12-08"),
+            dinnerSkipped: true,
+            workouts: [
+              {
+                id: "w_gold",
+                timeIso: "2026-12-08T10:00:00+05:30",
+                split: "upper_a",
+                arena: "cg_gym",
+                gateRank: "regular",
+                setsCompleted: 20,
+                tonnageKg: 80000,
+                xpAwarded: 100,
+              },
+            ],
+          },
+          [todayKey]: {
+            ...createEmptyDay(todayKey),
+            dinnerSkipped: true,
+            dinnerOutMode: false,
+            restDay: false,
+          },
+        },
+      });
+
+      const feast = useMonarchStore.getState().purchaseStoreItem("pass_guilt_free_feast");
+      expect(feast.ok).toBe(true);
+      const afterFeast = useMonarchStore.getState().days[todayKey];
+      expect(afterFeast.dinnerOutMode).toBe(true);
+      expect(afterFeast.dinnerSkipped).toBe(false);
+
+      const recovery = useMonarchStore.getState().purchaseStoreItem("pass_recovery_spa");
+      expect(recovery.ok).toBe(true);
+      const afterRecovery = useMonarchStore.getState().days[todayKey];
+      expect(afterRecovery.restDay).toBe(true);
     } finally {
       vi.useRealTimers();
     }

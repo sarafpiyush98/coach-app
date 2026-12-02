@@ -19,6 +19,7 @@ import {
   type MovementKind,
 } from "@/lib/monarch-store";
 import { shiftDateKey, type WeightSeriesPoint } from "@/lib/weight-engine";
+import { useModalBackDismiss } from "@/lib/use-modal-back";
 import { playQuestComplete, playSystemPing } from "@/lib/sounds";
 
 const noopSubscribe = () => () => {};
@@ -35,6 +36,8 @@ export function SheetModal({
   title: string;
   children: React.ReactNode;
 }) {
+  useModalBackDismiss(open, onClose);
+
   return (
     <AnimatePresence>
       {open && (
@@ -97,7 +100,7 @@ function DateTargetSwitcher({
         onClick={() => onChange(todayKey)}
         className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors ${
           value === todayKey
-            ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd]"
+            ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--sys-accent)]"
             : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
         }`}
       >
@@ -109,7 +112,7 @@ function DateTargetSwitcher({
         onClick={() => onChange(yesterdayKey)}
         className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors disabled:opacity-40 ${
           value === yesterdayKey
-            ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd]"
+            ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--sys-accent)]"
             : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
         }`}
       >
@@ -224,7 +227,7 @@ function WeightSheetBody({
       <div className="p-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-2">
         <div className="flex items-center justify-between text-xs">
           <span className="font-medium text-[var(--text-primary)]">
-            Trend: <span className="font-mono text-[#60a5fa]">{store.weightEma} kg</span>
+            Trend: <span className="font-mono" style={{ color: "var(--sys-accent)" }}>{store.weightEma} kg</span>
           </span>
           <span className="font-mono text-[11px] text-[var(--text-muted)]">
             Best {store.bestWeightEma} kg · Raw {store.rawWeight} kg
@@ -310,7 +313,12 @@ function WeightSheetBody({
       <div className="flex gap-2">
         <button
           onClick={() => handleSaveWeight()}
-          className="flex-1 h-11 rounded-xl bg-[#3b6cf6] text-white text-sm font-semibold"
+          className="flex-1 h-11 rounded-xl border text-sm font-semibold transition-opacity hover:opacity-90"
+          style={{
+            backgroundColor: "var(--sys-accent-2)",
+            borderColor: "rgba(var(--sys-rgb), 0.55)",
+            color: "var(--sys-cta-fg, #ffffff)",
+          }}
         >
           Save weight
         </button>
@@ -396,7 +404,7 @@ function StepsSheetBody({
             {store.stepTarget.toLocaleString()}
           </p>
           {targetStepEquiv.sportStepEquiv > 0 && (
-            <p className="font-mono text-[11px] text-[#93c5fd] mt-0.5">
+            <p className="font-mono text-[11px] mt-0.5" style={{ color: "var(--sys-accent)" }}>
               Raw {targetStepEquiv.rawSteps.toLocaleString()} +{" "}
               {targetStepEquiv.sportStepEquiv.toLocaleString()} sport eq
             </p>
@@ -631,7 +639,7 @@ export function DeckModals({
                 onClick={() => handleSelectContext(ctx.id)}
                 className={`p-3 rounded-xl border text-left transition-colors ${
                   active
-                    ? "bg-[var(--surface-2)] border-[#3b6cf6] text-[var(--text-primary)]"
+                    ? "bg-[var(--surface-2)] border-[var(--sys-accent)] text-[var(--text-primary)]"
                     : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
                 }`}
               >
@@ -644,7 +652,7 @@ export function DeckModals({
 
         <div className="p-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-1">
           <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="font-semibold text-[#60a5fa]">
+            <span className="font-semibold" style={{ color: "var(--sys-accent)" }}>
               {CONTEXTS[store.context].label} rules
             </span>
             <span className="font-mono text-[var(--text-muted)]">
@@ -705,7 +713,7 @@ export function DeckModals({
 
           <div className="w-full p-3 rounded-xl bg-[var(--surface-0)] flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Sparkles size={14} className="text-[#60a5fa]" />
+              <Sparkles size={14} style={{ color: "var(--sys-accent)" }} />
               <div>
                 <p className="text-xs font-medium text-[var(--text-primary)]">Sound cues</p>
                 <p className="text-[11px] text-[var(--text-muted)]">Set timer chime &amp; completion tones</p>

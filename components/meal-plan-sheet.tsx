@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Plus, RotateCcw, Search, X } from "lucide-react";
 import { tierBadgeStyle } from "@/components/fuel-sheet";
@@ -17,6 +17,7 @@ import {
   type WeekdayKey,
 } from "@/lib/monarch-catalog";
 import { createEmptyDay, useMonarchStore } from "@/lib/monarch-store";
+import { useModalBackDismiss } from "@/lib/use-modal-back";
 import { useTodayKey } from "@/lib/use-today-key";
 import { playQuestComplete, playShadowArise, playSystemPing } from "@/lib/sounds";
 
@@ -111,17 +112,7 @@ export function MealPlanSheet({
     });
   }, [store.savedFoods, pickQuery]);
 
-  useEffect(() => {
-    if (!open) return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        if ((e.target as HTMLElement | null)?.tagName === "INPUT") return;
-        onClose();
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  useModalBackDismiss(open, onClose);
 
   if (!open) return null;
 
@@ -269,9 +260,17 @@ export function MealPlanSheet({
                   onClick={() => setSelectedDay(d.key)}
                   className={`py-1.5 rounded-lg text-[11px] font-medium flex flex-col items-center gap-0.5 transition-colors ${
                     isSelected
-                      ? "bg-[#3b6cf6] text-white"
+                      ? ""
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
+                  style={
+                    isSelected
+                      ? {
+                          backgroundColor: "var(--sys-accent-2)",
+                          color: "var(--sys-cta-fg, #ffffff)",
+                        }
+                      : undefined
+                  }
                 >
                   <span>{d.short}</span>
                   <span
@@ -387,8 +386,16 @@ export function MealPlanSheet({
                         className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition-colors ${
                           isLoggedToday
                             ? "bg-[#22c55e]/15 text-[#4ade80] border border-[#22c55e]/35"
-                            : "bg-[#3b6cf6] hover:bg-[#2f5ee5] text-white"
+                            : "hover:opacity-90"
                         }`}
+                        style={
+                          isLoggedToday
+                            ? undefined
+                            : {
+                                backgroundColor: "var(--sys-accent-2)",
+                                color: "var(--sys-cta-fg, #ffffff)",
+                              }
+                        }
                       >
                         {isLoggedToday ? <Check size={12} /> : <Plus size={12} />}
                         <span>{isLoggedToday ? "Logged" : "Log"}</span>
@@ -412,7 +419,8 @@ export function MealPlanSheet({
             {!pickerOpen ? (
               <button
                 onClick={() => setPickerOpen(true)}
-                className="w-full h-10 rounded-xl bg-[var(--surface-0)] hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium text-[#60a5fa] flex items-center justify-center gap-1.5 transition-colors"
+                className="w-full h-10 rounded-xl bg-[var(--surface-0)] hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
+                style={{ color: "var(--sys-accent)" }}
               >
                 <Plus size={14} />
                 <span>Add dish to {WEEKDAY_ORDER.find((d) => d.key === selectedDay)?.short} plan</span>
@@ -520,7 +528,11 @@ export function MealPlanSheet({
                   />
                   <button
                     type="submit"
-                    className="col-span-2 rounded-lg bg-[#3b6cf6] text-white text-[11px] font-semibold"
+                    className="col-span-2 rounded-lg text-[11px] font-semibold"
+                    style={{
+                      backgroundColor: "var(--sys-accent-2)",
+                      color: "var(--sys-cta-fg, #ffffff)",
+                    }}
                   >
                     Add
                   </button>

@@ -37,7 +37,7 @@ export const useToastStore = create<ToastState>((set) => ({
 /* ── Variant Styles ─────────────────────────────────── */
 
 const accentColor = {
-  info: "bg-[#3b6cf6]",
+  info: "bg-[var(--sys-accent)]",
   warning: "bg-[#f59e0b]",
   danger: "bg-[#ef4444]",
   success: "bg-[#22c55e]",
@@ -45,7 +45,7 @@ const accentColor = {
 } as const;
 
 const borderTone = {
-  info: "border-[#3b6cf6]/40",
+  info: "border-[var(--border-accent)]",
   warning: "border-[#f59e0b]/45",
   danger: "border-[#ef4444]/45",
   success: "border-[#22c55e]/45",
@@ -53,7 +53,7 @@ const borderTone = {
 } as const;
 
 const badgeTone = {
-  info: "text-[#93c5fd]",
+  info: "text-[var(--sys-accent)]",
   warning: "text-[#fcd34d]",
   danger: "text-[#fca5a5]",
   success: "text-[#4ade80]",
@@ -107,7 +107,7 @@ export function SystemToastContainer() {
   const toasts = useToastStore((s) => s.toasts);
 
   return (
-    <div className="fixed inset-x-0 top-0 z-[70] flex flex-col items-center gap-2 p-4 pointer-events-none">
+    <div className="fixed inset-x-0 top-0 z-[90] flex flex-col items-center gap-2 p-4 pointer-events-none">
       <AnimatePresence mode="popLayout">
         {toasts.map((t) => (
           <div key={t.id} className="pointer-events-auto w-full max-w-sm">

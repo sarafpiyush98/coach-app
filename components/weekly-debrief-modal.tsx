@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
@@ -22,6 +22,7 @@ import {
   useMonarchStore,
 } from "@/lib/monarch-store";
 import { haptic, playSystemPing } from "@/lib/sounds";
+import { useModalBackDismiss } from "@/lib/use-modal-back";
 import { useTodayKey } from "@/lib/use-today-key";
 import {
   computeAdaptiveTdeeCheckin,
@@ -44,14 +45,7 @@ export function WeeklyDebriefModal({
   const addToast = useToastStore((s) => s.add);
   const todayKey = useTodayKey();
 
-  useEffect(() => {
-    if (!open) return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  useModalBackDismiss(open, onClose);
 
   const debrief = useMemo(
     () =>
@@ -138,7 +132,7 @@ export function WeeklyDebriefModal({
             onClick={(e) => e.stopPropagation()}
             style={
               {
-                "--hud-corner-color": "rgba(96, 165, 250, 0.85)",
+                "--hud-corner-color": "rgba(var(--sys-rgb), 0.85)",
               } as React.CSSProperties
             }
             className="w-full max-w-md rounded-2xl system-window hud-corners p-5 space-y-3.5 max-h-[88vh] overflow-y-auto"
@@ -146,7 +140,14 @@ export function WeeklyDebriefModal({
             {/* Header */}
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 space-y-1">
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#3b6cf6]/15 border border-[#3b6cf6]/45 text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.2em] text-[#93c5fd]">
+                <div
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.2em]"
+                  style={{
+                    backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                    borderColor: "rgba(var(--sys-rgb), 0.45)",
+                    color: "var(--sys-accent)",
+                  }}
+                >
                   <Sparkles size={11} />
                   <span>[ ! WEEKLY SOVEREIGN REPORT ]</span>
                 </div>
@@ -169,7 +170,7 @@ export function WeeklyDebriefModal({
               <div className="p-2.5 rounded-xl bg-[var(--surface-0)]/85 border border-[var(--border-subtle)] min-w-0">
                 <div className="text-[10px] text-[var(--text-muted)] flex items-center justify-between gap-1">
                   <span>CORE GATES</span>
-                  <Dumbbell size={11} className="text-[#60a5fa] shrink-0" />
+                  <Dumbbell size={11} className="shrink-0" style={{ color: "var(--sys-accent)" }} />
                 </div>
                 <div className="text-sm font-bold text-white mt-0.5 truncate">
                   {debrief.coreGatesCleared}/3 min · {debrief.totalWorkouts} sessions
@@ -201,12 +202,15 @@ export function WeeklyDebriefModal({
             </div>
 
             {/* 2. Weight EMA + Adaptive TDEE */}
-            <div className="p-3 rounded-xl bg-[var(--surface-0)]/85 border border-[#3b6cf6]/30 space-y-1.5">
+            <div
+              className="p-3 rounded-xl bg-[var(--surface-0)]/85 border space-y-1.5"
+              style={{ borderColor: "rgba(var(--sys-rgb), 0.3)" }}
+            >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-mono text-[var(--text-muted)] flex items-center gap-1">
-                  <Scale size={11} className="text-[#93c5fd]" /> WEIGHT EMA &amp; ADAPTIVE TDEE
+                  <Scale size={11} style={{ color: "var(--sys-accent)" }} /> WEIGHT EMA &amp; ADAPTIVE TDEE
                 </span>
-                <span className="font-mono tabular-nums text-xs font-bold text-white shrink-0">
+                <span className="font-mono tabular-nums text-xs font-bold text-[var(--text-primary)] shrink-0">
                   {debrief.weightEmaKg} kg{" "}
                   <span
                     className={
@@ -218,7 +222,7 @@ export function WeeklyDebriefModal({
                   </span>
                 </span>
               </div>
-              <p className="text-xs font-medium text-[#93c5fd] leading-snug">
+              <p className="text-xs font-medium leading-snug" style={{ color: "var(--sys-accent)" }}>
                 {tdeeCheckin.headline}
               </p>
             </div>
@@ -264,9 +268,9 @@ export function WeeklyDebriefModal({
               <div className="p-2.5 rounded-xl bg-[var(--surface-0)]/85 border border-[var(--border-subtle)] min-w-0">
                 <div className="text-[10px] text-[var(--text-muted)] flex items-center justify-between gap-1">
                   <span>READING</span>
-                  <BookOpen size={11} className="text-[#60a5fa] shrink-0" />
+                  <BookOpen size={11} className="shrink-0" style={{ color: "var(--sys-accent)" }} />
                 </div>
-                <div className="text-sm font-bold text-white mt-0.5">
+                <div className="text-sm font-bold text-[var(--text-primary)] mt-0.5">
                   {debrief.readingPages7d} pages
                 </div>
               </div>
@@ -278,7 +282,12 @@ export function WeeklyDebriefModal({
                 type="button"
                 whileTap={{ scale: 0.97 }}
                 onClick={handleCopyAiBrief}
-                className="h-10 rounded-xl bg-[#3b6cf6]/15 border border-[#3b6cf6]/45 text-[#93c5fd] hover:bg-[#3b6cf6]/25 font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-colors"
+                className="h-10 rounded-xl border font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90"
+                style={{
+                  backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                  borderColor: "rgba(var(--sys-rgb), 0.45)",
+                  color: "var(--sys-accent)",
+                }}
               >
                 <Copy size={13} />
                 <span>Copy AI Coach Brief</span>
@@ -287,7 +296,13 @@ export function WeeklyDebriefModal({
                 type="button"
                 whileTap={{ scale: 0.97 }}
                 onClick={handleAcknowledge}
-                className="h-10 rounded-xl bg-[#3b6cf6] hover:bg-[#2a5be6] font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-widest text-white shadow-[0_0_18px_rgba(59,108,246,0.4)] transition-colors"
+                className="h-10 rounded-xl border font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-widest transition-opacity hover:opacity-90"
+                style={{
+                  backgroundColor: "var(--sys-accent-2)",
+                  borderColor: "rgba(var(--sys-rgb), 0.55)",
+                  color: "var(--sys-cta-fg, #ffffff)",
+                  boxShadow: "0 0 18px rgba(var(--sys-rgb), 0.28)",
+                }}
               >
                 Acknowledge
               </motion.button>

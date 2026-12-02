@@ -12,6 +12,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
 
@@ -183,7 +184,7 @@ object OtaUpdater {
                 val ready = readyDir(appContext)
 
                 zipFile.delete()
-                downloadFile(bundleUrl, zipFile, 10_000, 20_000)
+                downloadFile(bundleUrl, zipFile, 10_000, 20_000, remoteVersion)
 
                 if (!zipFile.isFile || zipFile.length() == 0L) {
                     zipFile.delete()
@@ -253,13 +254,21 @@ object OtaUpdater {
         urlString: String,
         destFile: File,
         connectTimeoutMs: Int,
-        readTimeoutMs: Int
+        readTimeoutMs: Int,
+        remoteVersion: String = ""
     ) {
-        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+        val separator = if (urlString.contains("?")) "&" else "?"
+        val resolvedUrl = if (remoteVersion.isNotEmpty()) {
+            "$urlString${separator}v=${URLEncoder.encode(remoteVersion, "UTF-8")}"
+        } else {
+            urlString
+        }
+        val conn = (URL(resolvedUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = connectTimeoutMs
             readTimeout = readTimeoutMs
             instanceFollowRedirects = true
+            setRequestProperty("Cache-Control", "no-cache")
             setRequestProperty("User-Agent", "Monarch-Android/${BuildConfig.VERSION_NAME}")
         }
         try {

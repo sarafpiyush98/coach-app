@@ -64,8 +64,8 @@ export function WeightTrendChart({
       >
         <defs>
           <linearGradient id="emaArea" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#3b6cf6" stopOpacity="0.24" />
-            <stop offset="100%" stopColor="#3b6cf6" stopOpacity="0.0" />
+            <stop offset="0%" stopColor="var(--sys-accent)" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="var(--sys-accent)" stopOpacity="0.0" />
           </linearGradient>
         </defs>
 
@@ -110,7 +110,7 @@ export function WeightTrendChart({
         {/* Continuous EMA Trend Line */}
         <polyline
           fill="none"
-          stroke="#3b6cf6"
+          stroke="var(--sys-accent)"
           strokeWidth={2.2}
           strokeLinejoin="round"
           strokeLinecap="round"

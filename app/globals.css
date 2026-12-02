@@ -48,6 +48,7 @@ html[data-monarch-theme="monarch_cyan"] {
   --sys-accent-2: #2b7fff;
   --sys-rgb: 0, 212, 255;
   --sys-accent-2-rgb: 43, 127, 255;
+  --sys-cta-fg: #ffffff;
 
   /* Text hierarchy */
   --text-primary: #f3f6fc;
@@ -112,7 +113,10 @@ html[data-monarch-theme="blood_igris"] {
   --sys-accent-2: #e11d48;
   --sys-rgb: 255, 46, 76;
   --sys-accent-2-rgb: 225, 29, 72;
+  --sys-cta-fg: #ffffff;
   --accent-dim: #9f1239;
+  --text-secondary: #d4d4d8;
+  --text-muted: #a1a1aa;
 }
 
 html[data-monarch-theme="shadow_violet"] {
@@ -126,6 +130,7 @@ html[data-monarch-theme="shadow_violet"] {
   --sys-accent-2: #7c3aed;
   --sys-rgb: 168, 85, 247;
   --sys-accent-2-rgb: 124, 58, 237;
+  --sys-cta-fg: #ffffff;
   --accent-dim: #5b21b6;
 }
 
@@ -140,7 +145,10 @@ html[data-monarch-theme="white_flame"] {
   --sys-accent-2: #e2e8f0;
   --sys-rgb: 245, 158, 11;
   --sys-accent-2-rgb: 226, 232, 240;
+  --sys-cta-fg: #090805;
   --accent-dim: #b45309;
+  --text-secondary: #d6d3d1;
+  --text-muted: #a8a29e;
 }
 
 .dark {
@@ -196,7 +204,7 @@ html[data-monarch-theme="white_flame"] {
     linear-gradient(
       180deg,
       rgba(var(--sys-surface-rgb), 0.94) 0%,
-      rgba(4, 7, 15, 0.96) 100%
+      var(--surface-0) 100%
     );
   border: 1px solid rgba(var(--sys-rgb), 0.32);
   box-shadow:
@@ -219,26 +227,6 @@ html[data-monarch-theme="white_flame"] {
   box-shadow: inset 0 1px 0 rgba(var(--sys-rgb), 0.14);
 }
 
-.monarch-hero {
-  background:
-    repeating-linear-gradient(
-      0deg,
-      rgba(255, 255, 255, 0.014) 0px,
-      rgba(255, 255, 255, 0.014) 1px,
-      transparent 1px,
-      transparent 3px
-    ),
-    linear-gradient(
-      180deg,
-      rgba(var(--sys-surface-rgb), 0.96) 0%,
-      rgba(4, 7, 15, 0.96) 100%
-    );
-  border: 1px solid rgba(var(--sys-rgb), 0.34);
-  box-shadow:
-    inset 0 1px 0 rgba(var(--sys-rgb), 0.22),
-    0 0 28px rgba(var(--sys-rgb), 0.1);
-}
-
 /* Progress fills */
 .progress-blue {
   background: linear-gradient(
@@ -246,10 +234,6 @@ html[data-monarch-theme="white_flame"] {
     rgba(var(--sys-accent-2-rgb), 0.88),
     var(--sys-accent)
   );
-}
-
-.progress-purple {
-  background: linear-gradient(90deg, rgba(139, 92, 246, 0.85), #a855f7);
 }
 
 .progress-gold {
@@ -286,7 +270,7 @@ html[data-monarch-theme="white_flame"] {
     linear-gradient(
       180deg,
       rgba(var(--sys-surface-rgb), 0.92) 0%,
-      rgba(4, 7, 15, 0.95) 100%
+      var(--surface-0) 100%
     );
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);

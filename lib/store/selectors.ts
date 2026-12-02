@@ -542,7 +542,6 @@ export function computeStreakAndCombo(
   const todayKey = getTodayKey(today);
   const todayRec = days[todayKey];
   const todayDone = isDayActive(todayRec);
-  const todayClearedPenalty = Boolean(todayRec?.penaltyQuestCleared);
   const startOffset = todayDone ? 0 : 1;
 
   for (let i = startOffset; i < 90; i++) {
@@ -559,8 +558,18 @@ export function computeStreakAndCombo(
       consecutiveRestOnly++;
     } else if (rec?.restDay) {
       break;
-    } else if (i === 1 && todayClearedPenalty) {
-      // Clearing today's Penalty Quest bridges 1 missed yesterday without consuming Igris Shield
+    } else if (
+      i >= 1 &&
+      (() => {
+        const nextDayKey = shiftDateKey(todayKey, -(i - 1));
+        const nextDayClearedPenalty = Boolean(days[nextDayKey]?.penaltyQuestCleared);
+        return (
+          nextDayClearedPenalty &&
+          (todayKey < EPOCH_START_DATE || nextDayKey >= EPOCH_START_DATE)
+        );
+      })()
+    ) {
+      // Clearing Penalty Quest on the following day bridges 1 missed day without consuming Igris Shield
       consecutiveRestOnly = 0;
     } else if (i < 7 && shieldAvailable) {
       // Only consume Igris Shield when it actually bridges a missed day before an earlier active/rest day
@@ -948,7 +957,10 @@ export function computeMonarchStatBreakdown(
   const totalWorkouts =
     (state.legacyWorkouts ?? 0) +
     allDays.reduce(
-      (s, d) => s + (d.workouts?.length ?? 0) + (d.survivalFloorCleared ? 1 : 0),
+      (s, d) =>
+        s +
+        (d.workouts?.length ?? 0) +
+        ((d.workouts?.length ?? 0) === 0 && d.survivalFloorCleared ? 1 : 0),
       0
     );
   const totalTonnageKg = epochDays.reduce(
@@ -1001,9 +1013,8 @@ export function computeMonarchStatBreakdown(
   ]);
 
   // VIT
-  const omadSeals =
-    (state.lateNightsSaved ?? 0) +
-    allDays.filter((d) => Boolean(d.dinnerSkipped)).length;
+  const daysOmadCount = allDays.filter((d) => Boolean(d.dinnerSkipped)).length;
+  const omadSeals = allDays.length > 0 ? daysOmadCount : (state.lateNightsSaved ?? 0);
   let proteinDays = 0;
   let recoverySignals = 0;
   let macroPrecisionDays = 0;
@@ -1051,14 +1062,13 @@ export function computeMonarchStatBreakdown(
   // DSC
   const { activeStreak } = computeStreakAndCombo(state.days ?? {});
   const bestStreak = Math.max(state.bestActiveStreak ?? 0, activeStreak);
-  const sweepsAndComebacks =
-    allDays.reduce(
-      (s, d) =>
-        s +
-        (d.dailyQuestSweepXpAwarded ? 1 : 0) +
-        (d.penaltyQuestCleared ? 1 : 0),
-      0
-    ) * 3;
+  const sweepsAndComebacks = allDays.reduce(
+    (s, d) =>
+      s +
+      (d.dailyQuestSweepXpAwarded ? 1 : 0) +
+      (d.penaltyQuestCleared ? 1 : 0),
+    0
+  );
   const totalCoreWorkouts =
     (state.legacyWorkouts ?? 0) +
     allDays.reduce(

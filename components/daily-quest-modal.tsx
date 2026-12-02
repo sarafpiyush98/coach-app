@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertTriangle, Check, ChevronRight, Droplets, Pill, Shield, Sparkles, X, Zap } from "lucide-react";
 import type {
@@ -10,6 +9,7 @@ import type {
   PenaltyQuestStatus,
 } from "@/lib/monarch-store";
 import { haptic } from "@/lib/sounds";
+import { useModalBackDismiss } from "@/lib/use-modal-back";
 
 const PENALTY_COMEBACK_OPTIONS: Array<{
   choice: PenaltyQuestChoice;
@@ -105,14 +105,7 @@ export function DailyQuestModal({
   penaltyStatus,
   onClearPenaltyQuest,
 }: DailyQuestModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  useModalBackDismiss(open, onClose);
 
   const isComplete = mode === "complete" || status.allDone;
 
@@ -139,7 +132,7 @@ export function DailyQuestModal({
               {
                 "--hud-corner-color": isComplete
                   ? "rgba(74, 222, 128, 0.85)"
-                  : "rgba(96, 165, 250, 0.8)",
+                  : "rgba(var(--sys-rgb), 0.8)",
               } as React.CSSProperties
             }
             className="w-full max-w-md rounded-2xl system-window hud-corners p-5 space-y-4 max-h-[88vh] overflow-y-auto"
@@ -151,13 +144,22 @@ export function DailyQuestModal({
                   className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.2em] ${
                     isComplete
                       ? "bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80]"
-                      : "bg-[#3b6cf6]/15 border-[#3b6cf6]/45 text-[#93c5fd]"
+                      : ""
                   }`}
+                  style={
+                    isComplete
+                      ? undefined
+                      : {
+                          backgroundColor: "rgba(var(--sys-rgb), 0.14)",
+                          borderColor: "rgba(var(--sys-rgb), 0.45)",
+                          color: "var(--sys-accent)",
+                        }
+                  }
                 >
                   <Sparkles size={11} />
                   <span>{isComplete ? "[ ! DAILY QUEST COMPLETE ]" : "[ ! QUEST INFO ]"}</span>
                 </div>
-                <h2 className="font-[family-name:var(--font-rajdhani)] text-xl font-bold uppercase tracking-wider text-white">
+                <h2 className="font-[family-name:var(--font-rajdhani)] text-xl font-bold uppercase tracking-wider text-[var(--text-primary)]">
                   Daily Quest - Strength Prep
                 </h2>
               </div>
@@ -173,7 +175,10 @@ export function DailyQuestModal({
 
             {/* 5 Daily Quests */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-widest text-[#93c5fd]">
+              <div
+                className="flex items-center justify-between text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-widest"
+                style={{ color: "var(--sys-accent)" }}
+              >
                 <span>GOAL</span>
                 <span>
                   {status.completedCount} / {status.totalCount} CLEARED
@@ -194,7 +199,7 @@ export function DailyQuestModal({
                     className={`w-full px-3 py-2.5 rounded-xl border flex items-center justify-between gap-3 text-left transition-colors ${
                       item.done
                         ? "bg-[#22c55e]/10 border-[#22c55e]/35"
-                        : "bg-[var(--surface-0)]/80 border-[var(--border-subtle)] hover:border-[#3b6cf6]/50"
+                        : "bg-[var(--surface-0)]/80 border-[var(--border-subtle)] hover:border-[var(--border-accent)]"
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -202,8 +207,13 @@ export function DailyQuestModal({
                         className={`w-4 h-4 rounded-[4px] border flex items-center justify-center shrink-0 transition-colors ${
                           item.done
                             ? "bg-[#22c55e] border-[#22c55e] text-[#051b0e] shadow-[0_0_8px_rgba(34,197,94,0.6)]"
-                            : "border-[#3b6cf6]/55 bg-[var(--surface-1)]"
+                            : "bg-[var(--surface-1)]"
                         }`}
+                        style={
+                          item.done
+                            ? undefined
+                            : { borderColor: "rgba(var(--sys-rgb), 0.55)" }
+                        }
                       >
                         {item.done && <Check size={11} strokeWidth={3} />}
                       </span>
@@ -220,9 +230,8 @@ export function DailyQuestModal({
 
                     <div className="flex items-center gap-1.5 shrink-0 font-mono text-[11px]">
                       <span
-                        className={
-                          item.done ? "text-[#4ade80] font-semibold" : "text-[#93c5fd]"
-                        }
+                        className={item.done ? "text-[#4ade80] font-semibold" : undefined}
+                        style={item.done ? undefined : { color: "var(--sys-accent)" }}
                       >
                         [{item.progress}]
                       </span>
@@ -267,9 +276,18 @@ export function DailyQuestModal({
                   }
                   className={`h-8 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
                     electrolytesDone
-                      ? "bg-[#3b6cf6]/15 border-[#3b6cf6]/40 text-[#93c5fd]"
+                      ? ""
                       : "bg-[var(--surface-0)]/80 border-[var(--border-subtle)] text-[var(--text-secondary)]"
                   }`}
+                  style={
+                    electrolytesDone
+                      ? {
+                          backgroundColor: "rgba(var(--sys-rgb), 0.15)",
+                          borderColor: "rgba(var(--sys-rgb), 0.42)",
+                          color: "var(--sys-accent)",
+                        }
+                      : undefined
+                  }
                 >
                   <Zap size={11} />
                   <span>Salt/ORS</span>
@@ -349,11 +367,21 @@ export function DailyQuestModal({
                 haptic("tick");
                 onClose();
               }}
-              className={`w-full h-11 rounded-xl font-[family-name:var(--font-rajdhani)] text-sm font-bold uppercase tracking-widest text-white transition-colors ${
+              className={`w-full h-11 rounded-xl font-[family-name:var(--font-rajdhani)] text-sm font-bold uppercase tracking-widest transition-colors border ${
                 isComplete
-                  ? "bg-[#22c55e] hover:bg-[#16a34a] text-[#051b0e] shadow-[0_0_20px_rgba(34,197,94,0.35)]"
-                  : "bg-[#3b6cf6] hover:bg-[#2a5be6] shadow-[0_0_20px_rgba(59,108,246,0.4)]"
+                  ? "bg-[#22c55e] hover:bg-[#16a34a] border-[#22c55e]/60 text-[#051b0e] shadow-[0_0_20px_rgba(34,197,94,0.35)]"
+                  : "hover:opacity-90"
               }`}
+              style={
+                isComplete
+                  ? undefined
+                  : {
+                      backgroundColor: "var(--sys-accent-2)",
+                      borderColor: "rgba(var(--sys-rgb), 0.55)",
+                      color: "var(--sys-cta-fg, #ffffff)",
+                      boxShadow: "0 0 20px rgba(var(--sys-rgb), 0.3)",
+                    }
+              }
             >
               {isComplete ? "ENTER SYSTEM" : "ACCEPT QUEST"}
             </motion.button>

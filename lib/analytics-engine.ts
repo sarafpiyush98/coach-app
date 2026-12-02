@@ -88,6 +88,7 @@ export interface Adherence14dSummary {
   startDate: string;
   endDate: string;
   windowDays: number;
+  loggedDays: number;
   workoutsCount: number;
   proteinHitDays: number;
   proteinHitRatePct: number;
@@ -528,6 +529,7 @@ export function compute14DayAdherence(
       startDate: EPOCH_START_DATE,
       endDate,
       windowDays: 0,
+      loggedDays: 0,
       workoutsCount: 0,
       proteinHitDays: 0,
       proteinHitRatePct: 0,
@@ -549,6 +551,7 @@ export function compute14DayAdherence(
   void kcalTarget;
   void stepTarget;
 
+  let loggedDays = 0;
   let workoutsCount = 0;
   let proteinHitDays = 0;
   let omadSealedDays = 0;
@@ -570,6 +573,20 @@ export function compute14DayAdherence(
     const dt = shiftDateKey(startDate, i);
     const day = days?.[dt];
     if (!day) continue;
+
+    const hasAnyLog =
+      (day.workouts ?? []).length > 0 ||
+      (day.movements ?? []).length > 0 ||
+      (day.foods ?? []).length > 0 ||
+      (day.readingLogs ?? []).length > 0 ||
+      Boolean(day.survivalFloorCleared) ||
+      Boolean(day.dinnerSkipped) ||
+      Boolean(day.restDay) ||
+      (day.samsungSteps ?? 0) > 0 ||
+      typeof day.scaleWeightKg === "number";
+    if (hasAnyLog) {
+      loggedDays += 1;
+    }
 
     workoutsCount += (day.workouts ?? []).length;
 
@@ -610,6 +627,7 @@ export function compute14DayAdherence(
     startDate,
     endDate,
     windowDays,
+    loggedDays,
     workoutsCount,
     proteinHitDays,
     proteinHitRatePct: Math.round((proteinHitDays / windowDays) * 100),

@@ -14,6 +14,7 @@ import {
 import {
   computeWorkoutClock,
   formatRestDuration,
+  isActiveSessionAliveForDate,
   type ActiveWorkoutSession,
 } from "@/lib/monarch-store";
 
@@ -33,7 +34,7 @@ export function ActiveResumeBanner({
   onResume,
 }: ActiveResumeBannerProps) {
   const summary = useMemo(() => {
-    if (!activeSession || activeSession.date !== todayKey) return null;
+    if (!activeSession || !isActiveSessionAliveForDate(activeSession, todayKey)) return null;
     const exercises = getPrescribedWorkout(
       activeSession.arena,
       activeSession.split,
@@ -82,10 +83,10 @@ export function ActiveResumeBanner({
   return (
     <button
       onClick={() => onResume(summary.split, summary.arena, summary.gateRank)}
-      className="w-full rounded-2xl px-4 py-3 bg-[var(--surface-1)] border border-[#3b6cf6]/40 flex items-center justify-between text-left"
+      className="w-full rounded-2xl px-4 py-3 bg-[var(--surface-1)] border border-[var(--border-accent)] flex items-center justify-between text-left"
     >
       <div className="flex items-center gap-2.5 min-w-0">
-        <Timer size={15} className="text-[#60a5fa] shrink-0" />
+        <Timer size={15} className="shrink-0" style={{ color: "var(--sys-accent)" }} />
         <span className="text-xs font-medium text-[var(--text-primary)] truncate">
           {formatSplitTitle(summary.split)} · {formatRestDuration(clock.elapsedWorkoutSec)} ·{" "}
           {summary.checkedSets}/{summary.totalSets} sets
@@ -95,7 +96,9 @@ export function ActiveResumeBanner({
           {clock.isPaused ? " (Paused)" : ""}
         </span>
       </div>
-      <span className="text-xs font-semibold text-[#60a5fa] shrink-0">Resume</span>
+      <span className="text-xs font-semibold shrink-0" style={{ color: "var(--sys-accent)" }}>
+        Resume
+      </span>
     </button>
   );
 }

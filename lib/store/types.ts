@@ -201,6 +201,7 @@ export interface ActiveSetDraft {
   weightKg: number;
   reps: number;
   done: boolean;
+  repsCustomized?: boolean;
 }
 
 export interface BonusExerciseDraft {
@@ -433,6 +434,7 @@ export interface MonarchActions {
     avgRestSec: number | null;
     bossDamageDealt: number;
   };
+  removeWorkoutEntry: (dateKey: string, workoutId: string) => void;
   setWorkoutEffort: (
     dateKey: string,
     workoutId: string,

@@ -66,6 +66,7 @@ import {
   getAmbientShadow,
   getDailyReadingPages,
   getDailyTotals,
+  getLastWorkoutEffort,
   isBellionUnlocked,
   levelFromMonarchXp,
   MOVEMENT_PRESETS,
@@ -921,6 +922,14 @@ export default function CommandDeckPage() {
   const sleepLowAlert = Boolean(
     today.sleepHours && today.sleepHours > 0 && today.sleepHours < 5.5 && !store.lowMana
   );
+  const lastEffort = useMemo(() => getLastWorkoutEffort(store.days), [store.days]);
+  const fatigueGuardAlert = Boolean(
+    !sleepLowAlert &&
+      !store.lowMana &&
+      !workoutDoneToday &&
+      lastEffort &&
+      (lastEffort.effort === "fatigued" || lastEffort.consecutiveHard >= 2)
+  );
 
   const quickThreePresets = useMemo(() => {
     const others = contextPresets.filter((p) => p.id !== "whey_skyr_seal");
@@ -1190,6 +1199,7 @@ export default function CommandDeckPage() {
       {(store.coachBanner.trim() ||
         activeResume ||
         sleepLowAlert ||
+        fatigueGuardAlert ||
         deload.recommended ||
         actionableDirective) && (
         <div className="space-y-2.5">
@@ -1226,6 +1236,35 @@ export default function CommandDeckPage() {
               >
                 Low Mana
               </button>
+            </div>
+          )}
+
+          {fatigueGuardAlert && lastEffort && (
+            <div className="rounded-2xl px-4 py-3 bg-[#8b5cf6]/10 border border-[#8b5cf6]/35 flex items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-[#c4b5fd]">
+                  {lastEffort.effort === "fatigued"
+                    ? "BERU · FATIGUE GUARD ACTIVE"
+                    : `BERU · ${lastEffort.consecutiveHard} HARD SESSIONS LOGGED`}
+                </p>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                  Take 2 recovery sets (Low Mana) or clear a 5m Floor today.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  onClick={handleToggleLowMana}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#8b5cf6] text-white text-xs font-semibold"
+                >
+                  Low Mana
+                </button>
+                <button
+                  onClick={(e) => handleClear5mFloor({ x: e.clientX, y: e.clientY })}
+                  className="px-2.5 py-1.5 rounded-lg bg-[var(--surface-2)] text-[#4ade80] text-xs font-medium"
+                >
+                  5m Floor
+                </button>
+              </div>
             </div>
           )}
 

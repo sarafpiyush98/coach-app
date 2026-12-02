@@ -390,7 +390,7 @@ export default function HunterStatusPage() {
         <div className="p-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-[11px] space-y-1 text-[var(--text-secondary)]">
           <p>
             <strong className="text-[var(--text-primary)]">1.</strong> Paste{" "}
-            <code className="text-[#60a5fa]">MONARCH_APPS_SCRIPT.gs</code> (v5) into{" "}
+            <code className="text-[#60a5fa]">MONARCH_APPS_SCRIPT.gs</code> (v7) into{" "}
             <code className="text-[#60a5fa]">MONARCH_LEDGER</code> -&gt; Deploy Web App.
           </p>
           <p>

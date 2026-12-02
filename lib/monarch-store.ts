@@ -139,6 +139,26 @@ export interface SavedFoodItem {
   createdAtIso: string;
 }
 
+export type SessionEffort = "easy" | "solid" | "grinder" | "fatigued";
+
+export interface LoggedSetDetail {
+  setNumber: number;
+  weightKg: number;
+  reps: number;
+  restAfterSec?: number;
+}
+
+export interface LoggedExerciseDetail {
+  key: string;
+  name: string;
+  muscleGroup: string;
+  swapped?: boolean;
+  sets: LoggedSetDetail[];
+  bestE1rm: number;
+  tonnageKg: number;
+  allSetsAtCap?: boolean;
+}
+
 export interface WorkoutLogSummary {
   id: string;
   timeIso: string;
@@ -154,6 +174,10 @@ export interface WorkoutLogSummary {
   durationMin?: number;
   totalRestSec?: number;
   avgRestSec?: number | null;
+  tonnageKg?: number;
+  exercises?: LoggedExerciseDetail[];
+  effort?: SessionEffort;
+  notes?: string;
 }
 
 export type MovementKind =
@@ -402,7 +426,11 @@ export interface MonarchActions {
     durationMin?: number;
     totalRestSec?: number;
     avgRestSec?: number | null;
+    tonnageKg?: number;
+    exerciseDetails?: LoggedExerciseDetail[];
   }) => {
+    workoutId: string;
+    dateKey: string;
     xpAwarded: number;
     isPr: boolean;
     prsHit: number;
@@ -413,6 +441,12 @@ export interface MonarchActions {
     totalRestSec: number;
     avgRestSec: number | null;
   };
+  setWorkoutEffort: (
+    dateKey: string,
+    workoutId: string,
+    effort: SessionEffort,
+    notes?: string
+  ) => void;
   logQuickMovement: (kind: MovementKind) => { xpAwarded: number; verticalGainM: number };
   logFoodPreset: (
     presetId: string,
@@ -927,6 +961,40 @@ export function computeDailyQuestStatus(
   };
 }
 
+export function getLastWorkoutEffort(days: Record<string, DayRecord>): {
+  effort: SessionEffort;
+  date: string;
+  consecutiveHard: number;
+} | null {
+  const entries: Array<{ date: string; timeIso: string; effort: SessionEffort }> = [];
+  for (const [dateKey, day] of Object.entries(days ?? {})) {
+    for (const wo of day?.workouts ?? []) {
+      if (wo.effort) {
+        entries.push({ date: dateKey, timeIso: wo.timeIso, effort: wo.effort });
+      }
+    }
+  }
+  if (entries.length === 0) return null;
+  entries.sort((a, b) => {
+    if (a.date !== b.date) return b.date.localeCompare(a.date);
+    return b.timeIso.localeCompare(a.timeIso);
+  });
+
+  let consecutiveHard = 0;
+  for (const item of entries) {
+    if (item.effort === "grinder" || item.effort === "fatigued") {
+      consecutiveHard += 1;
+    } else {
+      break;
+    }
+  }
+  return {
+    effort: entries[0].effort,
+    date: entries[0].date,
+    consecutiveHard,
+  };
+}
+
 export function computeReadingStreak(
   days: Record<string, DayRecord>,
   minPages = 5,
@@ -1293,6 +1361,7 @@ function enqueuePending(existing: string[], dateKey: string): string[] {
 
 let syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let inFlightSync: Promise<{ ok: boolean; message: string }> | null = null;
+let backupDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 function fireWebhookIfConfigured(
   webhookUrl: string,
@@ -1306,6 +1375,20 @@ function fireWebhookIfConfigured(
     syncDebounceTimer = null;
     triggerSync().catch(() => {});
   }, 1200);
+}
+
+function fireBackupIfConfigured(
+  webhookUrl: string,
+  triggerBackup?: () => Promise<unknown>
+) {
+  if (!webhookUrl.trim() || typeof window === "undefined" || !triggerBackup) return;
+  if (backupDebounceTimer) {
+    clearTimeout(backupDebounceTimer);
+  }
+  backupDebounceTimer = setTimeout(() => {
+    backupDebounceTimer = null;
+    triggerBackup().catch(() => {});
+  }, 2600);
 }
 
 // ============================================================
@@ -2138,6 +2221,8 @@ export const useMonarchStore = create<MonarchStore>()(
         durationMin,
         totalRestSec,
         avgRestSec,
+        tonnageKg,
+        exerciseDetails,
       }) => {
         const key = getTodayKey();
         const state = get();
@@ -2245,6 +2330,9 @@ export const useMonarchStore = create<MonarchStore>()(
           durationMin: resolvedDurationMin > 0 ? resolvedDurationMin : undefined,
           totalRestSec: resolvedTotalRestSec > 0 ? resolvedTotalRestSec : undefined,
           avgRestSec: resolvedAvgRestSec,
+          tonnageKg: tonnageKg && tonnageKg > 0 ? Math.round(tonnageKg) : undefined,
+          exercises:
+            exerciseDetails && exerciseDetails.length > 0 ? exerciseDetails : undefined,
         };
 
         const updatedDays = {
@@ -2275,8 +2363,11 @@ export const useMonarchStore = create<MonarchStore>()(
         });
 
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
+        fireBackupIfConfigured(state.webhookUrl, get().backupSnapshotToLedger);
 
         return {
+          workoutId: summary.id,
+          dateKey: key,
           xpAwarded,
           isPr,
           prsHit,
@@ -2287,6 +2378,32 @@ export const useMonarchStore = create<MonarchStore>()(
           totalRestSec: resolvedTotalRestSec,
           avgRestSec: resolvedAvgRestSec,
         };
+      },
+
+      setWorkoutEffort: (dateKey, workoutId, effort, notes) => {
+        const state = get();
+        const existing = state.days[dateKey];
+        if (!existing) return;
+        const idx = existing.workouts.findIndex((w) => w.id === workoutId);
+        if (idx === -1) return;
+        const nextWorkouts = [...existing.workouts];
+        nextWorkouts[idx] = {
+          ...nextWorkouts[idx],
+          effort,
+          notes: notes !== undefined ? notes.trim() || undefined : nextWorkouts[idx].notes,
+        };
+        set({
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, dateKey),
+          days: {
+            ...state.days,
+            [dateKey]: {
+              ...existing,
+              workouts: nextWorkouts,
+            },
+          },
+        });
+        fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
+        fireBackupIfConfigured(state.webhookUrl, get().backupSnapshotToLedger);
       },
 
       logQuickMovement: (kind) => {
@@ -3078,6 +3195,78 @@ export const useMonarchStore = create<MonarchStore>()(
             };
           });
 
+          const workoutEvents: Array<{
+            date: string;
+            workoutId: string;
+            timeIso: string;
+            split: string;
+            arena: string;
+            gateRank: string;
+            effort: string;
+            exerciseKey: string;
+            exerciseName: string;
+            muscleGroup: string;
+            setNumber: number;
+            weightKg: number;
+            reps: number;
+            restAfterSec: number | "";
+            bestE1rm: number;
+            tonnageKg: number;
+          }> = [];
+          const mealEvents: Array<{
+            date: string;
+            mealId: string;
+            timeIso: string;
+            slot: string;
+            label: string;
+            spot: string;
+            kcal: number;
+            proteinG: number;
+            multiplier: number;
+          }> = [];
+
+          for (const dt of datesToPush) {
+            const day = state.days[dt];
+            if (!day) continue;
+            for (const wo of day.workouts ?? []) {
+              for (const ex of wo.exercises ?? []) {
+                for (const st of ex.sets ?? []) {
+                  workoutEvents.push({
+                    date: dt,
+                    workoutId: wo.id,
+                    timeIso: wo.timeIso,
+                    split: wo.split,
+                    arena: wo.arena,
+                    gateRank: wo.gateRank,
+                    effort: wo.effort ?? "",
+                    exerciseKey: ex.key,
+                    exerciseName: ex.name,
+                    muscleGroup: ex.muscleGroup,
+                    setNumber: st.setNumber,
+                    weightKg: st.weightKg,
+                    reps: st.reps,
+                    restAfterSec: st.restAfterSec ?? "",
+                    bestE1rm: ex.bestE1rm,
+                    tonnageKg: ex.tonnageKg,
+                  });
+                }
+              }
+            }
+            for (const fd of day.foods ?? []) {
+              mealEvents.push({
+                date: dt,
+                mealId: fd.id,
+                timeIso: fd.timeIso,
+                slot: fd.slot ?? "",
+                label: fd.label,
+                spot: fd.spot ?? "",
+                kcal: fd.kcal,
+                proteinG: fd.proteinG,
+                multiplier: fd.multiplier ?? 1,
+              });
+            }
+          }
+
           try {
             const res = await fetch(url, {
               method: "POST",
@@ -3087,6 +3276,8 @@ export const useMonarchStore = create<MonarchStore>()(
                 reason: "two_way_sync",
                 token: state.syncToken?.trim() || undefined,
                 days: pushDays,
+                workoutEvents,
+                mealEvents,
               }),
               redirect: "follow",
             });

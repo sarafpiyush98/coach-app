@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { create } from "zustand";
 import { AnimatePresence, motion } from "framer-motion";
 import { Award, Check, Flame, Mountain, Sparkles, Swords, Trophy } from "lucide-react";
-import { levelFromMonarchXp, useMonarchStore } from "@/lib/monarch-store";
+import { levelFromMonarchXp, useMonarchStore, type SessionEffort } from "@/lib/monarch-store";
 import { rankAuraRgb } from "@/lib/ranks";
 import { haptic, playLevelUp, playRankUp } from "@/lib/sounds";
 
@@ -28,6 +28,9 @@ export interface LevelUpPayload {
 }
 
 export interface GateClearedPayload {
+  workoutId?: string;
+  dateKey?: string;
+  selectedEffort?: SessionEffort;
   splitTitle: string;
   rankTag: string;
   setsCompleted: number;
@@ -60,6 +63,7 @@ interface SystemFxState {
   showLevelUp: (payload: LevelUpPayload) => void;
   dismissLevelUp: () => void;
   showGateCleared: (payload: GateClearedPayload) => void;
+  setGateClearedEffort: (effort: SessionEffort) => void;
   dismissGateCleared: () => void;
 }
 
@@ -97,6 +101,12 @@ export const useSystemFxStore = create<SystemFxState>((set) => ({
   showLevelUp: (payload) => set({ levelUpModal: payload }),
   dismissLevelUp: () => set({ levelUpModal: null }),
   showGateCleared: (payload) => set({ gateClearedModal: payload }),
+  setGateClearedEffort: (effort) =>
+    set((s) =>
+      s.gateClearedModal
+        ? { gateClearedModal: { ...s.gateClearedModal, selectedEffort: effort } }
+        : s
+    ),
   dismissGateCleared: () => set({ gateClearedModal: null }),
 }));
 
@@ -118,6 +128,7 @@ export function SystemFxOverlay() {
   const levelUpModal = useSystemFxStore((s) => s.levelUpModal);
   const dismissLevelUp = useSystemFxStore((s) => s.dismissLevelUp);
   const gateClearedModal = useSystemFxStore((s) => s.gateClearedModal);
+  const setGateClearedEffort = useSystemFxStore((s) => s.setGateClearedEffort);
   const dismissGateCleared = useSystemFxStore((s) => s.dismissGateCleared);
 
   const totalXp = useMonarchStore((s) => s.legacyXp + s.earnedXp);
@@ -330,6 +341,62 @@ export function SystemFxOverlay() {
               {gateClearedModal.nextSplitLabel && (
                 <div className="px-3 py-2 rounded-xl bg-[#3b6cf6]/10 border border-[#3b6cf6]/30 text-center font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider text-[#93c5fd]">
                   NEXT GATE UNLOCKED -&gt; {gateClearedModal.nextSplitLabel}
+                </div>
+              )}
+
+              {/* 1-Tap Session Effort Tag (feeds AI layer + auto-progression) */}
+              {gateClearedModal.workoutId && gateClearedModal.dateKey && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-widest text-[var(--text-muted)]">
+                    <span>HOW DID THAT FEEL?</span>
+                    {gateClearedModal.selectedEffort && (
+                      <span className="text-[#93c5fd]">
+                        {gateClearedModal.selectedEffort === "easy"
+                          ? "Ready to auto-bump"
+                          : gateClearedModal.selectedEffort === "solid"
+                            ? "On-track progression"
+                            : gateClearedModal.selectedEffort === "grinder"
+                              ? "Hard push logged"
+                              : "Holds next load + Low Mana cue"}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        { id: "easy", label: "Easy", tone: "border-[#22c55e]/55 bg-[#22c55e]/15 text-[#4ade80]" },
+                        { id: "solid", label: "Solid", tone: "border-[#3b6cf6]/55 bg-[#3b6cf6]/18 text-[#93c5fd]" },
+                        { id: "grinder", label: "Grinder", tone: "border-[#f59e0b]/55 bg-[#f59e0b]/15 text-[#fbbf24]" },
+                        { id: "fatigued", label: "Fatigued", tone: "border-[#8b5cf6]/55 bg-[#8b5cf6]/18 text-[#c4b5fd]" },
+                      ] as const
+                    ).map((opt) => {
+                      const active = gateClearedModal.selectedEffort === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            haptic("tick");
+                            setGateClearedEffort(opt.id);
+                            useMonarchStore
+                              .getState()
+                              .setWorkoutEffort(
+                                gateClearedModal.dateKey!,
+                                gateClearedModal.workoutId!,
+                                opt.id
+                              );
+                          }}
+                          className={`h-8 rounded-lg border text-[11px] font-medium transition-colors ${
+                            active
+                              ? opt.tone
+                              : "bg-[var(--surface-0)]/80 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 

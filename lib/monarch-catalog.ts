@@ -227,16 +227,16 @@ const WORKOUT_MATRIX: Record<
         muscleGroup: "Chest",
         sets: 3,
         reps: "5-8",
-        load: "57.5-77.5 kg",
+        load: "55-80 kg",
         restSec: 180,
         trackBench: true,
         trackLoad: true,
         isBarbellCompound: true,
-        defaultWeightKg: 57.5,
-        stepKg: 2.5,
+        defaultWeightKg: 55,
+        stepKg: 5,
         maxRepsRegular: 8,
         maxRepsLowTime: 10,
-        cue: "100 kg wave: 57.5-65kg x 8 -> 70-77.5kg x 5 -> 80-90kg x 3 -> 100kg x 1 (mandatory spotter). Empty bar warm-up only.",
+        cue: "100 kg wave: 55-65kg x 8 -> 70-80kg x 5 -> 85-90kg x 3 -> 100kg x 1 (mandatory spotter). Empty bar warm-up only.",
         swap: {
           name: "Flat DB Press",
           sets: 3,
@@ -332,7 +332,7 @@ const WORKOUT_MATRIX: Record<
         restSec: 60,
         trackLoad: true,
         defaultWeightKg: 12,
-        stepKg: 3,
+        stepKg: 6,
         maxRepsRegular: 15,
         cue: "Constant bottom tension; smooth wrist",
         swap: {
@@ -367,7 +367,7 @@ const WORKOUT_MATRIX: Record<
           load: "Small EZ + plates",
           trackLoad: true,
           defaultWeightKg: 20,
-          stepKg: 2.5,
+          stepKg: 5,
           cue: "Strict bottom stretch, zero shoulder swing",
         },
       },
@@ -405,11 +405,11 @@ const WORKOUT_MATRIX: Record<
         muscleGroup: "Quads",
         sets: 3,
         reps: "12-15",
-        load: "35-55 kg stack",
+        load: "36-54 kg stack",
         restSec: 75,
         trackLoad: true,
-        defaultWeightKg: 40,
-        stepKg: 5,
+        defaultWeightKg: 42,
+        stepKg: 6,
         maxRepsRegular: 15,
         cue: "ALWAYS before Squats & Leg Press - warms patellar tendon safely",
         swap: {
@@ -477,21 +477,21 @@ const WORKOUT_MATRIX: Record<
         muscleGroup: "Quads + Glutes",
         sets: 3,
         reps: "8-12",
-        load: "90-140 kg",
+        load: "84-132 kg stack",
         restSec: 120,
         trackLoad: true,
-        defaultWeightKg: 100,
-        stepKg: 10,
+        defaultWeightKg: 96,
+        stepKg: 6,
         maxRepsRegular: 12,
         cue: "High-load quad tension past 25 kg DB cap; shoulder-width feet (NEVER max first)",
         swap: {
           name: "Single-Leg Controlled Leg Press",
           sets: 3,
           reps: "8-12/leg",
-          load: "45-70 kg",
+          load: "42-66 kg stack",
           trackLoad: true,
-          defaultWeightKg: 50,
-          stepKg: 5,
+          defaultWeightKg: 48,
+          stepKg: 6,
           cue: "Zero lower-back shear, fixes side-to-side imbalances",
         },
       },
@@ -501,11 +501,11 @@ const WORKOUT_MATRIX: Record<
         muscleGroup: "Calves",
         sets: 3,
         reps: "12-15",
-        load: "35-60 kg",
+        load: "36-60 kg stack",
         restSec: 60,
         trackLoad: true,
-        defaultWeightKg: 40,
-        stepKg: 5,
+        defaultWeightKg: 42,
+        stepKg: 6,
         maxRepsRegular: 15,
         cue: "2s pause in deep bottom stretch for Kilimanjaro ankles",
         swap: {
@@ -562,7 +562,7 @@ const WORKOUT_MATRIX: Record<
           load: "18 kg stack (9 kg eff)",
           trackLoad: true,
           defaultWeightKg: 18,
-          stepKg: 3,
+          stepKg: 6,
           cue: "Smooth ribcage stack",
         },
       },
@@ -652,7 +652,7 @@ const WORKOUT_MATRIX: Record<
         restSec: 60,
         trackLoad: true,
         defaultWeightKg: 12,
-        stepKg: 3,
+        stepKg: 6,
         maxRepsRegular: 15,
         cue: "2nd weekly side-delt touch in the 4-core split; zero shoulder shrug",
         pairHint: "Superset w/ Rope Face Pull on same cable column",
@@ -738,7 +738,7 @@ const WORKOUT_MATRIX: Record<
           load: "17.5-22.5 kg",
           trackLoad: true,
           defaultWeightKg: 20,
-          stepKg: 2.5,
+          stepKg: 5,
           cue: "Strict bottom stretch, zero torso swing",
         },
       },
@@ -786,10 +786,10 @@ const WORKOUT_MATRIX: Record<
           name: "Single-Leg Controlled Leg Press",
           sets: 3,
           reps: "8-12/leg",
-          load: "45-70 kg",
+          load: "42-66 kg stack",
           trackLoad: true,
-          defaultWeightKg: 50,
-          stepKg: 5,
+          defaultWeightKg: 48,
+          stepKg: 6,
           cue: "Beats CG 25 kg DB ceiling cleanly with zero lumbar fatigue",
         },
       },
@@ -836,10 +836,10 @@ const WORKOUT_MATRIX: Record<
           name: "Single-Leg Extension",
           sets: 3,
           reps: "12-15/leg",
-          load: "20-30 kg",
+          load: "18-30 kg stack",
           trackLoad: true,
-          defaultWeightKg: 25,
-          stepKg: 5,
+          defaultWeightKg: 24,
+          stepKg: 6,
           cue: "Smooth patellar tracking",
         },
       },
@@ -850,11 +850,11 @@ const WORKOUT_MATRIX: Record<
         muscleGroup: "Calves",
         sets: 3,
         reps: "12-15",
-        load: "35-60 kg",
+        load: "36-60 kg stack",
         restSec: 60,
         trackLoad: true,
-        defaultWeightKg: 40,
-        stepKg: 5,
+        defaultWeightKg: 42,
+        stepKg: 6,
         maxRepsRegular: 15,
         cue: "Tracks unified Calf progression; pause 2s at bottom stretch",
         swap: {
@@ -903,13 +903,13 @@ const WORKOUT_MATRIX: Record<
         muscleGroup: "Chest",
         sets: 3,
         reps: "5-8",
-        load: "57.5-77.5 kg",
+        load: "55-80 kg",
         restSec: 180,
         trackBench: true,
         trackLoad: true,
         isBarbellCompound: true,
-        defaultWeightKg: 57.5,
-        stepKg: 2.5,
+        defaultWeightKg: 55,
+        stepKg: 5,
         maxRepsRegular: 8,
         maxRepsLowTime: 10,
         cue: "Weekend heavy anchor; mandatory spotter on heavy waves",
@@ -958,7 +958,7 @@ const WORKOUT_MATRIX: Record<
         restSec: 60,
         trackLoad: true,
         defaultWeightKg: 12,
-        stepKg: 3,
+        stepKg: 6,
         maxRepsRegular: 15,
         cue: "Smooth bottom tension; pair w/ arms to save clock time",
         swap: { name: "DB Lateral Raise", sets: 3, reps: "12-15", load: "7.5-10 kg", trackLoad: true, defaultWeightKg: 7.5, stepKg: 2.5 },
@@ -994,7 +994,7 @@ const WORKOUT_MATRIX: Record<
         stepKg: 2.5,
         maxRepsRegular: 15,
         cue: "Heels on 2.5 kg plates; deep upright squat w/ 3s descent",
-        swap: { name: "Leg Extension (Knee Prime)", sets: 3, reps: "12-15", load: "35-55 kg stack", trackLoad: true, defaultWeightKg: 40, stepKg: 5 },
+        swap: { name: "Leg Extension (Knee Prime)", sets: 3, reps: "12-15", load: "36-54 kg stack", trackLoad: true, defaultWeightKg: 42, stepKg: 6 },
       },
       {
         id: "cg_leg_press",
@@ -1003,11 +1003,11 @@ const WORKOUT_MATRIX: Record<
         muscleGroup: "Quads + Glutes",
         sets: 3,
         reps: "8-12",
-        load: "90-140 kg",
+        load: "84-132 kg stack",
         restSec: 120,
         trackLoad: true,
-        defaultWeightKg: 100,
-        stepKg: 10,
+        defaultWeightKg: 96,
+        stepKg: 6,
         maxRepsRegular: 12,
         cue: "Curated 21-set weekend heavy finisher (replaces 39-set junk volume)",
         swap: { name: "Elevated DB Sumo Squat", sets: 3, reps: "10-15", load: "20-25 kg DB", trackLoad: true, defaultWeightKg: 22.5, stepKg: 2.5 },
@@ -1028,7 +1028,7 @@ const WORKOUT_MATRIX: Record<
         stepKg: 2.5,
         maxRepsRegular: 12,
         cue: "Always BEFORE heavy pulls",
-        swap: { name: "Half-Kneeling Cable Press", sets: 3, reps: "10-12/arm", load: "18 kg stack", trackLoad: true, defaultWeightKg: 18, stepKg: 3 },
+        swap: { name: "Half-Kneeling Cable Press", sets: 3, reps: "10-12/arm", load: "18 kg stack", trackLoad: true, defaultWeightKg: 18, stepKg: 6 },
       },
       {
         id: "cg_lat_pd_close",
@@ -1140,13 +1140,13 @@ const WORKOUT_MATRIX: Record<
         muscleGroup: "Chest",
         sets: 3,
         reps: "10-12",
-        load: "50-62.5 kg",
+        load: "50-65 kg",
         restSec: 120,
         trackBench: true,
         trackLoad: true,
         isBarbellCompound: true,
-        defaultWeightKg: 52.5,
-        stepKg: 2.5,
+        defaultWeightKg: 50,
+        stepKg: 5,
         maxRepsRegular: 12,
         maxRepsLowTime: 14,
         cue: "Separate Day 5 volume touch (never corrupts Heavy Bench progression)",
@@ -1172,7 +1172,7 @@ const WORKOUT_MATRIX: Record<
         restSec: 60,
         trackLoad: true,
         defaultWeightKg: 12,
-        stepKg: 3,
+        stepKg: 6,
         maxRepsRegular: 15,
         cue: "Extra side-delt width volume (3rd weekly touch)",
         swap: {
@@ -1203,10 +1203,10 @@ const WORKOUT_MATRIX: Record<
           name: "EZ-Bar Lying Skullcrusher",
           sets: 3,
           reps: "12-15",
-          load: "17.5-25 kg",
+          load: "15-25 kg",
           trackLoad: true,
           defaultWeightKg: 20,
-          stepKg: 2.5,
+          stepKg: 5,
           cue: "Elbows slightly back",
         },
       },
@@ -1216,11 +1216,11 @@ const WORKOUT_MATRIX: Record<
         muscleGroup: "Biceps (Peak)",
         sets: 3,
         reps: "12-15",
-        load: "17.5-25 kg",
+        load: "15-25 kg",
         restSec: 60,
         trackLoad: true,
         defaultWeightKg: 20,
-        stepKg: 2.5,
+        stepKg: 5,
         maxRepsRegular: 15,
         cue: "3rd weekly bicep variation; strict elbow-on-pad stretch",
         pairHint: "Long-rest pair: optional between Pushdown breaks",
@@ -2776,11 +2776,11 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
         name: "Flat Barbell Bench Press (Strength)",
         sets: 3,
         reps: "5-8",
-        load: "57.5-77.5 kg",
+        load: "55-80 kg",
         trackLoad: true,
         isBarbellCompound: true,
-        defaultWeightKg: 60,
-        stepKg: 2.5,
+        defaultWeightKg: 55,
+        stepKg: 5,
         cue: "Mandatory spotter on heavy barbell waves",
       },
     },
@@ -2879,7 +2879,7 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
         load: "12 kg stack",
         trackLoad: true,
         defaultWeightKg: 12,
-        stepKg: 3,
+        stepKg: 6,
       },
     },
     {
@@ -2889,11 +2889,11 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
       muscleGroup: "Biceps (Peak)",
       sets: 3,
       reps: "12-15",
-      load: "17.5-25 kg",
+      load: "15-25 kg",
       restSec: 60,
       trackLoad: true,
       defaultWeightKg: 20,
-      stepKg: 2.5,
+      stepKg: 5,
       maxRepsRegular: 15,
       cue: "Strict elbow-on-pad bottom stretch, zero shoulder swing",
       pairHint: "Antagonist pair: alternate with Cable Rope Pushdown",
@@ -2941,11 +2941,11 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
       muscleGroup: "Quads",
       sets: 3,
       reps: "12-15",
-      load: "35-55 kg stack",
+      load: "36-54 kg stack",
       restSec: 75,
       trackLoad: true,
-      defaultWeightKg: 40,
-      stepKg: 5,
+      defaultWeightKg: 42,
+      stepKg: 6,
       maxRepsRegular: 15,
       cue: "ALWAYS first - warms patellar tendon cleanly before split squats",
       swap: {
@@ -3013,21 +3013,21 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
       muscleGroup: "Quads (Unilateral)",
       sets: 3,
       reps: "8-12/leg",
-      load: "45-70 kg",
+      load: "42-66 kg stack",
       restSec: 90,
       trackLoad: true,
-      defaultWeightKg: 50,
-      stepKg: 5,
+      defaultWeightKg: 48,
+      stepKg: 6,
       maxRepsRegular: 12,
       cue: "Zero lower-back shear; foot aligned cleanly with hip",
       swap: {
         name: "Controlled Leg Press",
         sets: 3,
         reps: "8-12",
-        load: "90-140 kg",
+        load: "84-132 kg stack",
         trackLoad: true,
-        defaultWeightKg: 100,
-        stepKg: 10,
+        defaultWeightKg: 96,
+        stepKg: 6,
       },
     },
     {
@@ -3037,11 +3037,11 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
       muscleGroup: "Calves",
       sets: 3,
       reps: "12-15",
-      load: "35-60 kg",
+      load: "36-60 kg stack",
       restSec: 60,
       trackLoad: true,
-      defaultWeightKg: 40,
-      stepKg: 5,
+      defaultWeightKg: 42,
+      stepKg: 6,
       maxRepsRegular: 15,
       cue: "2s bottom stretch for Kilimanjaro ankles",
       swap: {
@@ -3090,7 +3090,7 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
       trackLoad: true,
       isBarbellCompound: true,
       defaultWeightKg: 40,
-      stepKg: 2.5,
+      stepKg: 5,
       maxRepsRegular: 10,
       maxRepsLowTime: 12,
       cue: "Breaks 25 kg DB OHP ceiling cleanly; brace glutes + ribs down before heavy pulls",
@@ -3187,7 +3187,7 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
       restSec: 60,
       trackLoad: true,
       defaultWeightKg: 12,
-      stepKg: 3,
+      stepKg: 6,
       maxRepsRegular: 15,
       cue: "Constant bottom tension; smooth wrist",
       swap: {
@@ -3231,11 +3231,11 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
       muscleGroup: "Triceps Long Head",
       sets: 3,
       reps: "12-15",
-      load: "17.5-25 kg",
+      load: "15-25 kg",
       restSec: 60,
       trackLoad: true,
       defaultWeightKg: 20,
-      stepKg: 2.5,
+      stepKg: 5,
       maxRepsRegular: 15,
       cue: "Angle upper arms slightly back behind head for deep long-head stretch",
       pairHint: "Antagonist pair: alternate with Incline DB Curl",
@@ -3320,10 +3320,10 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
         name: "Single-Leg Controlled Leg Press",
         sets: 3,
         reps: "8-12/leg",
-        load: "45-70 kg",
+        load: "42-66 kg stack",
         trackLoad: true,
-        defaultWeightKg: 50,
-        stepKg: 5,
+        defaultWeightKg: 48,
+        stepKg: 6,
       },
     },
     {
@@ -3369,10 +3369,10 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
         name: "Single-Leg Extension",
         sets: 3,
         reps: "12-15/leg",
-        load: "20-30 kg",
+        load: "18-30 kg stack",
         trackLoad: true,
-        defaultWeightKg: 25,
-        stepKg: 5,
+        defaultWeightKg: 24,
+        stepKg: 6,
       },
     },
     {
@@ -3393,10 +3393,10 @@ const CG_BLOCK_2_MATRIX: Partial<Record<SplitId, ExerciseSpec[]>> = {
         name: "Standing Calf Raise",
         sets: 3,
         reps: "12-15",
-        load: "35-60 kg",
+        load: "36-60 kg stack",
         trackLoad: true,
-        defaultWeightKg: 40,
-        stepKg: 5,
+        defaultWeightKg: 42,
+        stepKg: 6,
       },
     },
     {
@@ -5260,23 +5260,52 @@ export interface WarmupSetSpec {
   restSec: number;
 }
 
-export function computeWarmupSets(workingWeightKg: number, isCompound: boolean): WarmupSetSpec[] {
+export function parseMinRepTarget(reps: string): number {
+  const m = String(reps || "").match(/\d+/);
+  return m ? Math.max(1, Number(m[0])) : 8;
+}
+
+export function computeWarmupSets(
+  workingWeightKg: number,
+  isCompound: boolean,
+  opts?: { stepKg?: number; isBarbell?: boolean }
+): WarmupSetSpec[] {
   if (!isCompound || !Number.isFinite(workingWeightKg) || workingWeightKg <= 20) {
     return [];
   }
-  const snap = (raw: number) =>
-    Math.min(workingWeightKg, Math.max(20, Math.round(raw / 2.5) * 2.5));
+  const isBarbell = opts?.isBarbell ?? true;
+  const step = isBarbell ? 5 : Math.max(1, opts?.stepKg ?? 5);
+  const minKg = isBarbell ? 20 : step === 6 ? 18 : Math.max(10, step);
 
-  const w1 = snap(workingWeightKg * 0.5);
-  const w2 = Math.max(w1, snap(workingWeightKg * 0.7));
-  const sets: WarmupSetSpec[] = [
-    { id: "w1", label: "W1", pct: 50, weightKg: w1, reps: 8, restSec: 45 },
-    { id: "w2", label: "W2", pct: 70, weightKg: w2, reps: 5, restSec: 60 },
+  if (workingWeightKg <= minKg) {
+    return [];
+  }
+
+  const snap = (raw: number) => {
+    const snapped = minKg + Math.round((raw - minKg) / step) * step;
+    return Math.min(workingWeightKg - step, Math.max(minKg, snapped));
+  };
+
+  const candidates = [
+    { pct: 50, reps: 8, restSec: 45 },
+    { pct: 70, reps: 5, restSec: 60 },
+    ...(workingWeightKg >= 50 ? [{ pct: 85, reps: 2, restSec: 90 }] : []),
   ];
 
-  if (workingWeightKg >= 50) {
-    const w3 = Math.max(w2, snap(workingWeightKg * 0.85));
-    sets.push({ id: "w3", label: "W3", pct: 85, weightKg: w3, reps: 2, restSec: 90 });
+  const sets: WarmupSetSpec[] = [];
+  for (const c of candidates) {
+    const w = snap((workingWeightKg * c.pct) / 100);
+    if (w >= workingWeightKg) continue;
+    if (sets.length > 0 && w <= sets[sets.length - 1].weightKg) continue;
+    const idx = sets.length + 1;
+    sets.push({
+      id: `w${idx}`,
+      label: `W${idx}`,
+      pct: c.pct,
+      weightKg: w,
+      reps: c.reps,
+      restSec: c.restSec,
+    });
   }
   return sets;
 }

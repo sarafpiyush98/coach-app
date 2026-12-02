@@ -24,6 +24,7 @@ import {
   EPOCH_RESET_VERSION,
   EPOCH_START_DATE,
   getDailyTotals,
+  getLastWorkoutEffort,
   getTodayKey,
   isRealActivityDay,
   syncBossSlainIds,
@@ -369,14 +370,29 @@ describe("Nov 30 Clean Reset, Warm-Ups, Hebe's Macros & Cardio Tracker", () => {
     expect(again).toBe(cleaned);
   });
 
-  it("generates compound warm-up sets rounded to 2.5 kg and split-specific warm-up routines", () => {
+  it("generates symmetric 20 kg Olympic barbell warm-ups (5 kg jumps), 6 kg machine warm-ups, and split routines", () => {
     expect(computeWarmupSets(20, true)).toEqual([]);
     expect(computeWarmupSets(40, false)).toEqual([]);
-    const bench60 = computeWarmupSets(60, true);
+    const bench60 = computeWarmupSets(60, true, { stepKg: 5, isBarbell: true });
     expect(bench60.map((s) => [s.label, s.weightKg, s.reps])).toEqual([
       ["W1", 30, 8],
-      ["W2", 42.5, 5],
+      ["W2", 40, 5],
       ["W3", 50, 2],
+    ]);
+
+    const rdl55 = computeWarmupSets(55, true, { stepKg: 5, isBarbell: true });
+    expect(rdl55.length).toBeGreaterThanOrEqual(2);
+    for (const s of rdl55) {
+      expect(s.weightKg).toBeGreaterThanOrEqual(20);
+      expect(s.weightKg).toBeLessThan(55);
+      expect((s.weightKg - 20) % 5).toBe(0);
+    }
+
+    const legPress96 = computeWarmupSets(96, true, { stepKg: 6, isBarbell: false });
+    expect(legPress96.map((s) => [s.label, s.weightKg, s.reps])).toEqual([
+      ["W1", 48, 8],
+      ["W2", 66, 5],
+      ["W3", 84, 2],
     ]);
 
     expect(getSplitWarmupRoutine("upper_a").length).toBeGreaterThanOrEqual(3);
@@ -694,5 +710,68 @@ describe("Dec 1 BBQ Nation Backfill, Past-Date Logging & 2-Block CG Regimen", ()
     expect(dq.completedCount).toBe(5);
     expect(dq.totalCount).toBe(5);
     expect(dq.allDone).toBe(true);
+  });
+
+  it("enforces CG Gym 6 kg machine & 5 kg barbell increments and archives full set-by-set telemetry + effort", () => {
+    const upperA = getPrescribedWorkout("cg_gym", "upper_a", "regular", "block_1");
+    const lowerA = getPrescribedWorkout("cg_gym", "lower_a", "regular", "block_1");
+    const bench = upperA.find((e) => e.id === "cg_bench")!;
+    const latCable = upperA.find((e) => e.id === "cg_lat_cable")!;
+    const legExt = lowerA.find((e) => e.id === "cg_leg_ext")!;
+    const legPress = lowerA.find((e) => e.id === "cg_leg_press")!;
+    const calf = lowerA.find((e) => e.id === "cg_calf_raise")!;
+    const rdl = lowerA.find((e) => e.id === "cg_bb_rdl")!;
+
+    expect(bench.stepKg).toBe(5);
+    expect((bench.defaultWeightKg! - 20) % 5).toBe(0);
+    expect(rdl.stepKg).toBe(5);
+    expect((rdl.defaultWeightKg! - 20) % 5).toBe(0);
+    for (const machine of [latCable, legExt, legPress, calf]) {
+      expect(machine.stepKg).toBe(6);
+      expect(machine.defaultWeightKg! % 6).toBe(0);
+    }
+
+    const todayKey = getTodayKey();
+    useMonarchStore.setState({
+      days: { [todayKey]: createEmptyDay(todayKey) },
+      pendingSyncDates: [],
+    });
+    const wo = useMonarchStore.getState().completeGateWorkout({
+      split: "lower_a",
+      arena: "cg_gym",
+      gateRank: "regular",
+      setsCompleted: 3,
+      tonnageKg: 2880,
+      loggedExercises: [{ key: "cg_leg_press", weightKg: 96, reps: 10, allSetsAtCap: false }],
+      exerciseDetails: [
+        {
+          key: "cg_leg_press",
+          name: "Controlled Leg Press",
+          muscleGroup: "Quads + Glutes",
+          sets: [
+            { setNumber: 1, weightKg: 96, reps: 10, restAfterSec: 120 },
+            { setNumber: 2, weightKg: 96, reps: 10, restAfterSec: 125 },
+            { setNumber: 3, weightKg: 96, reps: 10 },
+          ],
+          bestE1rm: 128,
+          tonnageKg: 2880,
+          allSetsAtCap: false,
+        },
+      ],
+    });
+    expect(wo.workoutId).toBeTruthy();
+    expect(wo.dateKey).toBe(todayKey);
+
+    useMonarchStore.getState().setWorkoutEffort(wo.dateKey, wo.workoutId, "fatigued");
+    const savedDay = useMonarchStore.getState().days[todayKey];
+    const savedWo = savedDay.workouts.find((w) => w.id === wo.workoutId)!;
+    expect(savedWo.tonnageKg).toBe(2880);
+    expect(savedWo.exercises).toHaveLength(1);
+    expect(savedWo.exercises![0].sets).toHaveLength(3);
+    expect(savedWo.effort).toBe("fatigued");
+
+    const effortSummary = getLastWorkoutEffort(useMonarchStore.getState().days);
+    expect(effortSummary?.effort).toBe("fatigued");
+    expect(effortSummary?.consecutiveHard).toBe(1);
   });
 });

@@ -23,6 +23,7 @@ import {
   getPrescribedWorkout,
   getSplitWarmupRoutine,
   normalizeGateRankInput,
+  parseMinRepTarget,
   SPLITS,
   type ArenaId,
   type GateRankId,
@@ -32,8 +33,11 @@ import {
   computeStreakAndCombo,
   computeWorkoutClock,
   epley1Rm,
+  getLastWorkoutEffort,
   useMonarchStore,
   type ActiveSetDraft,
+  type LoggedExerciseDetail,
+  type LoggedSetDetail,
 } from "@/lib/monarch-store";
 import { useTodayKey } from "@/lib/use-today-key";
 import {
@@ -83,6 +87,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   const mesocycleBlock = useMonarchStore((s) => s.mesocycleBlock ?? "block_1");
   const benchBest = useMonarchStore((s) => s.benchBest);
   const exerciseLogs = useMonarchStore((s) => s.exerciseLogs);
+  const days = useMonarchStore((s) => s.days);
   const swappedExercises = useMonarchStore((s) => s.swappedExercises);
   const activeSession = useMonarchStore((s) => s.activeSession);
   const setSplit = useMonarchStore((s) => s.setSplit);
@@ -113,6 +118,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     [arena, split, normRank, mesocycleBlock]
   );
   const warmupDrills = useMemo(() => getSplitWarmupRoutine(split), [split]);
+  const lastEffort = useMemo(() => getLastWorkoutEffort(days), [days]);
 
   const [nowMs, setNowMs] = useState<number>(() => nowEpochMs());
   const [wakeActive, setWakeActive] = useState<boolean>(false);
@@ -239,6 +245,8 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     stepKg: number;
     setList: ActiveSetDraft[];
     prev: (typeof exerciseLogs)[string] | undefined;
+    autoBumped: boolean;
+    recoveryHeld: boolean;
   } {
     const isSwapped = Boolean(swappedExercises[ex.id]);
     const activeTrackLoad = isSwapped
@@ -251,18 +259,41 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     const progKey = isSwapped ? `swap_${ex.id}` : (ex.progressKey ?? ex.id);
     const prev = exerciseLogs?.[progKey];
     const draft = draftLoads[progKey];
+    const stepKg = isSwapped ? (ex.swap.stepKg ?? 2.5) : (ex.stepKg ?? 2.5);
+
+    const maxCap =
+      normRank === "express_2x"
+        ? (ex.maxRepsLowTime ?? ((ex.maxRepsRegular ?? 15) <= 12 ? (ex.maxRepsRegular ?? 12) + 2 : 17))
+        : (ex.maxRepsRegular ?? 15);
+    const hitCapLastTime = Boolean(
+      prev &&
+        prev.lastReps >= maxCap &&
+        prev.allSetsAtCap !== false &&
+        !activeBodyweightOnly &&
+        !ex.timeBased
+    );
+    const canAutoBump = Boolean(
+      hitCapLastTime && normRank !== "low_mana_rir2" && lastEffort?.effort !== "fatigued"
+    );
+    const recoveryHeld = Boolean(
+      hitCapLastTime && (normRank === "low_mana_rir2" || lastEffort?.effort === "fatigued")
+    );
 
     const fallbackWeight = activeBodyweightOnly
       ? 0
-      : isSwapped
-        ? (prev?.lastWeightKg ?? ex.swap.defaultWeightKg ?? 15)
-        : ex.trackBench && !isSwapped
-          ? (progKey === "cg_bench_heavy"
-              ? (prev?.lastWeightKg ?? activeSession?.benchWeight ?? benchBest.weightKg ?? 57.5)
-              : (prev?.lastWeightKg ?? ex.defaultWeightKg ?? 52.5))
-          : (prev?.lastWeightKg ?? ex.defaultWeightKg ?? 20);
+      : canAutoBump && prev
+        ? prev.lastWeightKg + stepKg
+        : isSwapped
+          ? (prev?.lastWeightKg ?? ex.swap.defaultWeightKg ?? 15)
+          : ex.trackBench && !isSwapped
+            ? (progKey === "cg_bench_heavy"
+                ? (prev?.lastWeightKg ?? activeSession?.benchWeight ?? benchBest.weightKg ?? 55)
+                : (prev?.lastWeightKg ?? ex.defaultWeightKg ?? 50))
+            : (prev?.lastWeightKg ?? ex.defaultWeightKg ?? 20);
 
-    const fallbackReps = prev?.lastReps ?? (ex.maxRepsRegular === 8 ? 8 : 12);
+    const fallbackReps = canAutoBump
+      ? parseMinRepTarget(isSwapped ? ex.swap.reps : ex.reps)
+      : (prev?.lastReps ?? (ex.maxRepsRegular === 8 ? 8 : 12));
     const baseWeight = draft?.weightKg ?? fallbackWeight;
     const baseReps = draft?.reps ?? fallbackReps;
     const savedSetArr = setLogsMap[progKey] ?? [];
@@ -279,9 +310,11 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
       isSwapped,
       activeTrackLoad,
       activeBodyweightOnly,
-      stepKg: isSwapped ? (ex.swap.stepKg ?? 2.5) : (ex.stepKg ?? 2.5),
+      stepKg,
       setList,
       prev,
+      autoBumped: Boolean(canAutoBump && !draft && savedSetArr.length === 0),
+      recoveryHeld,
     };
   }
 
@@ -415,15 +448,19 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
       isBench?: boolean;
       allSetsAtCap?: boolean;
     }> = [];
+    const exerciseDetails: LoggedExerciseDetail[] = [];
 
     for (const ex of exercises) {
-      const { progKey, isSwapped, activeTrackLoad, setList } = resolveSetList(ex);
+      const { progKey, isSwapped, activeTrackLoad, activeBodyweightOnly, setList } =
+        resolveSetList(ex);
       if (!activeTrackLoad) continue;
 
-      const completedSetItems = forceAllComplete
-        ? setList
-        : setList.filter((s) => s.done);
-      if (completedSetItems.length === 0) continue;
+      const completedPairs = setList
+        .map((s, origIdx) => ({ s, origIdx }))
+        .filter(({ s }) => forceAllComplete || s.done);
+      if (completedPairs.length === 0) continue;
+
+      const completedSetItems = completedPairs.map((p) => p.s);
 
       const maxCap =
         normRank === "express_2x"
@@ -438,6 +475,37 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
         return curScore >= bestScore ? cur : best;
       }, completedSetItems[0]);
 
+      const bestE1rm =
+        bestSet.weightKg > 0 ? epley1Rm(bestSet.weightKg, bestSet.reps) : bestSet.reps;
+      const exTonnageKg = activeBodyweightOnly
+        ? 0
+        : Math.round(
+            completedSetItems.reduce(
+              (sum, s) => sum + (s.weightKg > 0 && s.reps > 0 ? s.weightKg * s.reps : 0),
+              0
+            )
+          );
+      const archivedSets: LoggedSetDetail[] = completedPairs.map(({ s, origIdx }) => {
+        const restLogged = restAfterSetSec[ex.id]?.[origIdx];
+        return {
+          setNumber: origIdx + 1,
+          weightKg: s.weightKg,
+          reps: s.reps,
+          ...(restLogged !== undefined ? { restAfterSec: restLogged } : {}),
+        };
+      });
+
+      exerciseDetails.push({
+        key: progKey,
+        name: isSwapped ? ex.swap.name : ex.name,
+        muscleGroup: ex.muscleGroup,
+        ...(isSwapped ? { swapped: true } : {}),
+        sets: archivedSets,
+        bestE1rm,
+        tonnageKg: exTonnageKg,
+        allSetsAtCap,
+      });
+
       loggedExercises.push({
         key: progKey,
         weightKg: bestSet.weightKg,
@@ -449,19 +517,9 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
 
     const heavyBenchEntry = loggedExercises.find((x) => x.key === "cg_bench_heavy");
     const setsCount = forceAllComplete ? totalSets : doneSets;
-
-    let tonnageKg = 0;
-    for (const ex of exercises) {
-      const { activeTrackLoad, activeBodyweightOnly, setList } = resolveSetList(ex);
-      if (!activeTrackLoad || activeBodyweightOnly) continue;
-      const setsToSum = forceAllComplete ? setList : setList.filter((s) => s.done);
-      for (const s of setsToSum) {
-        if (s.weightKg > 0 && s.reps > 0) {
-          tonnageKg += s.weightKg * s.reps;
-        }
-      }
-    }
-    tonnageKg = Math.round(tonnageKg);
+    const tonnageKg = Math.round(
+      exerciseDetails.reduce((acc, ex) => acc + ex.tonnageKg, 0)
+    );
 
     const storeSnapshot = useMonarchStore.getState();
     const beforeXp = storeSnapshot.legacyXp + storeSnapshot.earnedXp;
@@ -475,6 +533,8 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
       benchWeightKg: heavyBenchEntry?.weightKg,
       benchReps: heavyBenchEntry?.reps,
       loggedExercises,
+      tonnageKg,
+      exerciseDetails,
     });
 
     const afterXp = useMonarchStore.getState().legacyXp + useMonarchStore.getState().earnedXp;
@@ -490,6 +550,8 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     setZeroFinishPrompt(false);
     onClose();
     showGateCleared({
+      workoutId: res.workoutId,
+      dateKey: res.dateKey,
       splitTitle: formatSplitHeading(split),
       rankTag: rankSpec.tag,
       setsCompleted: setsCount,
@@ -912,6 +974,8 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
             stepKg,
             setList,
             prev,
+            autoBumped,
+            recoveryHeld,
           } = resolveSetList(ex);
           const activeName = isSwapped ? ex.swap.name : ex.name;
           const activeSets = isSwapped ? ex.swap.sets : ex.sets;
@@ -941,13 +1005,19 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
               !ex.timeBased &&
               setList.some((s) => s.done && s.reps > maxCap)
           );
+          const isBarbellLift = Boolean(
+            isSwapped ? ex.swap.isBarbellCompound : ex.isBarbellCompound
+          );
           const isCompoundLift =
-            Boolean(isSwapped ? ex.swap.isBarbellCompound : ex.isBarbellCompound) ||
+            isBarbellLift ||
             (ex.restSec >= 90 &&
               (setList[0]?.weightKg ?? 0) >= 35 &&
               activeTrackLoad &&
               !activeBodyweightOnly);
-          const warmupSets = computeWarmupSets(setList[0]?.weightKg ?? 0, isCompoundLift);
+          const warmupSets = computeWarmupSets(setList[0]?.weightKg ?? 0, isCompoundLift, {
+            stepKg,
+            isBarbell: isBarbellLift,
+          });
           const allExSetsDone = setList.length > 0 && setList.every((s) => s.done);
 
           return (
@@ -1044,11 +1114,19 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                         e1RM {epley1Rm(setList[0].weightKg, setList[0].reps)} kg
                       </span>
                     )}
-                    {readyToBump && (
+                    {autoBumped ? (
+                      <span className="px-2 py-0.5 rounded-full bg-[#3b6cf6]/18 border border-[#3b6cf6]/45 text-[#93c5fd] text-[11px] font-semibold">
+                        AUTO +{stepKg} kg
+                      </span>
+                    ) : recoveryHeld ? (
+                      <span className="px-2 py-0.5 rounded-full bg-[#8b5cf6]/15 border border-[#8b5cf6]/40 text-[#c4b5fd] text-[11px] font-medium">
+                        RECOVERY HOLD
+                      </span>
+                    ) : readyToBump ? (
                       <span className="px-2 py-0.5 rounded-full bg-[#f59e0b]/15 text-[#fbbf24] text-[11px] font-medium">
                         Bump +{stepKg} kg
                       </span>
-                    )}
+                    ) : null}
                     {exceededCapInSession && (
                       <span className="px-2 py-0.5 rounded-full bg-[#22c55e]/15 text-[#4ade80] text-[11px] font-medium">
                         Too light -&gt; +{stepKg} kg next

@@ -154,27 +154,91 @@ function WeightSheetBody({
 
   const [weightTargetDateKey, setWeightTargetDateKey] = useState<string>(todayKey);
   const [draftWeight, setDraftWeight] = useState<number>(store.rawWeight);
+  const [weightTouched, setWeightTouched] = useState(false);
   const [draftBf, setDraftBf] = useState<string>(
     store.bodyFatPct ? String(store.bodyFatPct) : ""
   );
   const [draftBw, setDraftBw] = useState<string>(
     store.bodyWaterPct ? String(store.bodyWaterPct) : ""
   );
+  const [draftWaist, setDraftWaist] = useState<string>(
+    store.days[todayKey]?.waistCm ? String(store.days[todayKey].waistCm) : ""
+  );
   const [bleBusy, setBleBusy] = useState(false);
   const [blePendingConfirmKg, setBlePendingConfirmKg] = useState<number | null>(null);
 
+  function parseDraftWaist(): { valid: boolean; value: number | null } {
+    const trimmed = draftWaist.trim();
+    if (!trimmed) return { valid: true, value: null };
+    const n = Number(trimmed);
+    if (!Number.isFinite(n) || n < 50 || n > 180) {
+      return { valid: false, value: null };
+    }
+    return { valid: true, value: Math.round(n * 10) / 10 };
+  }
+
   function handleSaveWeight(overrideKg?: number) {
+    const waistParsed = parseDraftWaist();
+    if (!waistParsed.valid) {
+      addToast({
+        title: "INVALID WAIST (CM)",
+        message: "Enter a waist measurement between 50 and 180 cm.",
+        variant: "warning",
+      });
+      return;
+    }
+
     const kgToSave = overrideKg ?? draftWeight;
     const bfNum = draftBf.trim() ? Number(draftBf) : null;
     const bwNum = draftBw.trim() ? Number(draftBw) : null;
+    const isBackfill = weightTargetDateKey !== todayKey;
+
+    if (waistParsed.value !== null && !overrideKg && !weightTouched && kgToSave <= 0) {
+      const wRes = store.logWaistCm(waistParsed.value, weightTargetDateKey);
+      if (wRes.ok) {
+        playSystemPing();
+        onClose();
+        addToast({
+          title: `WAIST LOGGED: ${wRes.waistCm} CM${isBackfill ? ` (${weightTargetDateKey})` : ""}`,
+          message: "Bi-weekly waist measurement saved.",
+          variant: "info",
+        });
+      }
+      return;
+    }
+
     const res = store.logScaleWeight(kgToSave, bfNum, bwNum, weightTargetDateKey);
+    if (waistParsed.value !== null) {
+      store.logWaistCm(waistParsed.value, weightTargetDateKey);
+    }
     playSystemPing();
     setBlePendingConfirmKg(null);
     onClose();
-    const isBackfill = weightTargetDateKey !== todayKey;
     addToast({
       title: `TREND UPDATED: ${res.ema} KG${isBackfill ? ` (${weightTargetDateKey})` : ""}`,
-      message: `Raw ${res.raw} kg${bfNum ? ` · ${bfNum}% BF` : ""} smoothed deterministically`,
+      message: `Raw ${res.raw} kg${bfNum ? ` · ${bfNum}% BF` : ""}${waistParsed.value ? ` · ${waistParsed.value} cm` : ""} smoothed deterministically`,
+      variant: "info",
+    });
+  }
+
+  function handleSaveWaistOnly() {
+    const waistParsed = parseDraftWaist();
+    if (!waistParsed.valid || waistParsed.value === null) {
+      addToast({
+        title: "INVALID WAIST (CM)",
+        message: "Enter a waist measurement between 50 and 180 cm.",
+        variant: "warning",
+      });
+      return;
+    }
+    const wRes = store.logWaistCm(waistParsed.value, weightTargetDateKey);
+    if (!wRes.ok) return;
+    playSystemPing();
+    onClose();
+    const isBackfill = weightTargetDateKey !== todayKey;
+    addToast({
+      title: `WAIST LOGGED: ${wRes.waistCm} CM${isBackfill ? ` (${weightTargetDateKey})` : ""}`,
+      message: "Bi-weekly waist measurement saved.",
       variant: "info",
     });
   }
@@ -265,7 +329,10 @@ function WeightSheetBody({
         </div>
         <div className="flex items-center gap-2 font-mono text-sm">
           <button
-            onClick={() => setDraftWeight((w) => Math.round((w - 0.2) * 10) / 10)}
+            onClick={() => {
+              setWeightTouched(true);
+              setDraftWeight((w) => Math.round((w - 0.2) * 10) / 10);
+            }}
             className="h-9 px-3 rounded-lg bg-[var(--surface-2)] text-[var(--text-primary)]"
           >
             -0.2
@@ -274,7 +341,10 @@ function WeightSheetBody({
             {draftWeight.toFixed(1)}
           </span>
           <button
-            onClick={() => setDraftWeight((w) => Math.round((w + 0.2) * 10) / 10)}
+            onClick={() => {
+              setWeightTouched(true);
+              setDraftWeight((w) => Math.round((w + 0.2) * 10) / 10);
+            }}
             className="h-9 px-3 rounded-lg bg-[var(--surface-2)] text-[var(--text-primary)]"
           >
             +0.2
@@ -282,14 +352,14 @@ function WeightSheetBody({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-2.5">
+      <div className="grid grid-cols-3 gap-2">
         <input
           type="number"
           step="0.1"
           placeholder="OKOK BF %"
           value={draftBf}
           onChange={(e) => setDraftBf(e.target.value)}
-          className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs"
+          className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs min-w-0"
         />
         <input
           type="number"
@@ -297,7 +367,18 @@ function WeightSheetBody({
           placeholder="Water %"
           value={draftBw}
           onChange={(e) => setDraftBw(e.target.value)}
-          className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs"
+          className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs min-w-0"
+        />
+        <input
+          type="number"
+          step="0.1"
+          min={50}
+          max={180}
+          placeholder={store.latestWaistCm ? `Waist (${store.latestWaistCm})` : "Waist (cm)"}
+          aria-label="Waist (cm)"
+          value={draftWaist}
+          onChange={(e) => setDraftWaist(e.target.value)}
+          className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs min-w-0"
         />
       </div>
 
@@ -306,8 +387,17 @@ function WeightSheetBody({
           onClick={() => handleSaveWeight()}
           className="flex-1 h-11 rounded-xl bg-[#3b6cf6] text-white text-sm font-semibold"
         >
-          Save weight
+          {draftWaist.trim() ? "Save weight & waist" : "Save weight"}
         </button>
+        {!weightTouched && draftWaist.trim() !== "" && (
+          <button
+            type="button"
+            onClick={handleSaveWaistOnly}
+            className="h-11 px-3.5 rounded-xl bg-[var(--surface-2)] text-[var(--text-primary)] text-xs font-medium shrink-0"
+          >
+            Waist only
+          </button>
+        )}
         {bleReady && (
           <button
             onClick={handleBleScan}

@@ -19,6 +19,7 @@ import { useToastStore } from "@/components/ui/system-toast";
 import { KILI_CHECKLIST_ITEMS, WEIGHT_RAID_BOSSES } from "@/lib/monarch-catalog";
 import {
   computeStreakAndCombo,
+  computeWaistTrend,
   computeWeeklyKiliStats,
   EPOCH_BASELINE_KG,
   isDayActive,
@@ -65,6 +66,11 @@ export default function RaidsPage() {
 
   const kiliStats = useMemo(
     () => computeWeeklyKiliStats(store.days),
+    [store.days]
+  );
+
+  const waistTrend = useMemo(
+    () => computeWaistTrend(store.days),
     [store.days]
   );
 
@@ -224,6 +230,31 @@ export default function RaidsPage() {
           <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
             {weightTrend.fluctuationNote}
           </p>
+          {waistTrend.latestCm !== null && (
+            <div className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px] font-mono">
+              <span className="text-[var(--text-secondary)]">
+                Waist:{" "}
+                <span className="font-semibold text-[var(--text-primary)]">
+                  {waistTrend.latestCm.toFixed(1)} cm
+                </span>
+                {waistTrend.deltaCm !== null && (
+                  <span
+                    className={
+                      waistTrend.deltaCm <= 0 ? "text-[#4ade80]" : "text-[#fbbf24]"
+                    }
+                  >
+                    {" "}
+                    ({waistTrend.deltaCm > 0 ? `+${waistTrend.deltaCm.toFixed(1)}` : waistTrend.deltaCm.toFixed(1)} cm since start)
+                  </span>
+                )}
+              </span>
+              {waistTrend.latestDate && (
+                <span className="text-[10px] text-[var(--text-muted)] shrink-0">
+                  {waistTrend.latestDate.slice(5)}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Adaptive TDEE Check-In */}

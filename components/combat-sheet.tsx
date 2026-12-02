@@ -9,12 +9,14 @@ import {
   ChevronUp,
   Flame,
   Info,
+  MessageSquare,
   Pause,
   Play,
   Plus,
   RefreshCw,
   RotateCcw,
   Timer,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -88,6 +90,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   const mesocycleBlock = useMonarchStore((s) => s.mesocycleBlock ?? "block_1");
   const benchBest = useMonarchStore((s) => s.benchBest);
   const exerciseLogs = useMonarchStore((s) => s.exerciseLogs);
+  const exerciseNotes = useMonarchStore((s) => s.exerciseNotes ?? {});
   const days = useMonarchStore((s) => s.days);
   const swappedExercises = useMonarchStore((s) => s.swappedExercises);
   const activeSession = useMonarchStore((s) => s.activeSession);
@@ -95,8 +98,13 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   const setArena = useMonarchStore((s) => s.setArena);
   const setGateRank = useMonarchStore((s) => s.setGateRank);
   const toggleExerciseSwap = useMonarchStore((s) => s.toggleExerciseSwap);
+  const setExerciseNote = useMonarchStore((s) => s.setExerciseNote);
   const syncActiveSession = useMonarchStore((s) => s.syncActiveSession);
   const setActiveSetLog = useMonarchStore((s) => s.setActiveSetLog);
+  const adjustActiveExerciseSets = useMonarchStore((s) => s.adjustActiveExerciseSets);
+  const addBonusExercise = useMonarchStore((s) => s.addBonusExercise);
+  const updateBonusExerciseSet = useMonarchStore((s) => s.updateBonusExerciseSet);
+  const removeBonusExercise = useMonarchStore((s) => s.removeBonusExercise);
   const toggleActiveSet = useMonarchStore((s) => s.toggleActiveSet);
   const toggleWarmupDrill = useMonarchStore((s) => s.toggleWarmupDrill);
   const toggleWarmupSet = useMonarchStore((s) => s.toggleWarmupSet);
@@ -126,13 +134,27 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   const [openTips, setOpenTips] = useState<Record<string, boolean>>({});
   const [warmupOpen, setWarmupOpen] = useState<boolean>(true);
   const [zeroFinishPrompt, setZeroFinishPrompt] = useState(false);
+  const [editingCell, setEditingCell] = useState<{
+    key: string;
+    field: "weight" | "reps";
+    value: string;
+  } | null>(null);
+  const [openNoteKey, setOpenNoteKey] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState<string>("");
+  const [bonusPanelOpen, setBonusPanelOpen] = useState(false);
+  const [bonusName, setBonusName] = useState("");
+  const [bonusMuscle, setBonusMuscle] = useState("Chest");
+  const [bonusSets, setBonusSets] = useState("3");
+  const [bonusWeight, setBonusWeight] = useState("20");
+  const [bonusReps, setBonusReps] = useState("12");
   const wakeRef = useRef<WakeLockSentinelLike | null>(null);
   const pingedRestAtRef = useRef<number | null>(null);
 
   const activeSessionHasProgress = Boolean(
     activeSession &&
       activeSession.date === todayKey &&
-      Object.values(activeSession.completedSets).some((arr) => arr.some(Boolean))
+      (Object.values(activeSession.completedSets).some((arr) => arr.some(Boolean)) ||
+        (activeSession.bonusExercises ?? []).some((b) => b.sets.some((s) => s.done)))
   );
 
   const sessionMismatch = Boolean(
@@ -224,17 +246,22 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     return () => clearInterval(id);
   }, [open, sessionPaused, lastSetAtMs, restTargetSec]);
 
-  // Dismiss modal cleanly with Escape key
+  // Dismiss modal cleanly with Escape key (ignore when editing inline input)
   useEffect(() => {
     if (!open) return;
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        if ((e.target as HTMLElement | null)?.tagName === "INPUT") return;
+        onClose();
+      }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
   const completedSets = activeSession?.completedSets ?? {};
+  const extraSetsByEx = activeSession?.extraSetsByEx ?? {};
+  const bonusExercises = activeSession?.bonusExercises ?? [];
   const setLogsMap = activeSession?.setLogs ?? {};
   const draftLoads = activeSession?.draftLoads ?? {};
 
@@ -243,6 +270,8 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     isSwapped: boolean;
     activeTrackLoad: boolean;
     activeBodyweightOnly: boolean;
+    baseSets: number;
+    activeSets: number;
     isBarbellLift: boolean;
     isDumbbellLift: boolean;
     stepKg: number;
@@ -260,7 +289,8 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     const activeBodyweightOnly = isSwapped
       ? Boolean(ex.swap.bodyweightOnly)
       : Boolean(ex.bodyweightOnly);
-    const activeSets = isSwapped ? ex.swap.sets : ex.sets;
+    const baseSets = isSwapped ? ex.swap.sets : ex.sets;
+    const activeSets = Math.max(1, Math.min(6, baseSets + (extraSetsByEx[ex.id] ?? 0)));
     const progKey = isSwapped ? `swap_${ex.id}` : (ex.progressKey ?? ex.id);
     const prev = exerciseLogs?.[progKey];
     const draft = draftLoads[progKey];
@@ -341,6 +371,8 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
       isSwapped,
       activeTrackLoad,
       activeBodyweightOnly,
+      baseSets,
+      activeSets,
       isBarbellLift,
       isDumbbellLift,
       stepKg,
@@ -353,18 +385,20 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     };
   }
 
-  const totalSets = exercises.reduce((acc, ex) => {
-    const count = swappedExercises[ex.id] ? ex.swap.sets : ex.sets;
-    return acc + count;
-  }, 0);
+  const totalSets =
+    exercises.reduce((acc, ex) => {
+      const base = swappedExercises[ex.id] ? ex.swap.sets : ex.sets;
+      return acc + Math.max(1, Math.min(6, base + (extraSetsByEx[ex.id] ?? 0)));
+    }, 0) + bonusExercises.reduce((acc, b) => acc + b.sets.length, 0);
 
   const doneSets = sessionMismatch
     ? 0
     : exercises.reduce((acc, ex) => {
-        const count = swappedExercises[ex.id] ? ex.swap.sets : ex.sets;
+        const base = swappedExercises[ex.id] ? ex.swap.sets : ex.sets;
+        const count = Math.max(1, Math.min(6, base + (extraSetsByEx[ex.id] ?? 0)));
         const arr = completedSets[ex.id] ?? [];
         return acc + arr.slice(0, count).filter(Boolean).length;
-      }, 0);
+      }, 0) + bonusExercises.reduce((acc, b) => acc + b.sets.filter((s) => s.done).length, 0);
 
   const clock = activeSession
     ? computeWorkoutClock(activeSession, nowMs)
@@ -400,6 +434,16 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
         : "";
       upNextLabel = `${name} · Set ${nextIdx + 1}${spec ? ` (${spec})` : ""}`;
       break;
+    }
+  }
+  if (!upNextLabel) {
+    for (const bonus of bonusExercises) {
+      const nextIdx = bonus.sets.findIndex((s) => !s.done);
+      if (nextIdx !== -1) {
+        const item = bonus.sets[nextIdx];
+        upNextLabel = `${bonus.name} · Set ${nextIdx + 1} (${item.weightKg}kg x ${item.reps})`;
+        break;
+      }
     }
   }
 
@@ -547,6 +591,60 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
         reps: bestSet.reps,
         isBench: Boolean(ex.trackBench && !isSwapped),
         allSetsAtCap,
+      });
+    }
+
+    for (const bonus of bonusExercises) {
+      const completedBonusPairs = bonus.sets
+        .map((s, origIdx) => ({ s, origIdx }))
+        .filter(({ s }) => forceAllComplete || s.done);
+      if (completedBonusPairs.length === 0) continue;
+
+      const completedSetItems = completedBonusPairs.map((p) => p.s);
+      const bestSet = completedSetItems.reduce((best, cur) => {
+        const bestScore = best.weightKg > 0 ? epley1Rm(best.weightKg, best.reps) : best.reps;
+        const curScore = cur.weightKg > 0 ? epley1Rm(cur.weightKg, cur.reps) : cur.reps;
+        return curScore >= bestScore ? cur : best;
+      }, completedSetItems[0]);
+
+      const bestE1rm =
+        bestSet.weightKg > 0 ? epley1Rm(bestSet.weightKg, bestSet.reps) : bestSet.reps;
+      const exTonnageKg = Math.round(
+        completedSetItems.reduce(
+          (sum, s) => sum + (s.weightKg > 0 && s.reps > 0 ? s.weightKg * s.reps : 0),
+          0
+        )
+      );
+      const archivedSets: LoggedSetDetail[] = completedBonusPairs.map(({ s, origIdx }) => {
+        const restLogged = restAfterSetSec[bonus.id]?.[origIdx];
+        return {
+          setNumber: origIdx + 1,
+          weightKg: s.weightKg,
+          reps: s.reps,
+          ...(restLogged !== undefined ? { restAfterSec: restLogged } : {}),
+        };
+      });
+
+      const slug = bonus.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "_")
+        .replace(/^_|_$/g, "");
+      const bonusKey = `bonus_${slug || bonus.id}`;
+
+      exerciseDetails.push({
+        key: bonusKey,
+        name: bonus.name,
+        muscleGroup: bonus.muscleGroup,
+        sets: archivedSets,
+        bestE1rm,
+        tonnageKg: exTonnageKg,
+      });
+
+      loggedExercises.push({
+        key: bonusKey,
+        weightKg: bestSet.weightKg,
+        reps: bestSet.reps,
+        isBench: false,
       });
     }
 
@@ -1006,6 +1104,8 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
             isSwapped,
             activeTrackLoad,
             activeBodyweightOnly,
+            baseSets,
+            activeSets,
             isBarbellLift,
             stepKg,
             setList,
@@ -1016,12 +1116,13 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
             lowManaScaled,
           } = resolveSetList(ex);
           const activeName = isSwapped ? ex.swap.name : ex.name;
-          const activeSets = isSwapped ? ex.swap.sets : ex.sets;
           const activeReps = isSwapped ? ex.swap.reps : ex.reps;
           const activeLoad = isSwapped ? ex.swap.load : ex.load;
           const activeCue = isSwapped ? ex.swap.cue : ex.cue;
           const hasTip = Boolean(activeCue || (!isSwapped && ex.pairHint));
           const tipOpen = Boolean(openTips[ex.id]);
+          const savedNote = exerciseNotes[progKey];
+          const noteEditorOpen = openNoteKey === progKey;
 
           const showLowerDivider =
             idx > 0 &&
@@ -1101,6 +1202,28 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (noteEditorOpen) {
+                          setOpenNoteKey(null);
+                        } else {
+                          setOpenNoteKey(progKey);
+                          setNoteDraft(savedNote ?? "");
+                        }
+                      }}
+                      className={`h-8 px-2 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition-colors ${
+                        savedNote
+                          ? "bg-[#f59e0b]/15 border border-[#f59e0b]/40 text-[#fbbf24]"
+                          : noteEditorOpen
+                            ? "bg-[var(--surface-3)] text-[var(--text-primary)]"
+                            : "bg-[var(--surface-2)] text-[var(--text-secondary)]"
+                      }`}
+                      aria-label={`Exercise note for ${activeName}`}
+                      title={savedNote ? `Note: ${savedNote}` : "Add exercise note / joint flag"}
+                    >
+                      <MessageSquare size={12} />
+                    </button>
                     {hasTip && (
                       <button
                         onClick={() =>
@@ -1127,6 +1250,63 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                     </button>
                   </div>
                 </div>
+
+                {savedNote && !noteEditorOpen && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenNoteKey(progKey);
+                      setNoteDraft(savedNote);
+                    }}
+                    className="mt-2 w-full px-2.5 py-1.5 rounded-lg bg-[#f59e0b]/10 border border-[#f59e0b]/30 text-left text-[11px] text-[#fcd34d] flex items-center gap-1.5"
+                  >
+                    <MessageSquare size={11} className="shrink-0 text-[#fbbf24]" />
+                    <span className="truncate">{savedNote}</span>
+                  </button>
+                )}
+
+                {noteEditorOpen && (
+                  <div className="mt-2.5 flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={noteDraft}
+                      onChange={(e) => setNoteDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          setExerciseNote(progKey, noteDraft);
+                          setOpenNoteKey(null);
+                        } else if (e.key === "Escape") {
+                          setOpenNoteKey(null);
+                        }
+                      }}
+                      placeholder="e.g. left shoulder tight, use straps..."
+                      autoFocus
+                      className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-[var(--surface-0)] border border-[#f59e0b]/45 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExerciseNote(progKey, noteDraft);
+                        setOpenNoteKey(null);
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-[#3b6cf6] text-white text-xs font-semibold shrink-0"
+                    >
+                      Save
+                    </button>
+                    {savedNote && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExerciseNote(progKey, "");
+                          setOpenNoteKey(null);
+                        }}
+                        className="h-8 px-2 rounded-lg bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[#ef4444] text-xs shrink-0"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {tipOpen && hasTip && (
                   <div className="mt-3 p-3 rounded-xl bg-[var(--surface-0)] text-xs text-[var(--text-secondary)] space-y-1">
@@ -1282,33 +1462,101 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                               {!activeBodyweightOnly ? (
                                 <>
                                   <button
-                                    onClick={() =>
+                                    onClick={() => {
+                                      setEditingCell(null);
                                       setActiveSetLog(
                                         progKey,
                                         setIdx,
                                         activeSets,
                                         Math.max(0, sItem.weightKg - stepKg),
-                                        sItem.reps
-                                      )
-                                    }
+                                        sItem.reps,
+                                        setIdx === 0
+                                          ? { exId: ex.id, cascadeUnchecked: true }
+                                          : undefined
+                                      );
+                                    }}
                                     className="h-8 w-7 rounded-lg bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white"
                                     aria-label={`Decrease weight set ${setIdx + 1}`}
                                   >
                                     -
                                   </button>
-                                  <span className="min-w-[46px] text-center font-medium text-[var(--text-primary)] tabular-nums">
-                                    {sItem.weightKg}kg
-                                  </span>
+                                  {editingCell?.key === `${progKey}:${setIdx}` &&
+                                  editingCell.field === "weight" ? (
+                                    <input
+                                      type="number"
+                                      inputMode="decimal"
+                                      step="0.5"
+                                      autoFocus
+                                      value={editingCell.value}
+                                      onFocus={(e) => e.currentTarget.select()}
+                                      onChange={(e) =>
+                                        setEditingCell({
+                                          key: `${progKey}:${setIdx}`,
+                                          field: "weight",
+                                          value: e.target.value,
+                                        })
+                                      }
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter") {
+                                          e.currentTarget.blur();
+                                        } else if (e.key === "Escape") {
+                                          setEditingCell(null);
+                                        }
+                                      }}
+                                      onBlur={() => {
+                                        const parsed = Number(editingCell.value);
+                                        if (
+                                          editingCell.value.trim() !== "" &&
+                                          Number.isFinite(parsed) &&
+                                          parsed >= 0 &&
+                                          parsed <= 500
+                                        ) {
+                                          setActiveSetLog(
+                                            progKey,
+                                            setIdx,
+                                            activeSets,
+                                            Math.round(parsed * 10) / 10,
+                                            sItem.reps,
+                                            setIdx === 0
+                                              ? { exId: ex.id, cascadeUnchecked: true }
+                                              : undefined
+                                          );
+                                        }
+                                        setEditingCell(null);
+                                      }}
+                                      aria-label={`Edit weight set ${setIdx + 1}`}
+                                      className="w-12 h-8 px-1 rounded-lg bg-[var(--surface-2)] border border-[#3b6cf6] text-center font-mono text-xs font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
+                                    />
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditingCell({
+                                          key: `${progKey}:${setIdx}`,
+                                          field: "weight",
+                                          value: String(sItem.weightKg),
+                                        })
+                                      }
+                                      className="min-w-[46px] h-8 px-1 rounded-lg hover:bg-[var(--surface-2)] text-center font-medium text-[var(--text-primary)] tabular-nums transition-colors"
+                                      title="Tap to type weight"
+                                    >
+                                      {sItem.weightKg}kg
+                                    </button>
+                                  )}
                                   <button
-                                    onClick={() =>
+                                    onClick={() => {
+                                      setEditingCell(null);
                                       setActiveSetLog(
                                         progKey,
                                         setIdx,
                                         activeSets,
                                         sItem.weightKg + stepKg,
-                                        sItem.reps
-                                      )
-                                    }
+                                        sItem.reps,
+                                        setIdx === 0
+                                          ? { exId: ex.id, cascadeUnchecked: true }
+                                          : undefined
+                                      );
+                                    }}
                                     className="h-8 w-7 rounded-lg bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white"
                                     aria-label={`Increase weight set ${setIdx + 1}`}
                                   >
@@ -1323,34 +1571,93 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                               )}
 
                               <button
-                                onClick={() =>
+                                onClick={() => {
+                                  setEditingCell(null);
                                   setActiveSetLog(
                                     progKey,
                                     setIdx,
                                     activeSets,
                                     sItem.weightKg,
                                     Math.max(1, sItem.reps - 1)
-                                  )
-                                }
+                                  );
+                                }}
                                 className="h-8 w-7 rounded-lg bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white"
                                 aria-label={`Decrease reps set ${setIdx + 1}`}
                               >
                                 -
                               </button>
-                              <span className="min-w-[26px] text-center font-medium text-[var(--text-primary)] tabular-nums">
-                                {sItem.reps}
-                                {ex.timeBased ? "s" : ""}
-                              </span>
+                              {editingCell?.key === `${progKey}:${setIdx}` &&
+                              editingCell.field === "reps" ? (
+                                <input
+                                  type="number"
+                                  inputMode="numeric"
+                                  step="1"
+                                  autoFocus
+                                  value={editingCell.value}
+                                  onFocus={(e) => e.currentTarget.select()}
+                                  onChange={(e) =>
+                                    setEditingCell({
+                                      key: `${progKey}:${setIdx}`,
+                                      field: "reps",
+                                      value: e.target.value,
+                                    })
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.currentTarget.blur();
+                                    } else if (e.key === "Escape") {
+                                      setEditingCell(null);
+                                    }
+                                  }}
+                                  onBlur={() => {
+                                    const parsed = Number(editingCell.value);
+                                    if (
+                                      editingCell.value.trim() !== "" &&
+                                      Number.isFinite(parsed) &&
+                                      parsed >= 1 &&
+                                      parsed <= 200
+                                    ) {
+                                      setActiveSetLog(
+                                        progKey,
+                                        setIdx,
+                                        activeSets,
+                                        sItem.weightKg,
+                                        Math.round(parsed)
+                                      );
+                                    }
+                                    setEditingCell(null);
+                                  }}
+                                  aria-label={`Edit reps set ${setIdx + 1}`}
+                                  className="w-10 h-8 px-1 rounded-lg bg-[var(--surface-2)] border border-[#3b6cf6] text-center font-mono text-xs font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
+                                />
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingCell({
+                                      key: `${progKey}:${setIdx}`,
+                                      field: "reps",
+                                      value: String(sItem.reps),
+                                    })
+                                  }
+                                  className="min-w-[26px] h-8 px-1 rounded-lg hover:bg-[var(--surface-2)] text-center font-medium text-[var(--text-primary)] tabular-nums transition-colors"
+                                  title="Tap to type reps"
+                                >
+                                  {sItem.reps}
+                                  {ex.timeBased ? "s" : ""}
+                                </button>
+                              )}
                               <button
-                                onClick={() =>
+                                onClick={() => {
+                                  setEditingCell(null);
                                   setActiveSetLog(
                                     progKey,
                                     setIdx,
                                     activeSets,
                                     sItem.weightKg,
                                     sItem.reps + 1
-                                  )
-                                }
+                                  );
+                                }}
                                 className="h-8 w-7 rounded-lg bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white"
                                 aria-label={`Increase reps set ${setIdx + 1}`}
                               >
@@ -1374,7 +1681,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                         ? "grid-cols-1"
                         : activeSets === 2
                           ? "grid-cols-2"
-                          : activeSets === 3
+                          : activeSets === 3 || activeSets > 4
                             ? "grid-cols-3"
                             : "grid-cols-4"
                     }`}
@@ -1405,10 +1712,409 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                     })}
                   </div>
                 )}
+
+                <div className="mt-3 pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-mono text-[var(--text-muted)]">
+                    {activeSets} set{activeSets === 1 ? "" : "s"} active
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={activeSets <= 1}
+                      onClick={() =>
+                        adjustActiveExerciseSets(
+                          ex.id,
+                          progKey,
+                          baseSets,
+                          -1,
+                          setList[setList.length - 1]?.weightKg ?? 20,
+                          setList[setList.length - 1]?.reps ?? 12
+                        )
+                      }
+                      className="h-7 px-2.5 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[11px] font-mono font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 transition-colors"
+                    >
+                      - Set
+                    </button>
+                    <button
+                      type="button"
+                      disabled={activeSets >= 6}
+                      onClick={() =>
+                        adjustActiveExerciseSets(
+                          ex.id,
+                          progKey,
+                          baseSets,
+                          1,
+                          setList[setList.length - 1]?.weightKg ?? 20,
+                          setList[setList.length - 1]?.reps ?? 12
+                        )
+                      }
+                      className="h-7 px-2.5 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[11px] font-mono font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 transition-colors"
+                    >
+                      + Set
+                    </button>
+                  </div>
+                </div>
               </motion.div>
             </div>
           );
         })}
+
+        {/* Bonus Exercise Cards */}
+        {bonusExercises.map((bonus) => {
+          const allBonusDone = bonus.sets.length > 0 && bonus.sets.every((s) => s.done);
+          return (
+            <div
+              key={bonus.id}
+              className={`rounded-2xl p-4 border transition-colors ${
+                allBonusDone
+                  ? "bg-[#0f1a15] border-[#22c55e]/35"
+                  : "bg-[var(--surface-1)] border-[#3b6cf6]/30"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <h3 className="text-[15px] font-semibold leading-snug text-[var(--text-primary)]">
+                      {bonus.name}
+                    </h3>
+                    <span className="px-1.5 py-0.5 rounded bg-[#3b6cf6]/15 border border-[#3b6cf6]/35 font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[#93c5fd]">
+                      BONUS
+                    </span>
+                    {allBonusDone && (
+                      <span className="px-1.5 py-0.5 rounded bg-[#22c55e]/15 border border-[#22c55e]/40 font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[#4ade80]">
+                        CLEARED
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                    {bonus.muscleGroup} · {bonus.sets.length} sets
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => removeBonusExercise(bonus.id)}
+                  className="h-8 w-8 rounded-lg bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[#ef4444] flex items-center justify-center shrink-0 transition-colors"
+                  aria-label={`Remove ${bonus.name}`}
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+
+              <div className="mt-3 space-y-2">
+                {bonus.sets.map((sItem, setIdx) => {
+                  const cellKey = `bonus:${bonus.id}:${setIdx}`;
+                  const loggedRestSec = restAfterSetSec[bonus.id]?.[setIdx];
+                  return (
+                    <div key={setIdx} className="space-y-1">
+                      <div
+                        className={`p-2 rounded-xl border flex items-center justify-between gap-2 transition-colors ${
+                          sItem.done
+                            ? "bg-[#22c55e]/12 border-[#22c55e]/45 set-sweep"
+                            : "bg-[var(--surface-0)] border-[var(--border-subtle)]"
+                        }`}
+                      >
+                        <motion.button
+                          whileTap={{ scale: 0.94 }}
+                          onClick={(e) => {
+                            setZeroFinishPrompt(false);
+                            const { turnedOn } = updateBonusExerciseSet(bonus.id, setIdx, {
+                              done: !sItem.done,
+                            });
+                            if (turnedOn) {
+                              setNowMs(nowEpochMs());
+                              playSetLock();
+                              spawnFloat({
+                                text: `SET ${setIdx + 1} ✓`,
+                                tone: "green",
+                                x: e.clientX,
+                                y: e.clientY,
+                              });
+                            }
+                          }}
+                          className={`h-9 px-3 rounded-lg font-medium text-xs flex items-center gap-1.5 shrink-0 transition-colors ${
+                            sItem.done
+                              ? "bg-[#22c55e]/25 text-[#4ade80]"
+                              : "bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {sItem.done && <Check size={13} />}
+                          <span>Set {setIdx + 1}</span>
+                        </motion.button>
+
+                        <div className="flex items-center gap-1.5 font-mono text-xs">
+                          <button
+                            onClick={() => {
+                              setEditingCell(null);
+                              updateBonusExerciseSet(bonus.id, setIdx, {
+                                weightKg: Math.max(0, sItem.weightKg - 2.5),
+                              });
+                            }}
+                            className="h-8 w-7 rounded-lg bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white"
+                            aria-label={`Decrease bonus weight set ${setIdx + 1}`}
+                          >
+                            -
+                          </button>
+                          {editingCell?.key === cellKey && editingCell.field === "weight" ? (
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              step="0.5"
+                              autoFocus
+                              value={editingCell.value}
+                              onFocus={(e) => e.currentTarget.select()}
+                              onChange={(e) =>
+                                setEditingCell({
+                                  key: cellKey,
+                                  field: "weight",
+                                  value: e.target.value,
+                                })
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") e.currentTarget.blur();
+                                else if (e.key === "Escape") setEditingCell(null);
+                              }}
+                              onBlur={() => {
+                                const parsed = Number(editingCell.value);
+                                if (
+                                  editingCell.value.trim() !== "" &&
+                                  Number.isFinite(parsed) &&
+                                  parsed >= 0 &&
+                                  parsed <= 500
+                                ) {
+                                  updateBonusExerciseSet(bonus.id, setIdx, {
+                                    weightKg: Math.round(parsed * 10) / 10,
+                                  });
+                                }
+                                setEditingCell(null);
+                              }}
+                              className="w-12 h-8 px-1 rounded-lg bg-[var(--surface-2)] border border-[#3b6cf6] text-center font-mono text-xs font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingCell({
+                                  key: cellKey,
+                                  field: "weight",
+                                  value: String(sItem.weightKg),
+                                })
+                              }
+                              className="min-w-[46px] h-8 px-1 rounded-lg hover:bg-[var(--surface-2)] text-center font-medium text-[var(--text-primary)] tabular-nums transition-colors"
+                            >
+                              {sItem.weightKg}kg
+                            </button>
+                          )}
+                          <button
+                            onClick={() => {
+                              setEditingCell(null);
+                              updateBonusExerciseSet(bonus.id, setIdx, {
+                                weightKg: sItem.weightKg + 2.5,
+                              });
+                            }}
+                            className="h-8 w-7 rounded-lg bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white"
+                            aria-label={`Increase bonus weight set ${setIdx + 1}`}
+                          >
+                            +
+                          </button>
+                          <span className="text-[var(--text-muted)] px-0.5">x</span>
+                          <button
+                            onClick={() => {
+                              setEditingCell(null);
+                              updateBonusExerciseSet(bonus.id, setIdx, {
+                                reps: Math.max(1, sItem.reps - 1),
+                              });
+                            }}
+                            className="h-8 w-7 rounded-lg bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white"
+                            aria-label={`Decrease bonus reps set ${setIdx + 1}`}
+                          >
+                            -
+                          </button>
+                          {editingCell?.key === cellKey && editingCell.field === "reps" ? (
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              step="1"
+                              autoFocus
+                              value={editingCell.value}
+                              onFocus={(e) => e.currentTarget.select()}
+                              onChange={(e) =>
+                                setEditingCell({
+                                  key: cellKey,
+                                  field: "reps",
+                                  value: e.target.value,
+                                })
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") e.currentTarget.blur();
+                                else if (e.key === "Escape") setEditingCell(null);
+                              }}
+                              onBlur={() => {
+                                const parsed = Number(editingCell.value);
+                                if (
+                                  editingCell.value.trim() !== "" &&
+                                  Number.isFinite(parsed) &&
+                                  parsed >= 1 &&
+                                  parsed <= 200
+                                ) {
+                                  updateBonusExerciseSet(bonus.id, setIdx, {
+                                    reps: Math.round(parsed),
+                                  });
+                                }
+                                setEditingCell(null);
+                              }}
+                              className="w-10 h-8 px-1 rounded-lg bg-[var(--surface-2)] border border-[#3b6cf6] text-center font-mono text-xs font-medium text-[var(--text-primary)] tabular-nums focus:outline-none"
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingCell({
+                                  key: cellKey,
+                                  field: "reps",
+                                  value: String(sItem.reps),
+                                })
+                              }
+                              className="min-w-[26px] h-8 px-1 rounded-lg hover:bg-[var(--surface-2)] text-center font-medium text-[var(--text-primary)] tabular-nums transition-colors"
+                            >
+                              {sItem.reps}
+                            </button>
+                          )}
+                          <button
+                            onClick={() => {
+                              setEditingCell(null);
+                              updateBonusExerciseSet(bonus.id, setIdx, {
+                                reps: sItem.reps + 1,
+                              });
+                            }}
+                            className="h-8 w-7 rounded-lg bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white"
+                            aria-label={`Increase bonus reps set ${setIdx + 1}`}
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                      {loggedRestSec !== undefined && (
+                        <p className="px-2 text-[11px] font-mono tabular-nums text-[#93c5fd]">
+                          Rested {formatRestDuration(loggedRestSec)}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+
+        {/* Expandable + Add Bonus Lift Panel */}
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-1)] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setBonusPanelOpen((v) => !v)}
+            className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left"
+          >
+            <div className="flex items-center gap-2">
+              <Plus size={14} className="text-[#60a5fa]" />
+              <span className="text-xs font-semibold text-[var(--text-primary)]">
+                Add Bonus Lift
+              </span>
+            </div>
+            {bonusPanelOpen ? (
+              <ChevronUp size={15} className="text-[var(--text-muted)]" />
+            ) : (
+              <ChevronDown size={15} className="text-[var(--text-muted)]" />
+            )}
+          </button>
+
+          {bonusPanelOpen && (
+            <div className="px-4 pb-4 pt-2 border-t border-[var(--border-subtle)] space-y-3">
+              <input
+                type="text"
+                placeholder="Exercise name (e.g. Cable Lateral Raise)"
+                value={bonusName}
+                onChange={(e) => setBonusName(e.target.value)}
+                className="w-full h-9 px-3 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#3b6cf6]"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {["Chest", "Back", "Arms", "Shoulders", "Legs", "Core"].map((mg) => (
+                  <button
+                    key={mg}
+                    type="button"
+                    onClick={() => setBonusMuscle(mg)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                      bonusMuscle === mg
+                        ? "bg-[#3b6cf6]/20 border-[#3b6cf6]/50 text-[#93c5fd]"
+                        : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {mg}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[10px] text-[var(--text-muted)] block">Sets (1-6)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={6}
+                    value={bonusSets}
+                    onChange={(e) => setBonusSets(e.target.value)}
+                    className="w-full h-9 px-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs text-[var(--text-primary)]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-[var(--text-muted)] block">Weight (kg)</span>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min={0}
+                    value={bonusWeight}
+                    onChange={(e) => setBonusWeight(e.target.value)}
+                    className="w-full h-9 px-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs text-[var(--text-primary)]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-[var(--text-muted)] block">Reps</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={bonusReps}
+                    onChange={(e) => setBonusReps(e.target.value)}
+                    className="w-full h-9 px-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] font-mono text-xs text-[var(--text-primary)]"
+                  />
+                </label>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const cleanName = bonusName.trim();
+                  if (!cleanName) {
+                    addToast({
+                      title: "ENTER LIFT NAME",
+                      message: "Add an exercise name for the bonus lift.",
+                      variant: "warning",
+                    });
+                    return;
+                  }
+                  addBonusExercise({
+                    name: cleanName,
+                    muscleGroup: bonusMuscle,
+                    sets: Number(bonusSets) || 3,
+                    weightKg: Number(bonusWeight) || 0,
+                    reps: Number(bonusReps) || 12,
+                  });
+                  playSystemPing();
+                  setBonusName("");
+                  setBonusPanelOpen(false);
+                }}
+                className="w-full h-9 rounded-xl bg-[#3b6cf6] hover:bg-[#2a5be6] text-white text-xs font-semibold transition-colors"
+              >
+                Add to Gate
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Bottom Sticky Finish CTA */}

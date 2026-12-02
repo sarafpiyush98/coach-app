@@ -145,6 +145,7 @@ export interface DayRecord {
   scaleWeightKg: number | null;
   bodyFatPct: number | null;
   bodyWaterPct: number | null;
+  waistCm?: number | null;
   sleepHours?: number | null;
   swimSportMin?: number;
   waterLiters?: number;
@@ -190,12 +191,21 @@ export interface ActiveSetDraft {
   done: boolean;
 }
 
+export interface BonusExerciseDraft {
+  id: string;
+  name: string;
+  muscleGroup: string;
+  sets: ActiveSetDraft[];
+}
+
 export interface ActiveWorkoutSession {
   date: string;
   split: SplitId;
   arena: ArenaId;
   gateRank: GateRankId;
   completedSets: Record<string, boolean[]>;
+  extraSetsByEx?: Record<string, number>;
+  bonusExercises?: BonusExerciseDraft[];
   draftLoads?: Record<string, { weightKg: number; reps: number }>;
   setLogs?: Record<string, ActiveSetDraft[]>;
   benchWeight: number;
@@ -235,6 +245,7 @@ export interface MonarchPersistedState {
   slainBossIds: string[];
   bodyFatPct: number | null;
   bodyWaterPct: number | null;
+  latestWaistCm?: number | null;
   kcalTarget: number;
   proteinTargetG: number;
   stepTarget: number;
@@ -247,6 +258,7 @@ export interface MonarchPersistedState {
   pendingSyncDates: string[];
   benchBest: BenchBest;
   exerciseLogs: Record<string, ExerciseProgress>;
+  exerciseNotes?: Record<string, string>;
   kiliMeters: number;
   kiliChecklist: Record<string, boolean>;
   lastDeloadDate: string | null;
@@ -285,6 +297,7 @@ export interface MonarchActions {
   toggleLowMana: () => void;
   toggleDebloat: () => void;
   toggleExerciseSwap: (exerciseId: string) => void;
+  setExerciseNote: (progKey: string, note: string) => void;
   syncActiveSession: (patch: Partial<ActiveWorkoutSession> & { reset?: boolean }) => void;
   setActiveDraftLoad: (exKey: string, weightKg: number, reps: number) => void;
   setActiveSetLog: (
@@ -292,8 +305,30 @@ export interface MonarchActions {
     setIdx: number,
     totalSetsForEx: number,
     weightKg: number,
-    reps: number
+    reps: number,
+    opts?: { exId?: string; cascadeUnchecked?: boolean }
   ) => void;
+  adjustActiveExerciseSets: (
+    exId: string,
+    progKey: string,
+    baseSets: number,
+    delta: number,
+    defaultWeightKg: number,
+    defaultReps: number
+  ) => void;
+  addBonusExercise: (input: {
+    name: string;
+    muscleGroup: string;
+    sets: number;
+    weightKg: number;
+    reps: number;
+  }) => string;
+  updateBonusExerciseSet: (
+    bonusId: string,
+    setIdx: number,
+    patch: Partial<ActiveSetDraft>
+  ) => { turnedOn: boolean };
+  removeBonusExercise: (bonusId: string) => void;
   toggleActiveSet: (meta: {
     split: SplitId;
     arena: ArenaId;
@@ -485,6 +520,10 @@ export interface MonarchActions {
     bodyWaterPct?: number | null,
     targetDateKey?: string
   ) => { ema: number; raw: number };
+  logWaistCm: (
+    cm: number | null,
+    targetDateKey?: string
+  ) => { ok: boolean; waistCm: number | null; latestWaistCm: number | null };
   setSamsungSteps: (steps: number, allowLower?: boolean) => { xpAwarded: number; verticalGainM: number };
   setWebhookUrl: (url: string) => void;
   setLedgerSheetId: (id: string) => void;

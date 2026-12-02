@@ -92,6 +92,7 @@ export default function CommandDeckPage() {
   const [dailyQuestMode, setDailyQuestMode] = useState<"briefing" | "complete">("briefing");
   const [weeklyDebriefOpen, setWeeklyDebriefOpen] = useState(false);
   const [weightEditorOpen, setWeightEditorOpen] = useState(false);
+  const [syncingLedger, setSyncingLedger] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => nowEpochMs());
   const handledUrlRef = useRef(false);
   const autoOpenedQuestDayRef = useRef<string | null>(null);
@@ -161,14 +162,19 @@ export default function CommandDeckPage() {
     const sess = store.activeSession;
     if (!sess || sess.date !== todayKey) return null;
     const exercises = getPrescribedWorkout(sess.arena, sess.split, sess.gateRank, mesocycleBlock);
-    const totalSets = exercises.reduce(
-      (acc, ex) => acc + (store.swappedExercises[ex.id] ? ex.swap.sets : ex.sets),
-      0
-    );
-    const checkedSets = exercises.reduce((acc, ex) => {
-      const c = store.swappedExercises[ex.id] ? ex.swap.sets : ex.sets;
-      return acc + (sess.completedSets[ex.id] ?? []).slice(0, c).filter(Boolean).length;
-    }, 0);
+    const extraSetsByEx = sess.extraSetsByEx ?? {};
+    const bonusList = sess.bonusExercises ?? [];
+    const totalSets =
+      exercises.reduce((acc, ex) => {
+        const base = store.swappedExercises[ex.id] ? ex.swap.sets : ex.sets;
+        return acc + Math.max(1, Math.min(6, base + (extraSetsByEx[ex.id] ?? 0)));
+      }, 0) + bonusList.reduce((acc, b) => acc + b.sets.length, 0);
+    const checkedSets =
+      exercises.reduce((acc, ex) => {
+        const base = store.swappedExercises[ex.id] ? ex.swap.sets : ex.sets;
+        const c = Math.max(1, Math.min(6, base + (extraSetsByEx[ex.id] ?? 0)));
+        return acc + (sess.completedSets[ex.id] ?? []).slice(0, c).filter(Boolean).length;
+      }, 0) + bonusList.reduce((acc, b) => acc + b.sets.filter((s) => s.done).length, 0);
     if (checkedSets === 0) return null;
     const sessClock = computeWorkoutClock(sess, nowMs);
     return {
@@ -473,6 +479,33 @@ export default function CommandDeckPage() {
     } else if (id === "steps") setStepsSheetOpen(true);
   }
 
+  async function handleTapSync() {
+    if (syncingLedger) return;
+    setSyncingLedger(true);
+    try {
+      const res = await syncWithLedger();
+      if (res.ok) {
+        playSystemPing();
+        addToast({
+          title: "LEDGER SYNCED",
+          message: res.message,
+          variant: "success",
+          duration: 2000,
+        });
+      } else {
+        addToast({
+          title: "SYNC STATUS",
+          message: res.message,
+          variant: "warning",
+          duration: 2600,
+        });
+      }
+    } finally {
+      setSyncingLedger(false);
+    }
+  }
+
+  const hasPendingSync = (store.pendingSyncDates?.length ?? 0) > 0;
   const { rawSteps, sportStepEquiv, effectiveSteps } = computeMovementStepEquiv(today);
   const workoutDoneToday =
     today.survivalFloorCleared ||
@@ -539,23 +572,54 @@ export default function CommandDeckPage() {
             </button>
           </div>
 
-          <button
-            onClick={() => setWeightEditorOpen(true)}
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-full bg-[var(--surface-1)] border border-[var(--border-subtle)] font-mono tabular-nums text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-accent)] transition-colors whitespace-nowrap shrink-0"
-            title={`Trend ${store.weightEma} kg · Raw ${store.rawWeight} kg`}
-          >
-            <Scale size={12} className="text-[var(--text-secondary)]" />
-            <span>{store.weightEma} kg</span>
-            {Math.abs(rawVsEmaDelta) >= 1.0 && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleTapSync}
+              disabled={syncingLedger}
+              className="h-7 w-7 rounded-full bg-[var(--surface-1)] border border-[var(--border-subtle)] hover:border-[var(--border-accent)] flex items-center justify-center transition-colors shrink-0 disabled:opacity-60"
+              aria-label={
+                hasPendingSync
+                  ? `Sync ledger (${store.pendingSyncDates.length} pending)`
+                  : "Ledger synced - tap to sync"
+              }
+              title={
+                syncingLedger
+                  ? "Syncing ledger..."
+                  : hasPendingSync
+                    ? `${store.pendingSyncDates.length} pending day(s) - tap to sync`
+                    : "Synced - tap to sync now"
+              }
+            >
               <span
-                className={`text-[10px] ${
-                  rawVsEmaDelta > 0 ? "text-[#fbbf24]" : "text-[#4ade80]"
+                className={`w-2 h-2 rounded-full transition-colors ${
+                  syncingLedger
+                    ? "bg-[#60a5fa] animate-pulse"
+                    : hasPendingSync
+                      ? "bg-[#f59e0b] shadow-[0_0_6px_rgba(245,158,11,0.65)]"
+                      : "bg-[#22c55e] shadow-[0_0_6px_rgba(34,197,94,0.55)]"
                 }`}
-              >
-                {rawVsEmaDelta > 0 ? `+${rawVsEmaDelta}` : rawVsEmaDelta}
-              </span>
-            )}
-          </button>
+              />
+            </button>
+
+            <button
+              onClick={() => setWeightEditorOpen(true)}
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-full bg-[var(--surface-1)] border border-[var(--border-subtle)] font-mono tabular-nums text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-accent)] transition-colors whitespace-nowrap shrink-0"
+              title={`Trend ${store.weightEma} kg · Raw ${store.rawWeight} kg`}
+            >
+              <Scale size={12} className="text-[var(--text-secondary)]" />
+              <span>{store.weightEma} kg</span>
+              {Math.abs(rawVsEmaDelta) >= 1.0 && (
+                <span
+                  className={`text-[10px] ${
+                    rawVsEmaDelta > 0 ? "text-[#fbbf24]" : "text-[#4ade80]"
+                  }`}
+                >
+                  {rawVsEmaDelta > 0 ? `+${rawVsEmaDelta}` : rawVsEmaDelta}
+                </span>
+              )}
+            </button>
+          </div>
         </header>
 
         {/* Live XP Progress Rail */}

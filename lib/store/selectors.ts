@@ -1287,3 +1287,51 @@ export function getAmbientShadow(
 
   return null;
 }
+
+export interface WaistTrendSummary {
+  latestCm: number | null;
+  firstCm: number | null;
+  deltaCm: number | null;
+  count: number;
+  latestDate: string | null;
+}
+
+export function computeWaistTrend(days: Record<string, DayRecord>): WaistTrendSummary {
+  const entries = Object.entries(days ?? {})
+    .filter(
+      ([dt, rec]) =>
+        /^\d{4}-\d{2}-\d{2}$/.test(dt) &&
+        typeof rec?.waistCm === "number" &&
+        Number.isFinite(rec.waistCm) &&
+        rec.waistCm >= 50 &&
+        rec.waistCm <= 180
+    )
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([dt, rec]) => ({
+      date: dt,
+      cm: Math.round((rec.waistCm as number) * 10) / 10,
+    }));
+
+  if (entries.length === 0) {
+    return {
+      latestCm: null,
+      firstCm: null,
+      deltaCm: null,
+      count: 0,
+      latestDate: null,
+    };
+  }
+
+  const firstCm = entries[0].cm;
+  const latest = entries[entries.length - 1];
+  const deltaCm =
+    entries.length >= 2 ? Math.round((latest.cm - firstCm) * 10) / 10 : null;
+
+  return {
+    latestCm: latest.cm,
+    firstCm,
+    deltaCm,
+    count: entries.length,
+    latestDate: latest.date,
+  };
+}

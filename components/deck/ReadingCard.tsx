@@ -1,7 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import { motion } from "framer-motion";
-import { BookOpen, Plus } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronUp, Plus } from "lucide-react";
 import { useSystemFxStore } from "@/components/ui/system-fx";
 import { useToastStore } from "@/components/ui/system-toast";
 import { useMonarchStore, type BookItem, type DayRecord } from "@/lib/monarch-store";
@@ -28,6 +29,9 @@ export function ReadingCard({
   const store = useMonarchStore();
   const addToast = useToastStore((s) => s.add);
   const spawnFloat = useSystemFxStore((s) => s.spawnFloat);
+  const [expandedWhenDone, setExpandedWhenDone] = useState(false);
+
+  const isCollapsed = readingDone && !expandedWhenDone;
 
   function handleQuickPages(delta: number, coords?: { x?: number; y?: number }) {
     if (!activeBook) return;
@@ -67,6 +71,33 @@ export function ReadingCard({
     }
   }
 
+  if (isCollapsed) {
+    return (
+      <section className="rounded-2xl monarch-card px-4 py-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <BookOpen size={14} className="text-[#4ade80] shrink-0" />
+          <span className="text-xs font-medium text-[var(--text-primary)] truncate">
+            Reading · {todayPages}/{readingMin} pages ✓
+          </span>
+          {activeBook && (
+            <span className="text-[11px] text-[var(--text-muted)] truncate hidden sm:inline">
+              · {activeBook.title}
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() => setExpandedWhenDone(true)}
+          className="shrink-0 h-7 px-2.5 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors"
+          aria-label="Expand reading card"
+        >
+          <span>Expand</span>
+          <ChevronDown size={13} />
+        </button>
+      </section>
+    );
+  }
+
   return (
     <section className="rounded-2xl monarch-card p-5 space-y-3">
       <div className="flex items-center justify-between gap-2">
@@ -97,6 +128,16 @@ export function ReadingCard({
           >
             Books
           </button>
+          {readingDone && (
+            <button
+              type="button"
+              onClick={() => setExpandedWhenDone(false)}
+              className="h-6 w-6 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+              aria-label="Collapse reading card"
+            >
+              <ChevronUp size={13} />
+            </button>
+          )}
         </div>
       </div>
 

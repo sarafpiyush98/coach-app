@@ -17,11 +17,14 @@ import {
 import type {
   ActiveSetDraft,
   ActiveWorkoutSession,
+  BonusExerciseDraft,
   BookItem,
   BookStatus,
   DayRecord,
   ExerciseProgress,
   FoodLogEntry,
+  LoggedExerciseDetail,
+  LoggedSetDetail,
   MonarchPersistedState,
   MonarchStore,
   MovementLogEntry,
@@ -36,6 +39,7 @@ import {
   MOVEMENT_PRESETS,
   applyMonarchXpBonus,
   computeStreakAndCombo,
+  computeWaistTrend,
   computeWeeklyTraining,
   computeWorkoutClock,
   createEmptyDay,
@@ -212,6 +216,7 @@ const INITIAL_PERSISTED_STATE: MonarchPersistedState = {
   slainBossIds: [],
   bodyFatPct: null,
   bodyWaterPct: null,
+  latestWaistCm: null,
   kcalTarget: 1800,
   proteinTargetG: 165,
   stepTarget: 12000,
@@ -224,6 +229,7 @@ const INITIAL_PERSISTED_STATE: MonarchPersistedState = {
   pendingSyncDates: [],
   benchBest: { weightKg: 50, reps: 15, e1rm: 75, updatedAt: EPOCH_START_DATE },
   exerciseLogs: {},
+  exerciseNotes: {},
   kiliMeters: 0,
   kiliChecklist: {},
   lastDeloadDate: null,
@@ -328,6 +334,8 @@ export function applyNov30CleanStart(state: MonarchPersistedState): MonarchPersi
           completedWarmupSetKeys: state.activeSession.completedWarmupSetKeys ?? [],
           restDurationsSec: state.activeSession.restDurationsSec ?? [],
           restAfterSetSec: state.activeSession.restAfterSetSec ?? {},
+          extraSetsByEx: state.activeSession.extraSetsByEx ?? {},
+          bonusExercises: state.activeSession.bonusExercises ?? [],
         }
       : null;
 
@@ -569,6 +577,8 @@ function getOrCreateActiveSession(
       completedWarmupSetKeys: current.completedWarmupSetKeys ?? [],
       restDurationsSec: current.restDurationsSec ?? [],
       restAfterSetSec: current.restAfterSetSec ?? {},
+      extraSetsByEx: current.extraSetsByEx ?? {},
+      bonusExercises: current.bonusExercises ?? [],
     };
   }
   return {
@@ -577,6 +587,8 @@ function getOrCreateActiveSession(
     arena: overrides?.arena ?? s.arena,
     gateRank: overrides?.gateRank ?? s.gateRank,
     completedSets: {},
+    extraSetsByEx: {},
+    bonusExercises: [],
     draftLoads: {},
     setLogs: {},
     benchWeight: s.benchBest.weightKg || 60,
@@ -712,6 +724,24 @@ export const useMonarchStore = create<MonarchStore>()(
           },
         })),
 
+      setExerciseNote: (progKey, note) =>
+        set((s) => {
+          const trimmed = note.trim();
+          const prev = s.exerciseNotes ?? {};
+          if (!trimmed) {
+            if (!(progKey in prev)) return {};
+            const next = { ...prev };
+            delete next[progKey];
+            return { exerciseNotes: next };
+          }
+          return {
+            exerciseNotes: {
+              ...prev,
+              [progKey]: trimmed,
+            },
+          };
+        }),
+
       syncActiveSession: (patch) => {
         const key = getTodayKey();
         const s = get();
@@ -749,7 +779,7 @@ export const useMonarchStore = create<MonarchStore>()(
         });
       },
 
-      setActiveSetLog: (exKey, setIdx, totalSetsForEx, weightKg, reps) => {
+      setActiveSetLog: (exKey, setIdx, totalSetsForEx, weightKg, reps, opts) => {
         const key = getTodayKey();
         const s = get();
         const base = getOrCreateActiveSession(s, key);
@@ -765,10 +795,20 @@ export const useMonarchStore = create<MonarchStore>()(
         );
         padded[setIdx] = { ...padded[setIdx], weightKg: cleanWeight, reps: cleanReps };
 
-        // Cascade Set 1 weight/reps to unedited uncompleted later sets so straight sets take 0 extra taps
+        // Cascade Set 1 weight/reps to unedited uncompleted later sets, or cascade weightKg to all unchecked Sets 2..N
         if (setIdx === 0) {
+          const exCompleted = opts?.exId ? (base.completedSets?.[opts.exId] ?? []) : [];
           for (let i = 1; i < padded.length; i++) {
-            if (!existingLogs[i] && !padded[i].done) {
+            const isChecked = opts?.exId ? Boolean(exCompleted[i]) : Boolean(padded[i].done);
+            if (opts?.cascadeUnchecked && opts?.exId) {
+              if (!isChecked) {
+                padded[i] = {
+                  ...padded[i],
+                  weightKg: cleanWeight,
+                  ...(!existingLogs[i] ? { reps: cleanReps } : {}),
+                };
+              }
+            } else if (!existingLogs[i] && !isChecked) {
               padded[i] = { ...padded[i], weightKg: cleanWeight, reps: cleanReps };
             }
           }
@@ -788,6 +828,153 @@ export const useMonarchStore = create<MonarchStore>()(
               ...(base.setLogs ?? {}),
               [exKey]: padded,
             },
+          },
+        });
+      },
+
+      adjustActiveExerciseSets: (exId, progKey, baseSets, delta, defaultWeightKg, defaultReps) => {
+        const key = getTodayKey();
+        const s = get();
+        const base = getOrCreateActiveSession(s, key);
+        const curExtra = base.extraSetsByEx?.[exId] ?? 0;
+        const curTotal = Math.max(1, Math.min(6, baseSets + curExtra));
+        const targetTotal = Math.max(1, Math.min(6, curTotal + delta));
+        const nextExtra = targetTotal - baseSets;
+
+        const nextExtraMap = { ...(base.extraSetsByEx ?? {}) };
+        if (nextExtra === 0) {
+          delete nextExtraMap[exId];
+        } else {
+          nextExtraMap[exId] = nextExtra;
+        }
+
+        const prevSetLogs = base.setLogs?.[progKey] ?? [];
+        const fallbackLoad = base.draftLoads?.[progKey] ?? {
+          weightKg: Math.round(Math.max(0, defaultWeightKg) * 10) / 10,
+          reps: Math.max(1, Math.round(defaultReps)),
+        };
+        const lastKnown = prevSetLogs[prevSetLogs.length - 1] ?? fallbackLoad;
+        const resizedSetLogs: ActiveSetDraft[] = Array.from({ length: targetTotal }, (_, i) =>
+          prevSetLogs[i]
+            ? { ...prevSetLogs[i] }
+            : { weightKg: lastKnown.weightKg, reps: lastKnown.reps, done: false }
+        );
+
+        const prevDone = base.completedSets?.[exId] ?? [];
+        const resizedDone = Array.from({ length: targetTotal }, (_, i) => Boolean(prevDone[i]));
+
+        set({
+          activeSession: {
+            ...base,
+            extraSetsByEx: nextExtraMap,
+            completedSets: {
+              ...base.completedSets,
+              [exId]: resizedDone,
+            },
+            setLogs: {
+              ...(base.setLogs ?? {}),
+              [progKey]: resizedSetLogs,
+            },
+          },
+        });
+      },
+
+      addBonusExercise: (input) => {
+        const key = getTodayKey();
+        const s = get();
+        const base = getOrCreateActiveSession(s, key);
+        const count = Math.max(1, Math.min(6, Math.round(input.sets || 1)));
+        const cleanWeight = Math.round(Math.max(0, input.weightKg) * 10) / 10;
+        const cleanReps = Math.max(1, Math.round(input.reps || 1));
+        const id = makeId("bonus");
+        const bonus: BonusExerciseDraft = {
+          id,
+          name: input.name.trim() || "Bonus Lift",
+          muscleGroup: input.muscleGroup.trim() || "Chest",
+          sets: Array.from({ length: count }, () => ({
+            weightKg: cleanWeight,
+            reps: cleanReps,
+            done: false,
+          })),
+        };
+        set({
+          activeSession: {
+            ...base,
+            bonusExercises: [...(base.bonusExercises ?? []), bonus],
+          },
+        });
+        return id;
+      },
+
+      updateBonusExerciseSet: (bonusId, setIdx, patch) => {
+        const key = getTodayKey();
+        const s = get();
+        const prev = s.activeSession;
+        if (!prev || prev.date !== key) return { turnedOn: false };
+        const list = prev.bonusExercises ?? [];
+        const bIdx = list.findIndex((b) => b.id === bonusId);
+        if (bIdx === -1) return { turnedOn: false };
+        const bonus = list[bIdx];
+        if (setIdx < 0 || setIdx >= bonus.sets.length) return { turnedOn: false };
+
+        const prevSet = bonus.sets[setIdx];
+        const nextSet: ActiveSetDraft = {
+          weightKg:
+            patch.weightKg !== undefined
+              ? Math.round(Math.max(0, patch.weightKg) * 10) / 10
+              : prevSet.weightKg,
+          reps:
+            patch.reps !== undefined
+              ? Math.max(1, Math.round(patch.reps))
+              : prevSet.reps,
+          done: patch.done !== undefined ? Boolean(patch.done) : prevSet.done,
+        };
+        const turnedOn = !prevSet.done && nextSet.done;
+
+        const nextSets = [...bonus.sets];
+        nextSets[setIdx] = nextSet;
+        const nextList = [...list];
+        nextList[bIdx] = { ...bonus, sets: nextSets };
+
+        if (!turnedOn) {
+          set({
+            activeSession: {
+              ...prev,
+              bonusExercises: nextList,
+            },
+          });
+          return { turnedOn: false };
+        }
+
+        const now = Date.now();
+        const recorded = recordCompletedRest(prev, now);
+        const unpauseDelta = prev.pausedAtMs ? Math.max(0, now - prev.pausedAtMs) : 0;
+        set({
+          activeSession: {
+            ...prev,
+            pausedAtMs: null,
+            totalPausedMs: (prev.totalPausedMs ?? 0) + unpauseDelta,
+            bonusExercises: nextList,
+            lastSetAtMs: now,
+            activeRestTargetSec: 90,
+            lastExerciseId: bonusId,
+            lastSetIdx: setIdx,
+            restDurationsSec: recorded.restDurationsSec,
+            restAfterSetSec: recorded.restAfterSetSec,
+          },
+        });
+        return { turnedOn: true };
+      },
+
+      removeBonusExercise: (bonusId) => {
+        const s = get();
+        if (!s.activeSession) return;
+        set({
+          activeSession: {
+            ...s.activeSession,
+            bonusExercises: (s.activeSession.bonusExercises ?? []).filter(
+              (b) => b.id !== bonusId
+            ),
           },
         });
       },
@@ -1234,12 +1421,80 @@ export const useMonarchStore = create<MonarchStore>()(
           ...(state.exerciseLogs ?? {}),
         };
 
-        const entries =
+        const baseEntries =
           loggedExercises && loggedExercises.length > 0
-            ? loggedExercises
+            ? [...loggedExercises]
             : benchWeightKg && benchReps && benchWeightKg > 0 && benchReps > 0
               ? [{ key: "cg_bench_heavy", weightKg: benchWeightKg, reps: benchReps, isBench: true }]
               : [];
+
+        const mergedDetails: LoggedExerciseDetail[] = [...(exerciseDetails ?? [])];
+        const activeBonusList =
+          state.activeSession && state.activeSession.date === key
+            ? (state.activeSession.bonusExercises ?? [])
+            : [];
+        let resolvedTonnage = tonnageKg ?? 0;
+
+        for (const bonus of activeBonusList) {
+          const completedBonusPairs = bonus.sets
+            .map((s, origIdx) => ({ s, origIdx }))
+            .filter(({ s }) => s.done);
+          if (completedBonusPairs.length === 0) continue;
+
+          const slug = bonus.name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "_")
+            .replace(/^_|_$/g, "");
+          const bonusKey = `bonus_${slug || bonus.id}`;
+          const alreadyInDetails = mergedDetails.some(
+            (d) => d.key === bonusKey && d.name === bonus.name
+          );
+          if (alreadyInDetails) continue;
+
+          const completedSetItems = completedBonusPairs.map((p) => p.s);
+          const bestSet = completedSetItems.reduce((best, cur) => {
+            const bestScore = best.weightKg > 0 ? epley1Rm(best.weightKg, best.reps) : best.reps;
+            const curScore = cur.weightKg > 0 ? epley1Rm(cur.weightKg, cur.reps) : cur.reps;
+            return curScore >= bestScore ? cur : best;
+          }, completedSetItems[0]);
+          const bestE1rm =
+            bestSet.weightKg > 0 ? epley1Rm(bestSet.weightKg, bestSet.reps) : bestSet.reps;
+          const exTonnage = Math.round(
+            completedSetItems.reduce(
+              (sum, s) => sum + (s.weightKg > 0 && s.reps > 0 ? s.weightKg * s.reps : 0),
+              0
+            )
+          );
+          const archivedSets: LoggedSetDetail[] = completedBonusPairs.map(({ s, origIdx }) => {
+            const restLogged = state.activeSession?.restAfterSetSec?.[bonus.id]?.[origIdx];
+            return {
+              setNumber: origIdx + 1,
+              weightKg: s.weightKg,
+              reps: s.reps,
+              ...(restLogged !== undefined ? { restAfterSec: restLogged } : {}),
+            };
+          });
+
+          mergedDetails.push({
+            key: bonusKey,
+            name: bonus.name,
+            muscleGroup: bonus.muscleGroup,
+            sets: archivedSets,
+            bestE1rm,
+            tonnageKg: exTonnage,
+          });
+          baseEntries.push({
+            key: bonusKey,
+            weightKg: bestSet.weightKg,
+            reps: bestSet.reps,
+            isBench: false,
+          });
+          if (!tonnageKg) {
+            resolvedTonnage += exTonnage;
+          }
+        }
+
+        const entries = baseEntries;
 
         let effBenchWeight = benchWeightKg;
         let effBenchReps = benchReps;
@@ -1324,9 +1579,8 @@ export const useMonarchStore = create<MonarchStore>()(
           durationMin: resolvedDurationMin > 0 ? resolvedDurationMin : undefined,
           totalRestSec: resolvedTotalRestSec > 0 ? resolvedTotalRestSec : undefined,
           avgRestSec: resolvedAvgRestSec,
-          tonnageKg: tonnageKg && tonnageKg > 0 ? Math.round(tonnageKg) : undefined,
-          exercises:
-            exerciseDetails && exerciseDetails.length > 0 ? exerciseDetails : undefined,
+          tonnageKg: resolvedTonnage > 0 ? Math.round(resolvedTonnage) : undefined,
+          exercises: mergedDetails.length > 0 ? mergedDetails : undefined,
           prsHit: prsHit > 0 ? prsHit : undefined,
         };
 
@@ -2234,6 +2488,39 @@ export const useMonarchStore = create<MonarchStore>()(
         return { ema: reconciled.weightEma, raw: clamped };
       },
 
+      logWaistCm: (cm, targetDateKey) => {
+        const key = resolveTargetDateKey(targetDateKey);
+        const state = get();
+        if (cm !== null && (!Number.isFinite(cm) || cm < 50 || cm > 180)) {
+          return {
+            ok: false,
+            waistCm: state.days[key]?.waistCm ?? null,
+            latestWaistCm: state.latestWaistCm ?? null,
+          };
+        }
+        const cleanCm = cm === null ? null : Math.round(cm * 10) / 10;
+        const existing = state.days[key] ?? createEmptyDay(key);
+        const nextDays: Record<string, DayRecord> = {
+          ...state.days,
+          [key]: {
+            ...existing,
+            waistCm: cleanCm,
+          },
+        };
+        const waistTrend = computeWaistTrend(nextDays);
+        set({
+          latestWaistCm: waistTrend.latestCm,
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
+          days: nextDays,
+        });
+        fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
+        return {
+          ok: true,
+          waistCm: cleanCm,
+          latestWaistCm: waistTrend.latestCm,
+        };
+      },
+
       setSamsungSteps: (steps, allowLower = false) => {
         const key = getTodayKey();
         const state = get();
@@ -2678,6 +2965,7 @@ export const useMonarchStore = create<MonarchStore>()(
           slainBossIds: s.slainBossIds,
           bodyFatPct: s.bodyFatPct,
           bodyWaterPct: s.bodyWaterPct,
+          latestWaistCm: s.latestWaistCm ?? null,
           kcalTarget: s.kcalTarget,
           proteinTargetG: s.proteinTargetG,
           stepTarget: s.stepTarget,
@@ -2690,6 +2978,7 @@ export const useMonarchStore = create<MonarchStore>()(
           pendingSyncDates: s.pendingSyncDates,
           benchBest: s.benchBest,
           exerciseLogs: s.exerciseLogs,
+          exerciseNotes: s.exerciseNotes ?? {},
           kiliMeters: s.kiliMeters,
           kiliChecklist: s.kiliChecklist ?? {},
           lastDeloadDate: s.lastDeloadDate ?? null,
@@ -2728,6 +3017,16 @@ export const useMonarchStore = create<MonarchStore>()(
             gateRank: normalizeGateRankId(parsed.gateRank as unknown as string),
             mesocycleBlock: parsed.mesocycleBlock === "block_2" ? "block_2" : "block_1",
             exerciseLogs: parsed.exerciseLogs ?? INITIAL_PERSISTED_STATE.exerciseLogs,
+            exerciseNotes:
+              parsed.exerciseNotes && typeof parsed.exerciseNotes === "object"
+                ? parsed.exerciseNotes
+                : {},
+            latestWaistCm:
+              typeof parsed.latestWaistCm === "number" &&
+              parsed.latestWaistCm >= 50 &&
+              parsed.latestWaistCm <= 180
+                ? parsed.latestWaistCm
+                : computeWaistTrend(parsed.days).latestCm,
             savedFoods: Array.isArray(parsed.savedFoods)
               ? parsed.savedFoods
               : INITIAL_PERSISTED_STATE.savedFoods,
@@ -2849,6 +3148,7 @@ export const useMonarchStore = create<MonarchStore>()(
         slainBossIds: state.slainBossIds ?? [],
         bodyFatPct: state.bodyFatPct,
         bodyWaterPct: state.bodyWaterPct,
+        latestWaistCm: state.latestWaistCm ?? null,
         kcalTarget: state.kcalTarget || 1800,
         proteinTargetG: state.proteinTargetG || 165,
         stepTarget: state.stepTarget || 12000,
@@ -2861,6 +3161,7 @@ export const useMonarchStore = create<MonarchStore>()(
         pendingSyncDates: state.pendingSyncDates,
         benchBest: state.benchBest,
         exerciseLogs: state.exerciseLogs,
+        exerciseNotes: state.exerciseNotes ?? {},
         kiliMeters: state.kiliMeters,
         kiliChecklist: state.kiliChecklist ?? {},
         lastDeloadDate: state.lastDeloadDate ?? null,

@@ -21,6 +21,7 @@ import {
   computeMovementStepEquiv,
   computePenaltyQuestStatus,
   computeStreakAndCombo,
+  computeWaistTrend,
   computeWeeklyCalorieBank,
   computeWeeklyDebrief,
   computeWeeklyTraining,
@@ -1803,5 +1804,256 @@ describe("Monarch v2.8 Gamification Engine", () => {
     expect(computeWeeklyDebrief(useMonarchStore.getState(), monMorning).shouldPromptBanner).toBe(
       false
     );
+  });
+});
+
+describe("Monarch v2.9 Polish Engine", () => {
+  it("cascades Set 1 weight to unchecked Sets 2..N while preserving already-checked sets", () => {
+    const todayKey = getTodayKey();
+    const prev = useMonarchStore.getState();
+    useMonarchStore.setState({
+      ...prev,
+      activeSession: {
+        date: todayKey,
+        split: "upper_a",
+        arena: "cg_gym",
+        gateRank: "regular",
+        completedSets: {
+          cg_bench_heavy: [false, true, false], // Set 2 already checked
+        },
+        setLogs: {
+          cg_bench_heavy: [
+            { weightKg: 60, reps: 8, done: false },
+            { weightKg: 60, reps: 8, done: true },
+            { weightKg: 60, reps: 6, done: false },
+          ],
+        },
+        benchWeight: 60,
+        benchReps: 8,
+        lastSetAtMs: null,
+      },
+    });
+
+    // Change Set 1 weight to 65 with cascadeUnchecked: true
+    useMonarchStore
+      .getState()
+      .setActiveSetLog("cg_bench_heavy", 0, 3, 65, 8, {
+        exId: "cg_bench_heavy",
+        cascadeUnchecked: true,
+      });
+
+    const logs = useMonarchStore.getState().activeSession?.setLogs?.cg_bench_heavy;
+    expect(logs).toHaveLength(3);
+    expect(logs?.[0].weightKg).toBe(65);
+    expect(logs?.[1].weightKg).toBe(60); // Set 2 was checked -> preserved!
+    expect(logs?.[2].weightKg).toBe(65); // Set 3 was unchecked -> cascaded!
+    expect(logs?.[2].reps).toBe(6); // Existing Set 3 reps preserved
+  });
+
+  it("persists and clears per-exercise notes via setExerciseNote and JSON export/import", () => {
+    const prev = useMonarchStore.getState();
+    useMonarchStore.setState({ ...prev, exerciseNotes: {} });
+
+    useMonarchStore.getState().setExerciseNote("cg_bench_heavy", "  left shoulder tight  ");
+    expect(useMonarchStore.getState().exerciseNotes?.cg_bench_heavy).toBe("left shoulder tight");
+
+    // Roundtrip export/import preserves exerciseNotes
+    const raw = useMonarchStore.getState().exportJson();
+    useMonarchStore.setState({ exerciseNotes: {} });
+    const imported = useMonarchStore.getState().importJson(raw);
+    expect(imported.ok).toBe(true);
+    expect(useMonarchStore.getState().exerciseNotes?.cg_bench_heavy).toBe("left shoulder tight");
+
+    // Clearing with whitespace deletes the key
+    useMonarchStore.getState().setExerciseNote("cg_bench_heavy", "   ");
+    expect(useMonarchStore.getState().exerciseNotes?.cg_bench_heavy).toBeUndefined();
+    expect("cg_bench_heavy" in (useMonarchStore.getState().exerciseNotes ?? {})).toBe(false);
+  });
+
+  it("validates logWaistCm (50..180 or null) and computes waist trend cleanly", () => {
+    const prev = useMonarchStore.getState();
+    useMonarchStore.setState({
+      ...prev,
+      latestWaistCm: null,
+      days: {},
+      pendingSyncDates: [],
+    });
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 15, 10, 0, 0));
+
+      // Reject out-of-bounds
+      const badLow = useMonarchStore.getState().logWaistCm(42, "2026-12-01");
+      const badHigh = useMonarchStore.getState().logWaistCm(195, "2026-12-01");
+      expect(badLow.ok).toBe(false);
+      expect(badHigh.ok).toBe(false);
+
+      // Valid logs across two dates
+      const r1 = useMonarchStore.getState().logWaistCm(104.5, "2026-12-01");
+      expect(r1.ok).toBe(true);
+      expect(r1.waistCm).toBe(104.5);
+      expect(useMonarchStore.getState().latestWaistCm).toBe(104.5);
+
+      const t1 = computeWaistTrend(useMonarchStore.getState().days);
+      expect(t1).toEqual({
+        latestCm: 104.5,
+        firstCm: 104.5,
+        deltaCm: null,
+        count: 1,
+        latestDate: "2026-12-01",
+      });
+
+      const r2 = useMonarchStore.getState().logWaistCm(102.5, "2026-12-15");
+      expect(r2.ok).toBe(true);
+      expect(useMonarchStore.getState().latestWaistCm).toBe(102.5);
+
+      const t2 = computeWaistTrend(useMonarchStore.getState().days);
+      expect(t2).toEqual({
+        latestCm: 102.5,
+        firstCm: 104.5,
+        deltaCm: -2.0,
+        count: 2,
+        latestDate: "2026-12-15",
+      });
+
+      // Clearing latest entry falls back to previous valid entry
+      const cleared = useMonarchStore.getState().logWaistCm(null, "2026-12-15");
+      expect(cleared.ok).toBe(true);
+      expect(cleared.latestWaistCm).toBe(104.5);
+      expect(useMonarchStore.getState().days["2026-12-15"]?.waistCm).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("adjusts active exercise sets clamped to [1, 6] and resizes setLogs and completedSets", () => {
+    const todayKey = getTodayKey();
+    const prev = useMonarchStore.getState();
+    useMonarchStore.setState({
+      ...prev,
+      activeSession: {
+        date: todayKey,
+        split: "upper_a",
+        arena: "cg_gym",
+        gateRank: "regular",
+        completedSets: {
+          cg_bench_heavy: [true, false, false],
+        },
+        setLogs: {
+          cg_bench_heavy: [
+            { weightKg: 65, reps: 6, done: false },
+            { weightKg: 65, reps: 6, done: false },
+            { weightKg: 62.5, reps: 8, done: false },
+          ],
+        },
+        benchWeight: 65,
+        benchReps: 6,
+        lastSetAtMs: null,
+      },
+    });
+
+    // +1 -> 4 sets (copies last set load 62.5x8)
+    useMonarchStore
+      .getState()
+      .adjustActiveExerciseSets("cg_bench_heavy", "cg_bench_heavy", 3, 1, 60, 8);
+    let sess = useMonarchStore.getState().activeSession!;
+    expect(sess.extraSetsByEx?.cg_bench_heavy).toBe(1);
+    expect(sess.setLogs?.cg_bench_heavy).toHaveLength(4);
+    expect(sess.setLogs?.cg_bench_heavy?.[3]).toEqual({ weightKg: 62.5, reps: 8, done: false });
+    expect(sess.completedSets.cg_bench_heavy).toEqual([true, false, false, false]);
+
+    // +10 -> clamped at 6 sets (extraSetsByEx = +3)
+    useMonarchStore
+      .getState()
+      .adjustActiveExerciseSets("cg_bench_heavy", "cg_bench_heavy", 3, 10, 60, 8);
+    sess = useMonarchStore.getState().activeSession!;
+    expect(sess.extraSetsByEx?.cg_bench_heavy).toBe(3);
+    expect(sess.setLogs?.cg_bench_heavy).toHaveLength(6);
+    expect(sess.completedSets.cg_bench_heavy).toHaveLength(6);
+
+    // -10 -> clamped at 1 set (extraSetsByEx = -2)
+    useMonarchStore
+      .getState()
+      .adjustActiveExerciseSets("cg_bench_heavy", "cg_bench_heavy", 3, -10, 60, 8);
+    sess = useMonarchStore.getState().activeSession!;
+    expect(sess.extraSetsByEx?.cg_bench_heavy).toBe(-2);
+    expect(sess.setLogs?.cg_bench_heavy).toHaveLength(1);
+    expect(sess.completedSets.cg_bench_heavy).toEqual([true]);
+  });
+
+  it("adds bonus exercises, tracks rest timer on set completion, and archives completed sets into WorkoutLogSummary.exercises[]", () => {
+    const todayKey = getTodayKey();
+    const prev = useMonarchStore.getState();
+    useMonarchStore.setState({
+      ...prev,
+      earnedXp: 0,
+      activeSession: null,
+      days: { [todayKey]: createEmptyDay(todayKey) },
+    });
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 10, 10, 0, 0));
+      const tKey = getTodayKey();
+
+      const bonusId = useMonarchStore.getState().addBonusExercise({
+        name: "Cable Lateral Raise",
+        muscleGroup: "Shoulders",
+        sets: 3,
+        weightKg: 10,
+        reps: 15,
+      });
+
+      const removableId = useMonarchStore.getState().addBonusExercise({
+        name: "Temp Curl",
+        muscleGroup: "Arms",
+        sets: 2,
+        weightKg: 12.5,
+        reps: 10,
+      });
+      useMonarchStore.getState().removeBonusExercise(removableId);
+      expect(useMonarchStore.getState().activeSession?.bonusExercises).toHaveLength(1);
+
+      // Complete Set 1 at t=0
+      const res1 = useMonarchStore
+        .getState()
+        .updateBonusExerciseSet(bonusId, 0, { done: true });
+      expect(res1.turnedOn).toBe(true);
+      expect(useMonarchStore.getState().activeSession?.lastSetAtMs).not.toBeNull();
+
+      // Advance 75s, edit weight & complete Set 2 -> records 75s rest
+      vi.advanceTimersByTime(75_000);
+      useMonarchStore
+        .getState()
+        .updateBonusExerciseSet(bonusId, 1, { weightKg: 12.5, reps: 12, done: true });
+
+      const sess = useMonarchStore.getState().activeSession!;
+      expect(sess.restDurationsSec).toEqual([75]);
+      expect(sess.restAfterSetSec?.[bonusId]?.[0]).toBe(75);
+
+      // Finish workout directly via completeGateWorkout -> completed bonus sets archive cleanly (Set 3 unchecked skipped)
+      useMonarchStore.getState().completeGateWorkout({
+        split: "upper_a",
+        arena: "cg_gym",
+        gateRank: "regular",
+        setsCompleted: 2,
+      });
+
+      const workouts = useMonarchStore.getState().days[tKey]?.workouts ?? [];
+      expect(workouts).toHaveLength(1);
+      const archived = workouts[0].exercises ?? [];
+      expect(archived).toHaveLength(1);
+      expect(archived[0].name).toBe("Cable Lateral Raise");
+      expect(archived[0].muscleGroup).toBe("Shoulders");
+      expect(archived[0].sets).toEqual([
+        { setNumber: 1, weightKg: 10, reps: 15, restAfterSec: 75 },
+        { setNumber: 2, weightKg: 12.5, reps: 12 },
+      ]);
+      expect(archived[0].tonnageKg).toBe(300); // 10*15 + 12.5*12 = 150 + 150
+      expect(workouts[0].tonnageKg).toBe(300);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

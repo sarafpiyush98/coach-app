@@ -8,6 +8,7 @@ import type {
   SplitId,
   WeekdayKey,
 } from "../monarch-catalog";
+import type { PlayerStats } from "../stats";
 
 export interface FoodLogEntry {
   id: string;
@@ -74,9 +75,12 @@ export interface WorkoutLogSummary {
   avgRestSec?: number | null;
   tonnageKg?: number;
   exercises?: LoggedExerciseDetail[];
+  prsHit?: number;
   effort?: SessionEffort;
   notes?: string;
 }
+
+export type PenaltyQuestChoice = "walk_10m" | "pushups_20" | "hydration_4l";
 
 export type MovementKind =
   | "steps_10k"
@@ -157,6 +161,8 @@ export interface DayRecord {
   pendingStepReset?: boolean;
   steps10kAwarded: boolean;
   steps15kAwarded: boolean;
+  penaltyQuestCleared?: boolean;
+  penaltyQuestChoice?: PenaltyQuestChoice;
 }
 
 export interface BenchBest {
@@ -258,6 +264,9 @@ export interface MonarchPersistedState {
   books: BookItem[];
   activeBookId: string | null;
   readingMinPages: number;
+  statAllocations?: Partial<Record<keyof PlayerStats, number>>;
+  extractedShadowIds?: string[];
+  lastDebriefWeekKey?: string;
   days: Record<string, DayRecord>;
 }
 
@@ -315,6 +324,17 @@ export interface MonarchActions {
   toggleKiliCheck: (id: string) => void;
   markDeloadWeek: () => void;
   clearSurvivalFloor: () => { xpAwarded: number; alreadyCleared: boolean };
+  clearPenaltyQuest: (choice: PenaltyQuestChoice) => {
+    xpAwarded: number;
+    alreadyCleared: boolean;
+  };
+  allocateStatPoint: (stat: keyof PlayerStats) => {
+    ok: boolean;
+    remaining: number;
+  };
+  resetStatAllocations: () => void;
+  claimShadowExtractions: () => ShadowExtractionItem[];
+  dismissWeeklyDebrief: (weekKey: string) => void;
   completeGateWorkout: (input: {
     split: SplitId;
     arena: ArenaId;
@@ -528,4 +548,53 @@ export interface AmbientShadowDirective {
   message: string;
   actionLabel?: string;
   actionKind?: "seal_whey" | "lock_skip" | "floor_5m" | "debloat_food";
+}
+
+export interface PenaltyQuestStatus {
+  active: boolean;
+  clearedToday: boolean;
+  missedDateKey: string | null;
+}
+
+export type ShadowExtractionId = "iron" | "greed" | "kaisel" | "vulcan" | "bellion";
+
+export interface ShadowExtractionRule {
+  id: ShadowExtractionId;
+  name: string;
+  title: string;
+  reason: string;
+}
+
+export interface ShadowExtractionItem {
+  id: string;
+  name: string;
+  title: string;
+  reason: string;
+}
+
+export interface ShadowExtractionStatus {
+  extractedIds: string[];
+  newlyUnlocked: ShadowExtractionItem[];
+}
+
+export interface WeeklyDebriefSummary {
+  weekKey: string;
+  weekStart: string;
+  weekEnd: string;
+  coreGatesCleared: number;
+  totalWorkouts: number;
+  totalTonnageKg: number;
+  prevWeekTonnageKg: number;
+  tonnageDeltaKg: number;
+  prsThisWeek: number;
+  weightEmaKg: number;
+  weightDelta7dKg: number;
+  avgKcal7d: number | null;
+  avgProtein7d: number | null;
+  omadSeals7d: number;
+  swiggySavedRs: number;
+  kiliZone2Min: number;
+  kiliZone2TargetMin: number;
+  readingPages7d: number;
+  shouldPromptBanner: boolean;
 }

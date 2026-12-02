@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Copy,
   Dumbbell,
+  FileText,
   Flame,
   Footprints,
   Moon,
@@ -19,6 +20,7 @@ import {
   Utensils,
 } from "lucide-react";
 import { formatArenaTitle, formatSplitTitle } from "@/components/deck/GateCard";
+import { WeeklyDebriefModal } from "@/components/weekly-debrief-modal";
 import { useToastStore } from "@/components/ui/system-toast";
 import {
   buildAiCoachBrief,
@@ -276,6 +278,7 @@ export default function ChronicleLogPage() {
   const [overrideDate, setOverrideDate] = useState<string | null>(null);
   const [selectedExerciseKey, setSelectedExerciseKey] = useState<string>("");
   const [collapsedWorkouts, setCollapsedWorkouts] = useState<Record<string, boolean>>({});
+  const [debriefOpen, setDebriefOpen] = useState(false);
 
   useEffect(() => {
     const rafId = window.requestAnimationFrame(() => {
@@ -473,25 +476,39 @@ export default function ChronicleLogPage() {
 
   return (
     <div className="max-w-lg mx-auto px-5 pt-6 pb-24 space-y-5">
-      {/* HEADER + 1-TAP AI BRIEF */}
-      <header className="flex items-start justify-between gap-3">
+      {/* HEADER + WEEKLY REVIEW + 1-TAP AI BRIEF */}
+      <header className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h1 className="font-[family-name:var(--font-rajdhani)] text-xl font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-1.5">
             <ScrollText size={18} className="text-[#3b6cf6] shrink-0" />
             <span className="truncate">Hunter&apos;s Chronicle</span>
           </h1>
-          <p className="text-xs text-[var(--text-secondary)]">
+          <p className="text-xs text-[var(--text-secondary)] truncate">
             28d history, lift curves &amp; muscle volume
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleCopyAiBrief}
-          className="shrink-0 h-8 px-2.5 rounded-xl bg-[#3b6cf6]/15 border border-[#3b6cf6]/45 text-[#93c5fd] hover:bg-[#3b6cf6]/25 transition-colors inline-flex items-center gap-1.5 font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider"
-        >
-          <Copy size={12} />
-          <span>Copy AI Brief</span>
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              haptic("tick");
+              playSystemPing();
+              setDebriefOpen(true);
+            }}
+            className="h-8 px-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white hover:border-[#3b6cf6]/50 transition-colors inline-flex items-center gap-1 font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-wider whitespace-nowrap"
+          >
+            <FileText size={11} />
+            <span>Weekly Review</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleCopyAiBrief}
+            className="h-8 px-2 rounded-xl bg-[#3b6cf6]/15 border border-[#3b6cf6]/45 text-[#93c5fd] hover:bg-[#3b6cf6]/25 transition-colors inline-flex items-center gap-1 font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-wider whitespace-nowrap"
+          >
+            <Copy size={11} />
+            <span>AI Brief</span>
+          </button>
+        </div>
       </header>
 
       {/* SECTION 1: 14-DAY COMPLIANCE STRIP */}
@@ -1171,6 +1188,11 @@ export default function ChronicleLogPage() {
           })}
         </div>
       </section>
+
+      <WeeklyDebriefModal
+        open={debriefOpen}
+        onClose={() => setDebriefOpen(false)}
+      />
     </div>
   );
 }

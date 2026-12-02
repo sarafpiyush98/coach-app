@@ -6,8 +6,13 @@ import {
   type SplitId,
 } from "../monarch-catalog";
 import { getHunterRank, type HunterRank } from "../ranks";
-import { calculateStats, type PlayerStats } from "../stats";
-import { localDateKey, shiftDateKey } from "../weight-engine";
+import { calculateStats, getDistributablePoints, type PlayerStats } from "../stats";
+import {
+  DEFAULT_EMA_ALPHA,
+  localDateKey,
+  recomputeWeightTrend,
+  shiftDateKey,
+} from "../weight-engine";
 import type {
   ActiveWorkoutSession,
   AmbientShadowDirective,
@@ -17,8 +22,14 @@ import type {
   FrequentFoodItem,
   MonarchPersistedState,
   MovementKind,
+  PenaltyQuestStatus,
   SessionEffort,
+  ShadowExtractionItem,
+  ShadowExtractionRule,
+  ShadowExtractionStatus,
+  WeeklyDebriefSummary,
   WeeklyTrainingSummary,
+  WorkoutLogSummary,
 } from "./types";
 
 // ============================================================
@@ -320,6 +331,7 @@ export function isRealActivityDay(day: DayRecord | undefined, readingMin = 5): b
   if (!day) return false;
   const kcalLogged = (day.foods ?? []).reduce((s, f) => s + (f.kcal || 0), 0);
   return (
+    Boolean(day.penaltyQuestCleared) ||
     day.survivalFloorCleared ||
     day.workouts.length > 0 ||
     day.movements.length > 0 ||
@@ -520,7 +532,9 @@ export function computeStreakAndCombo(
   let consecutiveRestOnly = 0;
 
   const todayKey = getTodayKey(today);
-  const todayDone = isDayActive(days[todayKey]);
+  const todayRec = days[todayKey];
+  const todayDone = isDayActive(todayRec);
+  const todayClearedPenalty = Boolean(todayRec?.penaltyQuestCleared);
   const startOffset = todayDone ? 0 : 1;
 
   for (let i = startOffset; i < 90; i++) {
@@ -537,6 +551,9 @@ export function computeStreakAndCombo(
       consecutiveRestOnly++;
     } else if (rec?.restDay) {
       break;
+    } else if (i === 1 && todayClearedPenalty) {
+      // Clearing today's Penalty Quest bridges 1 missed yesterday without consuming Igris Shield
+      consecutiveRestOnly = 0;
     } else if (i < 7 && shieldAvailable) {
       // Only consume Igris Shield when it actually bridges a missed day before an earlier active/rest day
       const nextBackKey = shiftDateKey(todayKey, -(i + 1));
@@ -578,6 +595,71 @@ export function computeStreakAndCombo(
     comboDay,
     comboMultiplier,
     igrisShieldedThisWeek,
+  };
+}
+
+export function computePenaltyQuestStatus(
+  days: Record<string, DayRecord>,
+  today: Date = new Date()
+): PenaltyQuestStatus {
+  const todayKey = getTodayKey(today);
+  const todayRec = days[todayKey];
+  const clearedToday = Boolean(todayRec?.penaltyQuestCleared);
+  const yesterdayKey = shiftDateKey(todayKey, -1);
+
+  if (todayKey >= EPOCH_START_DATE && yesterdayKey < EPOCH_START_DATE) {
+    return { active: false, clearedToday, missedDateKey: null };
+  }
+
+  const yesterdayRec = days[yesterdayKey];
+  const yesterdayMissed =
+    !isRealActivityDay(yesterdayRec) && !yesterdayRec?.restDay;
+  if (!yesterdayMissed) {
+    return { active: false, clearedToday, missedDateKey: null };
+  }
+
+  let hasPriorActivity = false;
+  for (let d = 2; d <= 14; d++) {
+    const k = shiftDateKey(todayKey, -d);
+    if (todayKey >= EPOCH_START_DATE && k < EPOCH_START_DATE) break;
+    if (isDayActive(days[k])) {
+      hasPriorActivity = true;
+      break;
+    }
+  }
+  if (!hasPriorActivity) {
+    return { active: false, clearedToday, missedDateKey: null };
+  }
+
+  let earlierMissedBurnedIgris = false;
+  for (let m = 2; m <= 6; m++) {
+    const km = shiftDateKey(todayKey, -m);
+    if (todayKey >= EPOCH_START_DATE && km < EPOCH_START_DATE) break;
+    if (!isDayActive(days[km])) {
+      let hadActiveBeforeKm = false;
+      for (let p = m + 1; p <= 14; p++) {
+        const kp = shiftDateKey(todayKey, -p);
+        if (todayKey >= EPOCH_START_DATE && kp < EPOCH_START_DATE) break;
+        if (isDayActive(days[kp])) {
+          hadActiveBeforeKm = true;
+          break;
+        }
+      }
+      if (hadActiveBeforeKm) {
+        earlierMissedBurnedIgris = true;
+        break;
+      }
+    }
+  }
+
+  if (!earlierMissedBurnedIgris) {
+    return { active: false, clearedToday, missedDateKey: null };
+  }
+
+  return {
+    active: !clearedToday,
+    clearedToday,
+    missedDateKey: yesterdayKey,
   };
 }
 
@@ -794,6 +876,24 @@ export function computeDeloadAdvisory(
   };
 }
 
+export function getAllocatedStatPointsTotal(
+  statAllocations?: Partial<Record<keyof PlayerStats, number>>
+): number {
+  if (!statAllocations) return 0;
+  return (Object.values(statAllocations) as Array<number | undefined>).reduce<number>(
+    (sum, v) => sum + Math.max(0, Math.floor(v ?? 0)),
+    0
+  );
+}
+
+export function getAvailableStatPoints(
+  state: Pick<MonarchPersistedState, "legacyXp" | "earnedXp" | "statAllocations">
+): number {
+  const level = levelFromMonarchXp(state.legacyXp + state.earnedXp).level;
+  const allocated = getAllocatedStatPointsTotal(state.statAllocations);
+  return getDistributablePoints(level, allocated);
+}
+
 export function computeMonarchStats(state: MonarchPersistedState): PlayerStats {
   const allDays = Object.values(state.days);
   const totalWorkouts =
@@ -811,6 +911,15 @@ export function computeMonarchStats(state: MonarchPersistedState): PlayerStats {
   const { activeStreak, fastingStreak, comboDay } = computeStreakAndCombo(state.days);
   const lvl = levelFromMonarchXp(state.legacyXp + state.earnedXp).level;
   const goodWeeks = computeConsecutiveGoodWeeks(state.days);
+  const allocations = state.statAllocations
+    ? {
+        STR: Math.max(0, Math.floor(state.statAllocations.STR ?? 0)),
+        AGI: Math.max(0, Math.floor(state.statAllocations.AGI ?? 0)),
+        VIT: Math.max(0, Math.floor(state.statAllocations.VIT ?? 0)),
+        INT: Math.max(0, Math.floor(state.statAllocations.INT ?? 0)),
+        DSC: Math.max(0, Math.floor(state.statAllocations.DSC ?? 0)),
+      }
+    : undefined;
 
   return calculateStats({
     totalWorkouts,
@@ -826,7 +935,291 @@ export function computeMonarchStats(state: MonarchPersistedState): PlayerStats {
     bestCombo: Math.max(state.bestCombo ?? 0, comboDay),
     consecutiveGoodWeeks: goodWeeks,
     level: lvl,
+    allocations,
   });
+}
+
+export const SHADOW_EXTRACTION_RULES: ShadowExtractionRule[] = [
+  {
+    id: "iron",
+    name: "Iron",
+    title: "Iron Golem Vanquisher",
+    reason: "Weight EMA <= 110 kg or 10+ workouts completed",
+  },
+  {
+    id: "greed",
+    name: "Greed",
+    title: "Midnight Fast Sovereign",
+    reason: "7+ OMAD late nights saved",
+  },
+  {
+    id: "kaisel",
+    name: "Kaisel",
+    title: "Sky-Ascent Wyvern",
+    reason: "1,800m+ Kilimanjaro vertical ascent",
+  },
+  {
+    id: "vulcan",
+    name: "Vulcan",
+    title: "Heavy Bench Crusher",
+    reason: "Heavy Bench Press e1RM >= 80 kg",
+  },
+  {
+    id: "bellion",
+    name: "Bellion",
+    title: "Grand Marshal of Shadows",
+    reason: "Reached Level 40 (S-Rank) or < 100 kg EMA",
+  },
+];
+
+export function evaluateShadowExtractions(
+  state: Pick<
+    MonarchPersistedState,
+    | "legacyXp"
+    | "earnedXp"
+    | "legacyWorkouts"
+    | "weightEma"
+    | "lateNightsSaved"
+    | "kiliMeters"
+    | "benchBest"
+    | "exerciseLogs"
+    | "days"
+    | "extractedShadowIds"
+  >
+): ShadowExtractionStatus {
+  const allDays = Object.values(state.days ?? {});
+  const totalWorkouts =
+    (state.legacyWorkouts ?? 0) +
+    allDays.reduce(
+      (sum, d) =>
+        sum +
+        ((d.workouts?.length ?? 0) > 0
+          ? d.workouts.length
+          : d.survivalFloorCleared
+            ? 1
+            : 0),
+      0
+    );
+  const benchHeavyE1rm = Math.max(
+    state.benchBest?.e1rm ?? 0,
+    state.exerciseLogs?.cg_bench_heavy?.bestE1rm ?? 0
+  );
+
+  const conditions: Record<ShadowExtractionRule["id"], boolean> = {
+    iron: state.weightEma <= 110 || totalWorkouts >= 10,
+    greed: (state.lateNightsSaved ?? 0) >= 7,
+    kaisel: (state.kiliMeters ?? 0) >= 1800,
+    vulcan: benchHeavyE1rm >= 80,
+    bellion: isBellionUnlocked(state),
+  };
+
+  const unlockedRules = SHADOW_EXTRACTION_RULES.filter((rule) => conditions[rule.id]);
+  const claimedSet = new Set(state.extractedShadowIds ?? ["igris"]);
+  const extractedSet = new Set<string>(["igris", ...claimedSet]);
+  const newlyUnlocked: ShadowExtractionItem[] = [];
+
+  for (const rule of unlockedRules) {
+    extractedSet.add(rule.id);
+    if (!claimedSet.has(rule.id)) {
+      newlyUnlocked.push({
+        id: rule.id,
+        name: rule.name,
+        title: rule.title,
+        reason: rule.reason,
+      });
+    }
+  }
+
+  return {
+    extractedIds: Array.from(extractedSet),
+    newlyUnlocked,
+  };
+}
+
+function getWorkoutTonnageKg(wo: WorkoutLogSummary): number {
+  if (typeof wo.tonnageKg === "number" && wo.tonnageKg > 0) return wo.tonnageKg;
+  return (wo.exercises ?? []).reduce((s, ex) => s + (ex.tonnageKg || 0), 0);
+}
+
+export function computeWeeklyDebrief(
+  state: MonarchPersistedState,
+  today: Date = new Date()
+): WeeklyDebriefSummary {
+  const localToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const dow = localToday.getDay(); // 0=Sun..6=Sat
+  const hour = today.getHours();
+  const offsetFromMon = dow === 0 ? 6 : dow - 1;
+  const currentMonday = new Date(localToday);
+  currentMonday.setDate(localToday.getDate() - offsetFromMon);
+  const currentMondayKey = getTodayKey(currentMonday);
+  const prevMondayKey = shiftDateKey(currentMondayKey, -7);
+  const prevSundayKey = shiftDateKey(currentMondayKey, -1);
+
+  const isMonMorningCarryover =
+    dow === 1 && hour < 14 && prevSundayKey >= EPOCH_START_DATE;
+  const weekStart = isMonMorningCarryover ? prevMondayKey : currentMondayKey;
+  const weekEnd = shiftDateKey(weekStart, 6);
+  const weekKey = weekStart;
+  const shouldPromptBanner =
+    ((dow === 0 && hour >= 18) || isMonMorningCarryover) &&
+    state.lastDebriefWeekKey !== weekKey;
+
+  const completedCore: Partial<Record<SplitId, boolean>> = {};
+  let totalWorkouts = 0;
+  let totalTonnageKg = 0;
+  let prevWeekTonnageKg = 0;
+  let kcalSum = 0;
+  let proteinSum = 0;
+  let loggedFoodDays = 0;
+  let omadSeals7d = 0;
+  let kiliZone2Min = 0;
+  let readingPages7d = 0;
+
+  const prevWeekStart = shiftDateKey(weekStart, -7);
+  for (let i = 0; i < 7; i++) {
+    const prevDt = shiftDateKey(prevWeekStart, i);
+    const prevRec = state.days[prevDt];
+    if (prevRec) {
+      for (const wo of prevRec.workouts ?? []) {
+        prevWeekTonnageKg += getWorkoutTonnageKg(wo);
+      }
+    }
+
+    const dt = shiftDateKey(weekStart, i);
+    const rec = state.days[dt];
+    if (!rec) continue;
+
+    for (const wo of rec.workouts ?? []) {
+      totalWorkouts += 1;
+      totalTonnageKg += getWorkoutTonnageKg(wo);
+      const sp = normalizeSplitId(wo.split as unknown as string);
+      if (sp === "ul_combo_a") {
+        completedCore.upper_a = true;
+        completedCore.lower_a = true;
+      } else if (sp === "ul_combo_b") {
+        completedCore.upper_b = true;
+        completedCore.lower_b = true;
+      } else if (CORE_SPLIT_ORDER.includes(sp)) {
+        completedCore[sp] = true;
+      }
+      if (sp === "cardio_pool") {
+        kiliZone2Min += 30;
+      }
+    }
+
+    for (const mv of rec.movements ?? []) {
+      kiliZone2Min += MOVEMENT_PRESETS[mv.kind]?.zone2Min ?? 0;
+    }
+    if (
+      (rec.swimSportMin ?? 0) > 0 &&
+      !(rec.movements ?? []).some((m) => m.kind === "cg_swim")
+    ) {
+      kiliZone2Min += rec.swimSportMin ?? 0;
+    }
+
+    const dayKcal = (rec.foods ?? []).reduce((s, f) => s + (f.kcal || 0), 0);
+    const dayProtein = (rec.foods ?? []).reduce((s, f) => s + (f.proteinG || 0), 0);
+    if (dayKcal >= 400) {
+      loggedFoodDays += 1;
+      kcalSum += dayKcal;
+      proteinSum += dayProtein;
+    }
+    if (rec.dinnerSkipped) {
+      omadSeals7d += 1;
+    }
+    readingPages7d += getDailyReadingPages(rec);
+  }
+
+  const coreGatesCleared = CORE_SPLIT_ORDER.filter((sp) => Boolean(completedCore[sp])).length;
+
+  let prsThisWeek = 0;
+  const bestByKey: Record<string, number> = { cg_bench_heavy: 75 };
+  const sortedDates = Object.keys(state.days ?? {})
+    .filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k) && k >= EPOCH_START_DATE && k <= weekEnd)
+    .sort();
+  for (const dt of sortedDates) {
+    const day = state.days[dt];
+    const workouts = [...(day?.workouts ?? [])].sort((a, b) =>
+      (a.timeIso || "").localeCompare(b.timeIso || "")
+    );
+    for (const wo of workouts) {
+      const inWeek = dt >= weekStart && dt <= weekEnd;
+      if (typeof wo.prsHit === "number") {
+        if (inWeek) prsThisWeek += wo.prsHit;
+        for (const ex of wo.exercises ?? []) {
+          bestByKey[ex.key] = Math.max(bestByKey[ex.key] ?? 0, ex.bestE1rm);
+        }
+        if (typeof wo.e1rm === "number") {
+          bestByKey.cg_bench_heavy = Math.max(bestByKey.cg_bench_heavy ?? 75, wo.e1rm);
+        }
+        continue;
+      }
+      const exList = wo.exercises ?? [];
+      if (exList.length > 0) {
+        for (const ex of exList) {
+          const prevBest = bestByKey[ex.key];
+          const isPr =
+            ex.key === "cg_bench_heavy"
+              ? ex.bestE1rm > (prevBest ?? 75)
+              : prevBest !== undefined && ex.bestE1rm > prevBest;
+          if (inWeek && isPr) {
+            prsThisWeek += 1;
+          }
+          bestByKey[ex.key] = Math.max(prevBest ?? 0, ex.bestE1rm);
+        }
+      } else if (typeof wo.e1rm === "number") {
+        const prevBench = bestByKey.cg_bench_heavy ?? 75;
+        if (wo.e1rm > prevBench) {
+          if (inWeek) prsThisWeek += 1;
+          bestByKey.cg_bench_heavy = wo.e1rm;
+        }
+      }
+    }
+  }
+
+  const daysUpToWeekEnd: Record<string, DayRecord> = {};
+  for (const [dt, rec] of Object.entries(state.days ?? {})) {
+    if (dt <= weekEnd) {
+      daysUpToWeekEnd[dt] = rec;
+    }
+  }
+  const hasAnyWeighInUpToEnd = Object.values(daysUpToWeekEnd).some(
+    (d) => typeof d.scaleWeightKg === "number" && d.scaleWeightKg >= 40
+  );
+  const trend = recomputeWeightTrend(
+    daysUpToWeekEnd,
+    EPOCH_BASELINE_KG,
+    state.rawWeight || EPOCH_BASELINE_KG,
+    DEFAULT_EMA_ALPHA,
+    weekEnd
+  );
+  const weightEmaKg = hasAnyWeighInUpToEnd ? trend.latestEmaKg : state.weightEma;
+  const prevWeekEndKey = shiftDateKey(weekStart, -1);
+  const startOfWeekEma =
+    trend.series14d.find((p) => p.date === prevWeekEndKey)?.ema ?? EPOCH_BASELINE_KG;
+  const weightDelta7dKg = Math.round((weightEmaKg - startOfWeekEma) * 10) / 10;
+
+  return {
+    weekKey,
+    weekStart,
+    weekEnd,
+    coreGatesCleared,
+    totalWorkouts,
+    totalTonnageKg: Math.round(totalTonnageKg),
+    prevWeekTonnageKg: Math.round(prevWeekTonnageKg),
+    tonnageDeltaKg: Math.round(totalTonnageKg - prevWeekTonnageKg),
+    prsThisWeek,
+    weightEmaKg,
+    weightDelta7dKg,
+    avgKcal7d: loggedFoodDays > 0 ? Math.round(kcalSum / loggedFoodDays) : null,
+    avgProtein7d: loggedFoodDays > 0 ? Math.round(proteinSum / loggedFoodDays) : null,
+    omadSeals7d,
+    swiggySavedRs: omadSeals7d * 450,
+    kiliZone2Min,
+    kiliZone2TargetMin: 150,
+    readingPages7d,
+    shouldPromptBanner,
+  };
 }
 
 export function getAmbientShadow(

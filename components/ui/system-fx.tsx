@@ -3,10 +3,15 @@
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
 import { AnimatePresence, motion } from "framer-motion";
-import { Award, Check, Flame, Mountain, Sparkles, Swords, Trophy } from "lucide-react";
-import { levelFromMonarchXp, useMonarchStore, type SessionEffort } from "@/lib/monarch-store";
+import { Award, Check, Crown, Flame, Mountain, Sparkles, Swords, Trophy } from "lucide-react";
+import {
+  evaluateShadowExtractions,
+  levelFromMonarchXp,
+  useMonarchStore,
+  type SessionEffort,
+} from "@/lib/monarch-store";
 import { rankAuraRgb } from "@/lib/ranks";
-import { haptic, playLevelUp, playRankUp } from "@/lib/sounds";
+import { haptic, playLevelUp, playRankUp, playShadowArise } from "@/lib/sounds";
 
 export type FloatTone = "blue" | "violet" | "gold" | "green";
 
@@ -25,6 +30,13 @@ export interface LevelUpPayload {
   newRank: string;
   rankChanged: boolean;
   benefit: string;
+}
+
+export interface ArisePayload {
+  id: string;
+  name: string;
+  title: string;
+  reason: string;
 }
 
 export interface GateClearedPayload {
@@ -53,6 +65,7 @@ interface SystemFxState {
   floats: FloatingPop[];
   levelUpModal: LevelUpPayload | null;
   gateClearedModal: GateClearedPayload | null;
+  ariseModal: ArisePayload | null;
   spawnFloat: (input: {
     text: string;
     tone?: FloatTone;
@@ -65,6 +78,8 @@ interface SystemFxState {
   showGateCleared: (payload: GateClearedPayload) => void;
   setGateClearedEffort: (effort: SessionEffort) => void;
   dismissGateCleared: () => void;
+  showArise: (payload: ArisePayload) => void;
+  dismissArise: () => void;
 }
 
 function makeFxId(): string {
@@ -78,6 +93,7 @@ export const useSystemFxStore = create<SystemFxState>((set) => ({
   floats: [],
   levelUpModal: null,
   gateClearedModal: null,
+  ariseModal: null,
   spawnFloat: ({ text, tone = "blue", x, y }) => {
     const vw = typeof window !== "undefined" ? Math.max(window.innerWidth, 320) : 390;
     const vh = typeof window !== "undefined" ? Math.max(window.innerHeight, 540) : 844;
@@ -108,6 +124,8 @@ export const useSystemFxStore = create<SystemFxState>((set) => ({
         : s
     ),
   dismissGateCleared: () => set({ gateClearedModal: null }),
+  showArise: (payload) => set({ ariseModal: payload }),
+  dismissArise: () => set({ ariseModal: null }),
 }));
 
 const FLOAT_TONE_CLASS: Record<FloatTone, string> = {
@@ -130,6 +148,8 @@ export function SystemFxOverlay() {
   const gateClearedModal = useSystemFxStore((s) => s.gateClearedModal);
   const setGateClearedEffort = useSystemFxStore((s) => s.setGateClearedEffort);
   const dismissGateCleared = useSystemFxStore((s) => s.dismissGateCleared);
+  const ariseModal = useSystemFxStore((s) => s.ariseModal);
+  const dismissArise = useSystemFxStore((s) => s.dismissArise);
 
   const totalXp = useMonarchStore((s) => s.legacyXp + s.earnedXp);
   const lvl = levelFromMonarchXp(totalXp);
@@ -140,6 +160,20 @@ export function SystemFxOverlay() {
   const prevRankRef = useRef<string | null>(null);
 
   useEffect(() => {
+    const checkShadowExtraction = (state: ReturnType<typeof useMonarchStore.getState>) => {
+      const fx = useSystemFxStore.getState();
+      if (fx.ariseModal || fx.levelUpModal || fx.gateClearedModal) return;
+      const extraction = evaluateShadowExtractions(state);
+      if (extraction.newlyUnlocked.length > 0) {
+        const claimed = useMonarchStore.getState().claimShadowExtractions();
+        const first = claimed[0] ?? extraction.newlyUnlocked[0];
+        if (first) {
+          playShadowArise();
+          useSystemFxStore.getState().showArise(first);
+        }
+      }
+    };
+
     const syncBaseline = (state: ReturnType<typeof useMonarchStore.getState>) => {
       if (!state.hasHydrated) return;
       const curLvl = levelFromMonarchXp(state.legacyXp + state.earnedXp);
@@ -147,6 +181,7 @@ export function SystemFxOverlay() {
         initializedRef.current = true;
         prevLevelRef.current = curLvl.level;
         prevRankRef.current = curLvl.rank.title;
+        checkShadowExtraction(state);
         return;
       }
       const prevLevel = prevLevelRef.current ?? curLvl.level;
@@ -169,6 +204,7 @@ export function SystemFxOverlay() {
       }
       prevLevelRef.current = curLvl.level;
       prevRankRef.current = curLvl.rank.title;
+      checkShadowExtraction(state);
     };
 
     syncBaseline(useMonarchStore.getState());
@@ -176,16 +212,32 @@ export function SystemFxOverlay() {
   }, []);
 
   useEffect(() => {
-    if (!levelUpModal && !gateClearedModal) return;
+    if (ariseModal || levelUpModal || gateClearedModal) return;
+    const state = useMonarchStore.getState();
+    if (!state.hasHydrated) return;
+    const extraction = evaluateShadowExtractions(state);
+    if (extraction.newlyUnlocked.length > 0) {
+      const claimed = useMonarchStore.getState().claimShadowExtractions();
+      const first = claimed[0] ?? extraction.newlyUnlocked[0];
+      if (first) {
+        playShadowArise();
+        useSystemFxStore.getState().showArise(first);
+      }
+    }
+  }, [ariseModal, levelUpModal, gateClearedModal]);
+
+  useEffect(() => {
+    if (!levelUpModal && !gateClearedModal && !ariseModal) return;
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
-        if (levelUpModal) dismissLevelUp();
+        if (ariseModal) dismissArise();
+        else if (levelUpModal) dismissLevelUp();
         else if (gateClearedModal) dismissGateCleared();
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [levelUpModal, gateClearedModal, dismissLevelUp, dismissGateCleared]);
+  }, [ariseModal, levelUpModal, gateClearedModal, dismissArise, dismissLevelUp, dismissGateCleared]);
 
   const gateAfterLvl = gateClearedModal
     ? levelFromMonarchXp(gateClearedModal.afterXp)
@@ -485,6 +537,66 @@ export function SystemFxOverlay() {
                 className="w-full h-11 rounded-xl bg-[#3b6cf6] hover:bg-[#2a5be6] font-[family-name:var(--font-rajdhani)] text-sm font-bold uppercase tracking-widest text-white shadow-[0_0_20px_rgba(59,108,246,0.45)] transition-colors"
               >
                 ACCEPT
+              </motion.button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* [ ! SHADOW EXTRACTION: ARISE ] Overlay */}
+      <AnimatePresence>
+        {ariseModal && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Shadow Extraction Arise"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={dismissArise}
+            className="fixed inset-0 z-[84] flex items-center justify-center bg-black/80 p-5 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.88, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 10 }}
+              transition={{ type: "spring", stiffness: 360, damping: 26 }}
+              onClick={(e) => e.stopPropagation()}
+              style={
+                {
+                  "--hud-corner-color": "rgba(139, 92, 246, 0.9)",
+                } as React.CSSProperties
+              }
+              className="w-full max-w-sm rounded-2xl system-window hud-corners border-[#8b5cf6]/60 bg-[#0d0a1a]/95 p-6 text-center space-y-4 shadow-[0_0_48px_rgba(139,92,246,0.3)]"
+            >
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#8b5cf6]/20 border border-[#8b5cf6]/55 text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.22em] text-[#ddd6fe]">
+                <Crown size={13} className="text-[#c4b5fd]" />
+                <span>[ ! SHADOW EXTRACTION: ARISE ]</span>
+              </div>
+
+              <div className="space-y-1">
+                <h2 className="font-[family-name:var(--font-rajdhani)] text-3xl font-bold uppercase tracking-[0.14em] text-white drop-shadow-[0_0_14px_rgba(139,92,246,0.65)]">
+                  {ariseModal.name}
+                </h2>
+                <p className="font-[family-name:var(--font-rajdhani)] text-sm font-bold uppercase tracking-widest text-[#c4b5fd]">
+                  {ariseModal.title}
+                </p>
+              </div>
+
+              <div className="p-3 rounded-xl bg-[#8b5cf6]/10 border border-[#8b5cf6]/35 text-xs text-[#e9d5ff] leading-snug">
+                {ariseModal.reason}
+              </div>
+
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.97 }}
+                onClick={() => {
+                  haptic("tick");
+                  dismissArise();
+                }}
+                className="w-full h-11 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] font-[family-name:var(--font-rajdhani)] text-sm font-bold uppercase tracking-widest text-white shadow-[0_0_24px_rgba(139,92,246,0.45)] transition-colors"
+              >
+                COMMAND SHADOW
               </motion.button>
             </motion.div>
           </motion.div>

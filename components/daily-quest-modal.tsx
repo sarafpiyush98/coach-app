@@ -2,9 +2,71 @@
 
 import { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, ChevronRight, Droplets, Pill, Shield, Sparkles, X, Zap } from "lucide-react";
-import type { DailyQuestId, DailyQuestStatus } from "@/lib/monarch-store";
+import { AlertTriangle, Check, ChevronRight, Droplets, Pill, Shield, Sparkles, X, Zap } from "lucide-react";
+import type {
+  DailyQuestId,
+  DailyQuestStatus,
+  PenaltyQuestChoice,
+  PenaltyQuestStatus,
+} from "@/lib/monarch-store";
 import { haptic } from "@/lib/sounds";
+
+const PENALTY_COMEBACK_OPTIONS: Array<{
+  choice: PenaltyQuestChoice;
+  label: string;
+}> = [
+  { choice: "walk_10m", label: "10m Brisk Walk" },
+  { choice: "pushups_20", label: "20 Push-Ups" },
+  { choice: "hydration_4l", label: "4L Hydration" },
+];
+
+export function PenaltyQuestCard({
+  missedDateKey,
+  onClear,
+}: {
+  missedDateKey?: string | null;
+  onClear: (
+    choice: PenaltyQuestChoice,
+    label: string,
+    coords?: { x?: number; y?: number }
+  ) => void;
+}) {
+  return (
+    <div
+      style={{ "--hud-corner-color": "rgba(239, 68, 68, 0.85)" } as React.CSSProperties}
+      className="rounded-2xl p-3.5 bg-[#ef4444]/12 border border-[#ef4444]/50 shadow-[0_0_24px_rgba(239,68,68,0.18)] hud-corners space-y-2.5"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 space-y-0.5">
+          <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider text-[#fca5a5] flex items-center gap-1.5">
+            <AlertTriangle size={13} className="text-[#f87171] shrink-0" />
+            <span className="truncate">[ ! PENALTY QUEST: SURVIVE THE DESERT ]</span>
+          </p>
+          <p className="text-[11px] text-[#fecaca]/85 leading-snug">
+            Missed {missedDateKey ?? "yesterday"} after Igris Shield burned. Clear 1 comeback task (+40 XP) to restore your streak.
+          </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 gap-1.5">
+        {PENALTY_COMEBACK_OPTIONS.map((opt) => (
+          <motion.button
+            key={opt.choice}
+            type="button"
+            whileTap={{ scale: 0.96 }}
+            onClick={(e) => {
+              haptic("quest");
+              onClear(opt.choice, opt.label, { x: e.clientX, y: e.clientY });
+            }}
+            className="min-w-0 px-1.5 py-2 rounded-xl bg-[#ef4444]/20 hover:bg-[#ef4444]/30 border border-[#ef4444]/50 text-[#fee2e2] text-[11px] font-semibold leading-tight text-center transition-colors"
+          >
+            {opt.label}
+          </motion.button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 interface DailyQuestModalProps {
   open: boolean;
@@ -21,6 +83,12 @@ interface DailyQuestModalProps {
     label: string,
     coords?: { x?: number; y?: number }
   ) => void;
+  penaltyStatus?: PenaltyQuestStatus;
+  onClearPenaltyQuest?: (
+    choice: PenaltyQuestChoice,
+    label: string,
+    coords?: { x?: number; y?: number }
+  ) => void;
 }
 
 export function DailyQuestModal({
@@ -34,6 +102,8 @@ export function DailyQuestModal({
   creatineDone,
   onActionQuest,
   onToggleRitual,
+  penaltyStatus,
+  onClearPenaltyQuest,
 }: DailyQuestModalProps) {
   useEffect(() => {
     if (!open) return;
@@ -225,35 +295,51 @@ export function DailyQuestModal({
               </div>
             </div>
 
-            {/* Footer Warning or Sweep Reward */}
-            {isComplete ? (
-              <div className="p-3 rounded-xl bg-[#22c55e]/12 border border-[#22c55e]/40 text-center space-y-0.5">
-                <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider text-[#4ade80]">
-                  ALL 5 QUESTS CLEARED · +50 XP DAILY SWEEP BONUS
-                </p>
-                <p className="text-[11px] text-[var(--text-secondary)]">
-                  The System acknowledges your discipline, Hunter.
-                </p>
-              </div>
+            {/* Footer Penalty Zone, Cleared Badge, Warning, or Sweep Reward */}
+            {penaltyStatus?.active && !penaltyStatus.clearedToday && onClearPenaltyQuest ? (
+              <PenaltyQuestCard
+                missedDateKey={penaltyStatus.missedDateKey}
+                onClear={onClearPenaltyQuest}
+              />
             ) : (
-              <div className="p-3 rounded-xl bg-[#ef4444]/8 border border-[#ef4444]/30 flex items-center justify-between gap-2.5">
-                <p className="text-[11px] text-[#fca5a5] leading-snug">
-                  <span className="font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-wider text-[#f87171] mr-1">
-                    WARNING:
-                  </span>
-                  Failing the daily quest invokes the Penalty Zone.
-                </p>
-                <span
-                  className={`shrink-0 px-2 py-1 rounded-lg border font-mono text-[10px] inline-flex items-center gap-1 ${
-                    igrisShieldedThisWeek
-                      ? "bg-[#f59e0b]/15 border-[#f59e0b]/35 text-[#fbbf24]"
-                      : "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
-                  }`}
-                >
-                  <Shield size={10} />
-                  <span>{igrisShieldedThisWeek ? "USED" : "ARMED"}</span>
-                </span>
-              </div>
+              <>
+                {penaltyStatus?.clearedToday && (
+                  <div className="px-3 py-2 rounded-xl bg-[#22c55e]/12 border border-[#22c55e]/40 flex items-center justify-center gap-1.5 text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-wider text-[#4ade80]">
+                    <Check size={12} strokeWidth={3} />
+                    <span>PENALTY CLEARED · STREAK RESTORED</span>
+                  </div>
+                )}
+
+                {isComplete ? (
+                  <div className="p-3 rounded-xl bg-[#22c55e]/12 border border-[#22c55e]/40 text-center space-y-0.5">
+                    <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider text-[#4ade80]">
+                      ALL 5 QUESTS CLEARED · +50 XP DAILY SWEEP BONUS
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      The System acknowledges your discipline, Hunter.
+                    </p>
+                  </div>
+                ) : !penaltyStatus?.clearedToday ? (
+                  <div className="p-3 rounded-xl bg-[#ef4444]/8 border border-[#ef4444]/30 flex items-center justify-between gap-2.5">
+                    <p className="text-[11px] text-[#fca5a5] leading-snug">
+                      <span className="font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-wider text-[#f87171] mr-1">
+                        WARNING:
+                      </span>
+                      Failing the daily quest invokes the Penalty Zone.
+                    </p>
+                    <span
+                      className={`shrink-0 px-2 py-1 rounded-lg border font-mono text-[10px] inline-flex items-center gap-1 ${
+                        igrisShieldedThisWeek
+                          ? "bg-[#f59e0b]/15 border-[#f59e0b]/35 text-[#fbbf24]"
+                          : "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
+                      }`}
+                    >
+                      <Shield size={10} />
+                      <span>{igrisShieldedThisWeek ? "USED" : "ARMED"}</span>
+                    </span>
+                  </div>
+                ) : null}
+              </>
             )}
 
             <motion.button

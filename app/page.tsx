@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { ChevronDown, ChevronRight, Scale, Timer, X } from "lucide-react";
 import { CombatSheet, formatRestDuration } from "@/components/combat-sheet";
-import { DailyQuestModal } from "@/components/daily-quest-modal";
+import { DailyQuestModal, PenaltyQuestCard } from "@/components/daily-quest-modal";
 import { DeckModals } from "@/components/deck/DeckModals";
 import { FuelCard } from "@/components/deck/FuelCard";
 import { formatSplitTitle, GateCard } from "@/components/deck/GateCard";
@@ -14,6 +14,7 @@ import { VitalsStrip } from "@/components/deck/VitalsStrip";
 import { FuelSheet } from "@/components/fuel-sheet";
 import { MealPlanSheet } from "@/components/meal-plan-sheet";
 import { ReadingSheet } from "@/components/reading-sheet";
+import { WeeklyDebriefModal } from "@/components/weekly-debrief-modal";
 import { useSystemFxStore } from "@/components/ui/system-fx";
 import { useToastStore } from "@/components/ui/system-toast";
 import {
@@ -28,10 +29,12 @@ import {
   computeDailyQuestStatus,
   computeDeloadAdvisory,
   computeMovementStepEquiv,
+  computePenaltyQuestStatus,
   computeReadingStreak,
   computeStreakAndCombo,
   computeWeeklyAvgKcal,
   computeWeeklyCalorieBank,
+  computeWeeklyDebrief,
   computeWeeklyTraining,
   computeWorkoutClock,
   createEmptyDay,
@@ -46,6 +49,7 @@ import {
   useMonarchStore,
   type DailyQuestId,
   type MovementKind,
+  type PenaltyQuestChoice,
 } from "@/lib/monarch-store";
 import {
   playDailyQuestOpen,
@@ -86,6 +90,7 @@ export default function CommandDeckPage() {
   const [contextSheetOpen, setContextSheetOpen] = useState(false);
   const [dailyQuestOpen, setDailyQuestOpen] = useState(false);
   const [dailyQuestMode, setDailyQuestMode] = useState<"briefing" | "complete">("briefing");
+  const [weeklyDebriefOpen, setWeeklyDebriefOpen] = useState(false);
   const [weightEditorOpen, setWeightEditorOpen] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => nowEpochMs());
   const handledUrlRef = useRef(false);
@@ -117,6 +122,8 @@ export default function CommandDeckPage() {
     [store.days, store.rawWeight, todayKey]
   );
   const directive = getAmbientShadow(store);
+  const penaltyStatus = useMemo(() => computePenaltyQuestStatus(store.days), [store.days]);
+  const weeklyDebrief = useMemo(() => computeWeeklyDebrief(store), [store]);
   const streakSummary = useMemo(() => computeStreakAndCombo(store.days), [store.days]);
   const bellionUnlocked = useMemo(() => isBellionUnlocked(store), [store]);
   const lvl = useMemo(
@@ -435,6 +442,27 @@ export default function CommandDeckPage() {
     }
   }
 
+  function handleClearPenaltyQuest(
+    choice: PenaltyQuestChoice,
+    label: string,
+    coords?: { x?: number; y?: number }
+  ) {
+    const res = store.clearPenaltyQuest(choice);
+    if (res.alreadyCleared) return;
+    playShadowArise();
+    spawnFloat({
+      text: `+${res.xpAwarded} XP STREAK RESTORED`,
+      tone: "gold",
+      x: coords?.x,
+      y: coords?.y,
+    });
+    addToast({
+      title: "PENALTY QUEST CLEARED",
+      message: `${label} logged · +${res.xpAwarded} XP · Streak restored`,
+      variant: "success",
+    });
+  }
+
   function handleDailyQuestAction(id: DailyQuestId) {
     if (id === "gate") setCombatOpen(true);
     else if (id === "protein") setFuelSheetOpen(true);
@@ -607,7 +635,9 @@ export default function CommandDeckPage() {
       />
 
       {/* OPTIONAL ACTIONABLE SYSTEM BANNERS */}
-      {(store.coachBanner.trim() ||
+      {((penaltyStatus.active && !penaltyStatus.clearedToday) ||
+        weeklyDebrief.shouldPromptBanner ||
+        store.coachBanner.trim() ||
         activeResume ||
         sleepLowAlert ||
         fatigueGuardAlert ||
@@ -615,6 +645,44 @@ export default function CommandDeckPage() {
         deload.recommended ||
         actionableDirective) && (
         <div className="space-y-2.5">
+          {penaltyStatus.active && !penaltyStatus.clearedToday && (
+            <PenaltyQuestCard
+              missedDateKey={penaltyStatus.missedDateKey}
+              onClear={handleClearPenaltyQuest}
+            />
+          )}
+          {weeklyDebrief.shouldPromptBanner && (
+            <div className="rounded-2xl px-4 py-3 bg-[#3b6cf6]/12 border border-[#3b6cf6]/45 flex items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider text-[#93c5fd] truncate">
+                  SOVEREIGN WEEKLY DEBRIEF READY
+                </p>
+                <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                  {weeklyDebrief.coreGatesCleared}/3 core gates · {weeklyDebrief.totalWorkouts} sessions · {weeklyDebrief.weightEmaKg} kg EMA
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSystemPing();
+                    setWeeklyDebriefOpen(true);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#3b6cf6] hover:bg-[#2a5be6] text-white text-xs font-semibold transition-colors"
+                >
+                  Open Report
+                </button>
+                <button
+                  type="button"
+                  onClick={() => store.dismissWeeklyDebrief(weeklyDebrief.weekKey)}
+                  className="w-7 h-7 rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  aria-label="Dismiss weekly debrief banner"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            </div>
+          )}
           {wfhStasisAlert && (
             <button
               type="button"
@@ -835,6 +903,12 @@ export default function CommandDeckPage() {
         creatineDone={Boolean(today.creatineDone)}
         onActionQuest={handleDailyQuestAction}
         onToggleRitual={handleRitual}
+        penaltyStatus={penaltyStatus}
+        onClearPenaltyQuest={handleClearPenaltyQuest}
+      />
+      <WeeklyDebriefModal
+        open={weeklyDebriefOpen}
+        onClose={() => setWeeklyDebriefOpen(false)}
       />
       <CombatSheet open={combatOpen} onClose={() => setCombatOpen(false)} />
       <FuelSheet open={fuelSheetOpen} onClose={() => setFuelSheetOpen(false)} />

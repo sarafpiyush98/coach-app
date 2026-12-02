@@ -1,17 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   Award,
   Check,
   CheckCircle2,
+  FileText,
   Flame,
   Mountain,
   Shield,
   Skull,
   Sparkles,
 } from "lucide-react";
+import { WeeklyDebriefModal } from "@/components/weekly-debrief-modal";
 import { WeightTrendChart } from "@/components/weight-trend-chart";
 import { useToastStore } from "@/components/ui/system-toast";
 import { KILI_CHECKLIST_ITEMS, WEIGHT_RAID_BOSSES } from "@/lib/monarch-catalog";
@@ -35,6 +37,7 @@ export default function RaidsPage() {
   const store = useMonarchStore();
   const addToast = useToastStore((s) => s.add);
   const todayKey = useTodayKey();
+  const [debriefOpen, setDebriefOpen] = useState(false);
   const streak = computeStreakAndCombo(store.days);
 
   const weightTrend = useMemo(
@@ -143,17 +146,30 @@ export default function RaidsPage() {
   return (
     <div className="max-w-lg mx-auto px-5 pt-6 pb-24 space-y-5">
       <header className="flex items-center justify-between gap-2">
-        <div>
-          <h1 className="font-[family-name:var(--font-rajdhani)] text-xl font-bold uppercase tracking-wider text-[var(--text-primary)]">
+        <div className="min-w-0">
+          <h1 className="font-[family-name:var(--font-rajdhani)] text-xl font-bold uppercase tracking-wider text-[var(--text-primary)] truncate">
             Simultaneous Raid Dungeons
           </h1>
-          <p className="text-xs text-[var(--text-secondary)]">
+          <p className="text-xs text-[var(--text-secondary)] truncate">
             Trend weight, 100 kg Bench &amp; Kilimanjaro readiness
           </p>
         </div>
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--surface-1)] border border-[var(--border-subtle)] font-mono text-xs text-[#fbbf24]">
-          <Flame size={12} /> {streak.activeStreak}d
-        </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              playSystemPing();
+              setDebriefOpen(true);
+            }}
+            className="h-7 px-2.5 rounded-full bg-[#3b6cf6]/15 border border-[#3b6cf6]/45 text-[#93c5fd] hover:bg-[#3b6cf6]/25 transition-colors inline-flex items-center gap-1 font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-wider whitespace-nowrap"
+          >
+            <FileText size={11} />
+            <span>Weekly Review</span>
+          </button>
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--surface-1)] border border-[var(--border-subtle)] font-mono tabular-nums text-xs text-[#fbbf24]">
+            <Flame size={12} /> {streak.activeStreak}d
+          </span>
+        </div>
       </header>
 
       {/* RAID I: VESSEL MASS (TREND VS RAW + ADAPTIVE TDEE) */}
@@ -505,6 +521,11 @@ export default function RaidsPage() {
           ))}
         </div>
       </section>
+
+      <WeeklyDebriefModal
+        open={debriefOpen}
+        onClose={() => setDebriefOpen(false)}
+      />
     </div>
   );
 }

@@ -40,6 +40,8 @@ import {
   computeWorkoutClock,
   createEmptyDay,
   epley1Rm,
+  evaluateShadowExtractions,
+  getAvailableStatPoints,
   getDailyReadingPages,
   getDailyTotals,
   getTodayKey,
@@ -239,6 +241,9 @@ const INITIAL_PERSISTED_STATE: MonarchPersistedState = {
   books: [],
   activeBookId: null,
   readingMinPages: 5,
+  statAllocations: {},
+  extractedShadowIds: ["igris"],
+  lastDebriefWeekKey: undefined,
   days: {},
 };
 
@@ -1102,6 +1107,102 @@ export const useMonarchStore = create<MonarchStore>()(
         return { xpAwarded, alreadyCleared: false };
       },
 
+      clearPenaltyQuest: (choice) => {
+        const key = getTodayKey();
+        const state = get();
+        const existing = state.days[key] ?? createEmptyDay(key);
+        if (existing.penaltyQuestCleared) {
+          return { xpAwarded: 0, alreadyCleared: true };
+        }
+
+        const xpAwarded = applyMonarchXpBonus(40, state);
+        let kiliGain = 0;
+        const nextDay: DayRecord = {
+          ...existing,
+          penaltyQuestCleared: true,
+          penaltyQuestChoice: choice,
+          restDay: false,
+        };
+
+        if (choice === "walk_10m") {
+          const spec = MOVEMENT_PRESETS.brisk_walk;
+          const entry: MovementLogEntry = {
+            id: makeId("mv"),
+            timeIso: makeTimeIsoForDate(key),
+            kind: "brisk_walk",
+            label: "Penalty Quest: 10m+ Walk",
+            verticalGainM: spec.verticalGainM,
+            grantsFlex: false,
+            xpAwarded: 0,
+          };
+          nextDay.movements = [...(existing.movements ?? []), entry];
+          kiliGain = spec.verticalGainM;
+        } else if (choice === "pushups_20") {
+          nextDay.survivalFloorCleared = true;
+        } else if (choice === "hydration_4l") {
+          nextDay.waterLiters = 4;
+          nextDay.waterDone = true;
+        }
+
+        const updatedDays = {
+          ...state.days,
+          [key]: nextDay,
+        };
+        const streak = computeStreakAndCombo(updatedDays);
+        set({
+          earnedXp: state.earnedXp + xpAwarded,
+          kiliMeters: state.kiliMeters + kiliGain,
+          bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
+          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
+          days: updatedDays,
+        });
+        fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
+        return { xpAwarded, alreadyCleared: false };
+      },
+
+      allocateStatPoint: (stat) => {
+        const state = get();
+        const available = getAvailableStatPoints(state);
+        if (available <= 0) {
+          return { ok: false, remaining: 0 };
+        }
+        const prevAlloc = state.statAllocations ?? {};
+        const nextAlloc = {
+          ...prevAlloc,
+          [stat]: Math.max(0, Math.floor(prevAlloc[stat] ?? 0)) + 1,
+        };
+        set({ statAllocations: nextAlloc });
+        fireBackupIfConfigured(state.webhookUrl, get().backupSnapshotToLedger);
+        return { ok: true, remaining: available - 1 };
+      },
+
+      resetStatAllocations: () => {
+        set({ statAllocations: {} });
+        fireBackupIfConfigured(get().webhookUrl, get().backupSnapshotToLedger);
+      },
+
+      claimShadowExtractions: () => {
+        const state = get();
+        const evaluation = evaluateShadowExtractions(state);
+        if (evaluation.newlyUnlocked.length === 0) {
+          return [];
+        }
+        const merged = Array.from(
+          new Set([
+            ...(state.extractedShadowIds ?? ["igris"]),
+            ...evaluation.newlyUnlocked.map((s) => s.id),
+          ])
+        );
+        set({ extractedShadowIds: merged });
+        fireBackupIfConfigured(state.webhookUrl, get().backupSnapshotToLedger);
+        return evaluation.newlyUnlocked;
+      },
+
+      dismissWeeklyDebrief: (weekKey) => {
+        set({ lastDebriefWeekKey: weekKey });
+      },
+
       completeGateWorkout: ({
         split,
         arena,
@@ -1226,6 +1327,7 @@ export const useMonarchStore = create<MonarchStore>()(
           tonnageKg: tonnageKg && tonnageKg > 0 ? Math.round(tonnageKg) : undefined,
           exercises:
             exerciseDetails && exerciseDetails.length > 0 ? exerciseDetails : undefined,
+          prsHit: prsHit > 0 ? prsHit : undefined,
         };
 
         const updatedDays = {
@@ -2605,6 +2707,9 @@ export const useMonarchStore = create<MonarchStore>()(
           books: s.books ?? [],
           activeBookId: s.activeBookId ?? null,
           readingMinPages: s.readingMinPages || 5,
+          statAllocations: s.statAllocations ?? {},
+          extractedShadowIds: s.extractedShadowIds ?? ["igris"],
+          lastDebriefWeekKey: s.lastDebriefWeekKey,
           days: s.days,
         };
         return JSON.stringify(snapshot, null, 2);
@@ -2643,6 +2748,17 @@ export const useMonarchStore = create<MonarchStore>()(
               typeof parsed.readingMinPages === "number" && parsed.readingMinPages > 0
                 ? parsed.readingMinPages
                 : 5,
+            statAllocations:
+              parsed.statAllocations && typeof parsed.statAllocations === "object"
+                ? parsed.statAllocations
+                : {},
+            extractedShadowIds: Array.isArray(parsed.extractedShadowIds)
+              ? parsed.extractedShadowIds
+              : ["igris"],
+            lastDebriefWeekKey:
+              typeof parsed.lastDebriefWeekKey === "string"
+                ? parsed.lastDebriefWeekKey
+                : undefined,
             kcalTarget:
               typeof parsed.kcalTarget === "number" && parsed.kcalTarget >= 1450
                 ? parsed.kcalTarget
@@ -2762,6 +2878,9 @@ export const useMonarchStore = create<MonarchStore>()(
         books: state.books ?? [],
         activeBookId: state.activeBookId ?? null,
         readingMinPages: state.readingMinPages || 5,
+        statAllocations: state.statAllocations ?? {},
+        extractedShadowIds: state.extractedShadowIds ?? ["igris"],
+        lastDebriefWeekKey: state.lastDebriefWeekKey,
         days: state.days,
       }),
     }

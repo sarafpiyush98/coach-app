@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   computeNutritionCoachAdvice,
   computeWarmupSets,
@@ -17,9 +17,12 @@ import {
   applyNov30CleanStart,
   applyShadowStateReset,
   computeDailyQuestStatus,
+  computeMonarchStats,
   computeMovementStepEquiv,
+  computePenaltyQuestStatus,
   computeStreakAndCombo,
   computeWeeklyCalorieBank,
+  computeWeeklyDebrief,
   computeWeeklyTraining,
   computeWorkoutClock,
   createEmptyDay,
@@ -28,11 +31,14 @@ import {
   EPOCH_BASELINE_KG,
   EPOCH_RESET_VERSION,
   EPOCH_START_DATE,
+  evaluateShadowExtractions,
+  getAvailableStatPoints,
   getDailyTotals,
   getLastWorkoutEffort,
   getTodayKey,
   isRealActivityDay,
   MOVEMENT_PRESETS,
+  SHADOW_EXTRACTION_RULES,
   syncBossSlainIds,
   useMonarchStore,
   type ActiveWorkoutSession,
@@ -1460,5 +1466,342 @@ describe("Monarch v2.7 Analytics Engine & AI Coach Brief", () => {
     expect(parsed.date).toBe("2026-12-03");
     expect(parsed.adherence14d.windowDays).toBe(4);
     expect(parsed.weight.bodyFatPct).toBe(31.2);
+  });
+});
+
+describe("Monarch v2.8 Gamification Engine", () => {
+  it("triggers Penalty Quest only when Igris Shield was already burned earlier in the week and restores streak on clear", () => {
+    const dec5 = new Date(2026, 11, 5, 9, 0, 0); // 2026-12-05
+    const daysNoPriorMiss: Record<string, DayRecord> = {
+      "2026-12-02": { ...createEmptyDay("2026-12-02"), survivalFloorCleared: true },
+      "2026-12-03": { ...createEmptyDay("2026-12-03"), survivalFloorCleared: true },
+      // 2026-12-04 missed -> covered by Igris Shield
+    };
+    const igrisCovered = computePenaltyQuestStatus(daysNoPriorMiss, dec5);
+    expect(igrisCovered.active).toBe(false);
+    expect(igrisCovered.missedDateKey).toBeNull();
+
+    // Now Dec 2 was ALSO missed (burned Igris Shield between Dec 1 and Dec 3), and Dec 4 was missed
+    const daysBurnedIgris: Record<string, DayRecord> = {
+      "2026-11-30": { ...createEmptyDay("2026-11-30"), survivalFloorCleared: true },
+      "2026-12-01": { ...createEmptyDay("2026-12-01"), survivalFloorCleared: true },
+      // 2026-12-02 missed (Igris Shield spent here)
+      "2026-12-03": { ...createEmptyDay("2026-12-03"), survivalFloorCleared: true },
+      // 2026-12-04 missed (Penalty Quest required on Dec 5)
+    };
+    const penaltyBefore = computePenaltyQuestStatus(daysBurnedIgris, dec5);
+    expect(penaltyBefore.active).toBe(true);
+    expect(penaltyBefore.clearedToday).toBe(false);
+    expect(penaltyBefore.missedDateKey).toBe("2026-12-04");
+
+    // Before clearing Penalty Quest, streak is broken at Dec 2 (only Dec 3 counts = 1)
+    const streakBefore = computeStreakAndCombo(daysBurnedIgris, dec5);
+    expect(streakBefore.activeStreak).toBe(1);
+
+    // Run store action clearPenaltyQuest with fake timer pinned to 2026-12-05
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(dec5);
+      const prev = useMonarchStore.getState();
+      useMonarchStore.setState({
+        ...prev,
+        earnedXp: 0,
+        kiliMeters: 0,
+        days: daysBurnedIgris,
+      });
+
+      const res = useMonarchStore.getState().clearPenaltyQuest("walk_10m");
+      expect(res.alreadyCleared).toBe(false);
+      expect(res.xpAwarded).toBe(40); // 40 * 1.0x combo
+
+      const afterState = useMonarchStore.getState();
+      expect(afterState.days["2026-12-05"]?.penaltyQuestCleared).toBe(true);
+      expect(afterState.days["2026-12-05"]?.penaltyQuestChoice).toBe("walk_10m");
+      expect(afterState.days["2026-12-05"]?.movements).toHaveLength(1);
+      expect(afterState.kiliMeters).toBe(MOVEMENT_PRESETS.brisk_walk.verticalGainM);
+
+      const penaltyAfter = computePenaltyQuestStatus(afterState.days, dec5);
+      expect(penaltyAfter.active).toBe(false);
+      expect(penaltyAfter.clearedToday).toBe(true);
+      expect(penaltyAfter.missedDateKey).toBe("2026-12-04");
+
+      // Streak restored across Dec 5 (today) + Dec 3 + Dec 1 + Nov 30 = 4 (with Dec 4 bridged by Penalty Quest & Dec 2 by Igris)
+      const streakAfter = computeStreakAndCombo(afterState.days, dec5);
+      expect(streakAfter.activeStreak).toBe(4);
+      expect(streakAfter.igrisShieldedThisWeek).toBe(true);
+
+      // Idempotent on repeat clear
+      const repeat = useMonarchStore.getState().clearPenaltyQuest("pushups_20");
+      expect(repeat.alreadyCleared).toBe(true);
+      expect(repeat.xpAwarded).toBe(0);
+
+      // Verify hydration_4l and pushups_20 choices on separate days
+      vi.setSystemTime(new Date(2026, 11, 6, 9, 0, 0));
+      useMonarchStore.getState().clearPenaltyQuest("hydration_4l");
+      const dec6 = useMonarchStore.getState().days["2026-12-06"];
+      expect(dec6?.waterLiters).toBe(4);
+      expect(dec6?.waterDone).toBe(true);
+      expect(isRealActivityDay(dec6)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("allocates and resets level-up stat points into computeMonarchStats", () => {
+    const prev = useMonarchStore.getState();
+    // 300 XP -> Level 3 -> 3 * 3 = 9 distributable stat points
+    useMonarchStore.setState({
+      ...prev,
+      legacyXp: 0,
+      earnedXp: 300,
+      statAllocations: {},
+      days: {},
+    });
+
+    const baseAvailable = getAvailableStatPoints(useMonarchStore.getState());
+    expect(baseAvailable).toBe(9);
+    const baseStats = computeMonarchStats(useMonarchStore.getState());
+
+    const alloc1 = useMonarchStore.getState().allocateStatPoint("STR");
+    const alloc2 = useMonarchStore.getState().allocateStatPoint("STR");
+    const alloc3 = useMonarchStore.getState().allocateStatPoint("VIT");
+    expect(alloc1).toEqual({ ok: true, remaining: 8 });
+    expect(alloc2).toEqual({ ok: true, remaining: 7 });
+    expect(alloc3).toEqual({ ok: true, remaining: 6 });
+
+    const boostedStats = computeMonarchStats(useMonarchStore.getState());
+    expect(boostedStats.STR).toBe(baseStats.STR + 2);
+    expect(boostedStats.VIT).toBe(baseStats.VIT + 1);
+    expect(getAvailableStatPoints(useMonarchStore.getState())).toBe(6);
+
+    // Exhaust remaining 6 points and ensure extra allocation is blocked
+    for (let i = 0; i < 6; i++) {
+      expect(useMonarchStore.getState().allocateStatPoint("DSC").ok).toBe(true);
+    }
+    expect(useMonarchStore.getState().allocateStatPoint("DSC")).toEqual({
+      ok: false,
+      remaining: 0,
+    });
+
+    useMonarchStore.getState().resetStatAllocations();
+    expect(getAvailableStatPoints(useMonarchStore.getState())).toBe(9);
+    expect(computeMonarchStats(useMonarchStore.getState()).STR).toBe(baseStats.STR);
+  });
+
+  it("evaluates and claims boss-linked shadow extractions idempotently", () => {
+    expect(SHADOW_EXTRACTION_RULES.map((r) => r.id)).toEqual([
+      "iron",
+      "greed",
+      "kaisel",
+      "vulcan",
+      "bellion",
+    ]);
+
+    const prev = useMonarchStore.getState();
+    useMonarchStore.setState({
+      ...prev,
+      legacyXp: 0,
+      earnedXp: 0,
+      legacyWorkouts: 0,
+      weightEma: 114.8,
+      lateNightsSaved: 2,
+      kiliMeters: 400,
+      benchBest: { weightKg: 50, reps: 15, e1rm: 75 },
+      exerciseLogs: {},
+      days: {},
+      extractedShadowIds: ["igris"],
+    });
+
+    const initialEval = evaluateShadowExtractions(useMonarchStore.getState());
+    expect(initialEval.extractedIds).toEqual(["igris"]);
+    expect(initialEval.newlyUnlocked).toEqual([]);
+
+    // Unlock Iron (weightEma <= 110), Greed (lateNightsSaved >= 7), Kaisel (kiliMeters >= 1800), Vulcan (bench >= 80)
+    useMonarchStore.setState({
+      weightEma: 109.8,
+      lateNightsSaved: 7,
+      kiliMeters: 1850,
+      benchBest: { weightKg: 70, reps: 6, e1rm: 84 },
+    });
+
+    const pendingEval = evaluateShadowExtractions(useMonarchStore.getState());
+    expect(pendingEval.newlyUnlocked.map((s) => s.id)).toEqual([
+      "iron",
+      "greed",
+      "kaisel",
+      "vulcan",
+    ]);
+
+    const claimedFirst = useMonarchStore.getState().claimShadowExtractions();
+    expect(claimedFirst.map((s) => s.id)).toEqual(["iron", "greed", "kaisel", "vulcan"]);
+    expect(useMonarchStore.getState().extractedShadowIds).toEqual([
+      "igris",
+      "iron",
+      "greed",
+      "kaisel",
+      "vulcan",
+    ]);
+
+    // Idempotent second claim
+    expect(useMonarchStore.getState().claimShadowExtractions()).toEqual([]);
+
+    // Unlock Bellion at < 100 kg
+    useMonarchStore.setState({ weightEma: 99.5 });
+    const bellionClaim = useMonarchStore.getState().claimShadowExtractions();
+    expect(bellionClaim.map((s) => s.id)).toEqual(["bellion"]);
+    expect(useMonarchStore.getState().claimShadowExtractions()).toEqual([]);
+  });
+
+  it("computes Weekly Sovereign Debrief metrics, banner prompt windows, and dismissal", () => {
+    const prev = useMonarchStore.getState();
+    const days: Record<string, DayRecord> = {
+      // Prior week (2026-11-30..2026-12-06)
+      "2026-11-30": {
+        ...createEmptyDay("2026-11-30"),
+        scaleWeightKg: 114.8,
+        workouts: [
+          {
+            id: "w_prev",
+            timeIso: "2026-11-30T10:00:00+05:30",
+            split: "upper_a",
+            arena: "cg_gym",
+            gateRank: "regular",
+            setsCompleted: 12,
+            verticalGainM: 45,
+            xpAwarded: 100,
+            tonnageKg: 3000,
+          },
+        ],
+      },
+      // Target week (2026-12-07..2026-12-13)
+      "2026-12-07": {
+        ...createEmptyDay("2026-12-07"),
+        scaleWeightKg: 113.4,
+        dinnerSkipped: true,
+        foods: [
+          {
+            id: "f1",
+            timeIso: "2026-12-07T14:00:00+05:30",
+            label: "OMAD Plate 1",
+            kcal: 1700,
+            proteinG: 165,
+            multiplier: 1,
+          },
+        ],
+        readingLogs: [
+          {
+            id: "r1",
+            timeIso: "2026-12-07T22:00:00+05:30",
+            bookId: "b1",
+            bookTitle: "Book",
+            fromPage: 0,
+            toPage: 12,
+            pagesDelta: 12,
+          },
+        ],
+        workouts: [
+          {
+            id: "w_cur1",
+            timeIso: "2026-12-07T10:00:00+05:30",
+            split: "ul_combo_a",
+            arena: "cg_gym",
+            gateRank: "regular",
+            setsCompleted: 21,
+            verticalGainM: 75,
+            xpAwarded: 150,
+            tonnageKg: 4200,
+            prsHit: 2,
+          },
+        ],
+      },
+      "2026-12-09": {
+        ...createEmptyDay("2026-12-09"),
+        scaleWeightKg: 112.6,
+        dinnerSkipped: true,
+        foods: [
+          {
+            id: "f2",
+            timeIso: "2026-12-09T14:00:00+05:30",
+            label: "OMAD Plate 2",
+            kcal: 1900,
+            proteinG: 175,
+            multiplier: 1,
+          },
+        ],
+        movements: [
+          {
+            id: "m1",
+            timeIso: "2026-12-09T19:00:00+05:30",
+            kind: "pack_incline",
+            label: "45m Loaded Pack Incline",
+            verticalGainM: 110,
+            grantsFlex: true,
+            xpAwarded: 55,
+          },
+        ],
+        workouts: [
+          {
+            id: "w_cur2",
+            timeIso: "2026-12-09T10:00:00+05:30",
+            split: "upper_b",
+            arena: "cg_gym",
+            gateRank: "regular",
+            setsCompleted: 14,
+            verticalGainM: 45,
+            xpAwarded: 100,
+            tonnageKg: 1500,
+          },
+        ],
+      },
+    };
+
+    const state = {
+      ...prev,
+      lastDebriefWeekKey: undefined,
+      days,
+    };
+
+    // Wednesday afternoon: banner should NOT prompt
+    const wedAfternoon = new Date(2026, 11, 9, 15, 0, 0);
+    const midWeekDebrief = computeWeeklyDebrief(state, wedAfternoon);
+    expect(midWeekDebrief.shouldPromptBanner).toBe(false);
+
+    // Sunday 19:00: banner SHOULD prompt for 2026-12-07..2026-12-13
+    const sunEvening = new Date(2026, 11, 13, 19, 0, 0);
+    const sunDebrief = computeWeeklyDebrief(state, sunEvening);
+    expect(sunDebrief.weekKey).toBe("2026-12-07");
+    expect(sunDebrief.weekStart).toBe("2026-12-07");
+    expect(sunDebrief.weekEnd).toBe("2026-12-13");
+    expect(sunDebrief.coreGatesCleared).toBe(3); // ul_combo_a (upper_a + lower_a) + upper_b
+    expect(sunDebrief.totalWorkouts).toBe(2);
+    expect(sunDebrief.totalTonnageKg).toBe(5700);
+    expect(sunDebrief.prevWeekTonnageKg).toBe(3000);
+    expect(sunDebrief.tonnageDeltaKg).toBe(2700);
+    expect(sunDebrief.prsThisWeek).toBe(2);
+    expect(sunDebrief.avgKcal7d).toBe(1800);
+    expect(sunDebrief.avgProtein7d).toBe(170);
+    expect(sunDebrief.omadSeals7d).toBe(2);
+    expect(sunDebrief.swiggySavedRs).toBe(900);
+    expect(sunDebrief.kiliZone2Min).toBe(45);
+    expect(sunDebrief.kiliZone2TargetMin).toBe(150);
+    expect(sunDebrief.readingPages7d).toBe(12);
+    expect(sunDebrief.weightDelta7dKg).toBeLessThan(0);
+    expect(sunDebrief.shouldPromptBanner).toBe(true);
+
+    // Monday 10:00 next morning also carries over prompt for 2026-12-07
+    const monMorning = new Date(2026, 11, 14, 10, 0, 0);
+    const monDebrief = computeWeeklyDebrief(state, monMorning);
+    expect(monDebrief.weekKey).toBe("2026-12-07");
+    expect(monDebrief.shouldPromptBanner).toBe(true);
+
+    // Dismissing weekKey suppresses both Sun evening and Mon morning prompts
+    useMonarchStore.setState({ ...state });
+    useMonarchStore.getState().dismissWeeklyDebrief("2026-12-07");
+    expect(computeWeeklyDebrief(useMonarchStore.getState(), sunEvening).shouldPromptBanner).toBe(
+      false
+    );
+    expect(computeWeeklyDebrief(useMonarchStore.getState(), monMorning).shouldPromptBanner).toBe(
+      false
+    );
   });
 });

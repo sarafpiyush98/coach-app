@@ -8,7 +8,9 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Plus,
   RefreshCw,
+  RotateCcw,
   Sliders,
   Smartphone,
   Sparkles,
@@ -22,13 +24,17 @@ import { SHADOW_PASSIVES } from "@/lib/monarch-catalog";
 import {
   computeMonarchStats,
   computeStreakAndCombo,
+  evaluateShadowExtractions,
+  getAllocatedStatPointsTotal,
+  getAvailableStatPoints,
   isBellionUnlocked,
   levelFromMonarchXp,
+  SHADOW_EXTRACTION_RULES,
   useMonarchStore,
 } from "@/lib/monarch-store";
 import { STAT_COLORS } from "@/lib/stats";
 import { useTodayKey } from "@/lib/use-today-key";
-import { playSystemPing } from "@/lib/sounds";
+import { haptic, playSystemPing } from "@/lib/sounds";
 
 const S25_INTENTS = [
   { label: "5m No-Skip Floor", url: "/?quick=noskip" },
@@ -107,8 +113,42 @@ export default function HunterStatusPage() {
   const totalXp = store.legacyXp + store.earnedXp;
   const lvl = levelFromMonarchXp(totalXp);
   const stats = computeMonarchStats(store);
+  const availablePts = getAvailableStatPoints(store);
+  const allocatedTotal = getAllocatedStatPointsTotal(store.statAllocations);
   const streak = computeStreakAndCombo(store.days);
   const bellionActive = isBellionUnlocked(store);
+  const shadowExtraction = evaluateShadowExtractions(store);
+  const extractedShadowSet = new Set([
+    ...(store.extractedShadowIds ?? ["igris"]),
+    ...shadowExtraction.extractedIds,
+  ]);
+  const totalWorkoutsCompleted =
+    (store.legacyWorkouts ?? 0) +
+    Object.values(store.days ?? {}).reduce(
+      (sum, d) =>
+        sum +
+        ((d.workouts?.length ?? 0) > 0
+          ? d.workouts.length
+          : d.survivalFloorCleared
+            ? 1
+            : 0),
+      0
+    );
+  const benchHeavyE1rm = Math.max(
+    store.benchBest?.e1rm ?? 0,
+    store.exerciseLogs?.cg_bench_heavy?.bestE1rm ?? 0
+  );
+  const shadowCards = [
+    ...SHADOW_PASSIVES,
+    ...SHADOW_EXTRACTION_RULES.filter(
+      (rule) => !SHADOW_PASSIVES.some((sh) => sh.id === rule.id)
+    ).map((rule) => ({
+      id: rule.id,
+      name: rule.name,
+      role: rule.title,
+      trigger: rule.reason,
+    })),
+  ];
   const maxStat = Math.max(
     50,
     stats.STR,
@@ -227,66 +267,147 @@ export default function HunterStatusPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-5 gap-1.5 text-center">
-          {(Object.keys(stats) as Array<keyof typeof stats>).map((k) => (
-            <div
-              key={k}
-              className="p-1.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)]"
+        {/* STATUS POINT ALLOCATION */}
+        <div className="px-3 py-2 rounded-xl bg-[var(--surface-0)] border border-[#3b6cf6]/30 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--text-muted)]">
+              STATUS POINT ALLOCATION
+            </p>
+            <p
+              className={`font-mono tabular-nums text-xs font-bold mt-0.5 ${
+                availablePts > 0 ? "text-[#93c5fd]" : "text-[var(--text-secondary)]"
+              }`}
             >
+              {availablePts > 0 ? `+${availablePts} PTS AVAILABLE` : "0 PTS AVAILABLE"}
+            </p>
+          </div>
+          {allocatedTotal > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                store.resetStatAllocations();
+                haptic("tick");
+                playSystemPing();
+              }}
+              className="shrink-0 h-7 px-2.5 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-white inline-flex items-center gap-1 transition-colors"
+            >
+              <RotateCcw size={11} />
+              <span>Reset</span>
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-5 gap-1.5 text-center">
+          {(Object.keys(stats) as Array<keyof typeof stats>).map((k) => {
+            const allocBonus = Math.max(0, Math.floor(store.statAllocations?.[k] ?? 0));
+            return (
               <div
-                className="font-[family-name:var(--font-rajdhani)] text-[10px] font-bold"
-                style={{ color: STAT_COLORS[k] }}
+                key={k}
+                className="p-1.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex flex-col items-center gap-1 min-w-0"
               >
-                {k}
+                <div
+                  className="font-[family-name:var(--font-rajdhani)] text-[10px] font-bold"
+                  style={{ color: STAT_COLORS[k] }}
+                >
+                  {k}
+                </div>
+                <div className="font-mono tabular-nums text-xs font-bold leading-none">
+                  {stats[k]}
+                </div>
+                <div className="font-mono tabular-nums text-[9px] text-[#93c5fd] h-3 leading-none">
+                  {allocBonus > 0 ? `+${allocBonus}` : ""}
+                </div>
+                <button
+                  type="button"
+                  disabled={availablePts <= 0}
+                  onClick={() => {
+                    store.allocateStatPoint(k);
+                    haptic("tick");
+                    playSystemPing();
+                  }}
+                  aria-label={`Allocate point to ${k}`}
+                  className="w-full h-6 rounded-lg border border-[#3b6cf6]/40 bg-[#3b6cf6]/15 text-[#93c5fd] hover:bg-[#3b6cf6]/30 disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center transition-colors"
+                >
+                  <Plus size={12} />
+                </button>
               </div>
-              <div className="font-mono text-xs font-bold">{stats[k]}</div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 
-      {/* 8 AMBIENT SHADOW PASSIVES (WIRED RUNTIME STATE) */}
+      {/* AMBIENT & EXTRACTED SHADOW PASSIVES (LIVE) */}
       <section className="rounded-2xl monarch-card p-5 space-y-3">
         <h2 className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[var(--text-secondary)]">
           Shadow Army Passives (Live)
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {SHADOW_PASSIVES.map((sh) => {
-            const unlocked = sh.id !== "bellion" || bellionActive;
-            const liveBadge =
+          {shadowCards.map((sh) => {
+            const rule = SHADOW_EXTRACTION_RULES.find((r) => r.id === sh.id);
+            const isExtracted = rule ? extractedShadowSet.has(sh.id) : true;
+            const runtimeNote =
               sh.id === "igris"
                 ? streak.igrisShieldedThisWeek
                   ? "SHIELD USED"
-                  : "READY"
-                : sh.id === "bellion"
-                  ? bellionActive
-                    ? "2x CRIT ON"
-                    : "LV.40 / <100KG"
+                  : "SHIELD READY"
+                : sh.id === "bellion" && bellionActive
+                  ? "2x CRIT ON"
                   : sh.id === "beru" && store.lowMana
-                    ? "ACTIVE"
+                    ? "LOW MANA ON"
                     : sh.id === "tusk" && store.debloatMode
-                      ? "ACTIVE"
-                      : "PASSIVE";
+                      ? "DE-BLOAT ON"
+                      : null;
+
+            const milestoneHint =
+              sh.id === "iron"
+                ? `${totalWorkoutsCompleted}/10 workouts or ${store.weightEma}/110 kg EMA`
+                : sh.id === "greed"
+                  ? `${store.lateNightsSaved ?? 0}/7 OMAD nights saved`
+                  : sh.id === "kaisel"
+                    ? `${store.kiliMeters ?? 0}/1,800m Kili ascent`
+                    : sh.id === "vulcan"
+                      ? `${benchHeavyE1rm}/80 kg Bench e1RM`
+                      : sh.id === "bellion"
+                        ? `Lv.${lvl.level}/40 or ${store.weightEma}/<100 kg EMA`
+                        : rule?.reason ?? "";
+
             return (
               <div
                 key={sh.id}
-                className={`p-3 rounded-xl border text-xs ${
-                  unlocked
-                    ? "bg-[var(--surface-0)] border-[var(--border-accent)]"
-                    : "bg-[var(--surface-0)] border-[var(--border-subtle)] opacity-60"
+                className={`p-3 rounded-xl border text-xs transition-colors ${
+                  isExtracted
+                    ? "bg-[#8b5cf6]/10 border-[#22c55e]/45 shadow-[0_0_16px_rgba(139,92,246,0.14)]"
+                    : "bg-[var(--surface-0)] border-[var(--border-subtle)] opacity-75"
                 }`}
               >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="font-[family-name:var(--font-rajdhani)] font-bold uppercase text-[#c4b5fd]">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="font-[family-name:var(--font-rajdhani)] font-bold uppercase text-[#c4b5fd] truncate">
                     {sh.name}
                   </span>
-                  <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-[var(--surface-2)] text-[var(--text-secondary)]">
-                    {liveBadge}
+                  <span
+                    className={`shrink-0 font-mono tabular-nums text-[9px] px-1.5 py-0.5 rounded border ${
+                      isExtracted
+                        ? "bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80] font-semibold"
+                        : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {isExtracted ? "EXTRACTED ✓" : "LOCKED"}
                   </span>
                 </div>
                 <p className="text-[11px] text-[var(--text-secondary)] mt-1 leading-snug">
                   {sh.trigger}
                 </p>
+                {isExtracted ? (
+                  runtimeNote && (
+                    <p className="font-mono text-[10px] text-[#93c5fd] mt-1">
+                      Status: {runtimeNote}
+                    </p>
+                  )
+                ) : (
+                  <p className="font-mono tabular-nums text-[10px] text-[#fbbf24] mt-1">
+                    Goal: {milestoneHint}
+                  </p>
+                )}
               </div>
             );
           })}

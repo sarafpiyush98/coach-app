@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import {
   CloudDownload,
@@ -35,6 +35,25 @@ import {
 import { STAT_COLORS } from "@/lib/stats";
 import { useTodayKey } from "@/lib/use-today-key";
 import { haptic, playSystemPing } from "@/lib/sounds";
+import {
+  applyNativeOtaUpdate,
+  checkNativeOtaUpdate,
+  getRawNativeAppInfo,
+  isNativeApk,
+  parseNativeAppInfo,
+} from "@/lib/native-bridge";
+
+const noopSubscribe = () => () => {};
+
+function subscribeNativeOta(onStoreChange: () => void) {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("monarch:ota-ready", onStoreChange);
+  window.addEventListener("monarch:ota-status", onStoreChange);
+  return () => {
+    window.removeEventListener("monarch:ota-ready", onStoreChange);
+    window.removeEventListener("monarch:ota-status", onStoreChange);
+  };
+}
 
 const S25_INTENTS = [
   { label: "5m No-Skip Floor", url: "/?quick=noskip" },
@@ -52,6 +71,43 @@ export default function HunterStatusPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [cloudBusy, setCloudBusy] = useState(false);
+  const [otaStatusNote, setOtaStatusNote] = useState<string | null>(null);
+
+  const nativeApk = useSyncExternalStore(
+    noopSubscribe,
+    () => isNativeApk(),
+    () => false
+  );
+  const rawNativeInfo = useSyncExternalStore(
+    subscribeNativeOta,
+    () => getRawNativeAppInfo(),
+    () => ""
+  );
+  const nativeInfo = useMemo(
+    () => parseNativeAppInfo(rawNativeInfo),
+    [rawNativeInfo]
+  );
+
+  useEffect(() => {
+    if (!nativeApk) return;
+    const onOtaStatus = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ status?: string; message?: string }>).detail;
+      if (detail?.message) {
+        setOtaStatusNote(detail.message);
+      } else if (detail?.status) {
+        setOtaStatusNote(detail.status);
+      }
+    };
+    const onOtaReady = () => {
+      setOtaStatusNote("Update downloaded and ready to apply.");
+    };
+    window.addEventListener("monarch:ota-status", onOtaStatus);
+    window.addEventListener("monarch:ota-ready", onOtaReady);
+    return () => {
+      window.removeEventListener("monarch:ota-status", onOtaStatus);
+      window.removeEventListener("monarch:ota-ready", onOtaReady);
+    };
+  }, [nativeApk]);
 
   const [targetKcal, setTargetKcal] = useState(String(store.kcalTarget || 1800));
   const [targetProtein, setTargetProtein] = useState(String(store.proteinTargetG || 165));
@@ -483,6 +539,107 @@ export default function HunterStatusPage() {
             Save daily targets
           </button>
         </form>
+      </section>
+
+      {/* ANDROID APK & OTA STATUS */}
+      <section className="rounded-2xl monarch-card p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-[0.15em] text-[#60a5fa] flex items-center gap-1.5">
+            <Smartphone size={14} /> ANDROID APK &amp; OTA STATUS
+          </h2>
+          <span
+            className={`font-mono tabular-nums text-[10px] px-2 py-0.5 rounded-full border ${
+              nativeApk
+                ? "bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80]"
+                : "bg-[#3b6cf6]/15 border-[#3b6cf6]/40 text-[#93c5fd]"
+            }`}
+          >
+            {nativeApk ? "NATIVE APK" : "WEB PWA"}
+          </span>
+        </div>
+
+        {nativeApk ? (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
+                <div className="text-[10px] text-[var(--text-muted)] uppercase">
+                  APK Version
+                </div>
+                <div className="font-mono tabular-nums font-semibold text-[var(--text-primary)] mt-0.5 truncate">
+                  v{nativeInfo?.versionName ?? "3.0.0"} ({nativeInfo?.versionCode ?? 300})
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
+                <div className="text-[10px] text-[var(--text-muted)] uppercase">
+                  Active Bundle
+                </div>
+                <div className="font-mono tabular-nums font-semibold text-[#93c5fd] mt-0.5 truncate">
+                  {nativeInfo?.activeOtaVersion ?? "Embedded (v3.0.0)"}
+                </div>
+              </div>
+            </div>
+
+            {nativeInfo?.pendingOtaVersion && (
+              <div className="px-3 py-2 rounded-xl bg-[#22c55e]/12 border border-[#22c55e]/45 flex items-center justify-between gap-2 text-xs">
+                <span className="text-[#4ade80] font-semibold">Pending OTA</span>
+                <span className="font-mono tabular-nums text-[var(--text-primary)] truncate">
+                  {nativeInfo.pendingOtaVersion}
+                </span>
+              </div>
+            )}
+
+            {otaStatusNote && (
+              <p className="font-mono text-[11px] text-[var(--text-secondary)]">
+                {otaStatusNote}
+              </p>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  haptic("tick");
+                  setOtaStatusNote("Checking for OTA update...");
+                  checkNativeOtaUpdate();
+                }}
+                className="h-9 rounded-xl bg-[#3b6cf6]/15 border border-[#3b6cf6]/40 text-[#93c5fd] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-[#3b6cf6]/25 transition-colors"
+              >
+                <RefreshCw size={13} />
+                <span>Check for Update</span>
+              </button>
+              <button
+                type="button"
+                disabled={!nativeInfo?.pendingOtaVersion}
+                onClick={() => {
+                  haptic("seal");
+                  applyNativeOtaUpdate();
+                }}
+                className="h-9 rounded-xl bg-[#22c55e] hover:bg-[#16a34a] disabled:bg-[var(--surface-2)] disabled:text-[var(--text-muted)] disabled:opacity-50 text-[#051b0e] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <Download size={13} />
+                <span>Apply &amp; Reload</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            <div className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
+              <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                Web PWA · OTA Bundle Ready (v3.0.0)
+              </span>
+            </div>
+            <a
+              href="https://github.com/sarafpiyush98/coach-app/releases"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full h-9 rounded-xl bg-[#3b6cf6]/15 border border-[#3b6cf6]/40 text-[#93c5fd] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-[#3b6cf6]/25 transition-colors"
+            >
+              <Download size={13} />
+              <span>Download Android APK</span>
+              <ExternalLink size={11} />
+            </a>
+          </div>
+        )}
       </section>
 
       {/* S25 ULTRA WEBAPK SHORTCUTS & MODES */}

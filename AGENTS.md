@@ -38,6 +38,7 @@ This project uses Next.js 16 (`next: 16.2.1`, React 19.2, Tailwind v4) with brea
 - `components/daily-quest-modal.tsx` - Solo Leveling `[ ! QUEST INFO ]` 5-quest daily briefing & 5/5 completion modal.
 - `components/weight-trend-chart.tsx` - 14-day raw vs deterministic EMA SVG trend chart.
 - `components/mute-toggle.tsx` & `components/ServiceWorkerRegistration.tsx` - Audio mute toggle and PWA service worker registration.
+- `components/NativeRuntimeBridge.tsx` - Mounts in root layout when running inside the Android APK (`window.MonarchNative`), triggers startup Vercel OTA update checks, and displays `monarch:ota-ready` / `monarch:ota-status` toasts.
 - `components/ui/system-fx.tsx`, `system-toast.tsx`, `radar-chart.tsx`, `xp-ring.tsx` - Floating XP/level-up FX overlay, toast queue, 5-stat SVG radar, and circular XP progress ring.
 
 ### State, Selectors, Catalog & Engines (`lib/`)
@@ -49,9 +50,13 @@ This project uses Next.js 16 (`next: 16.2.1`, React 19.2, Tailwind v4) with brea
 - `lib/analytics-engine.ts` - Pure deterministic selectors for Hunter's Chronicle: exercise e1RM history (`extractExerciseHistory`, `listTrackedExercises`), Mon-Sun 10-bucket muscle volume (`computeWeeklyMuscleVolume`), 14-day compliance metrics (`compute14DayAdherence`), and 14-day Markdown+JSON AI Coach Brief (`buildAiCoachBrief`).
 - `lib/stats.ts` & `lib/ranks.ts` - 5-stat (`STR/AGI/VIT/INT/DSC`) calculation and Hunter Rank ladder (`E-Rank` to `Shadow Monarch`).
 - `lib/sounds.ts` - Web Audio API synth cues & navigator vibration haptics (`haptic`, `playQuestComplete`, `playShadowArise`, `playLevelUp`, etc.).
+- `lib/native-bridge.ts` - Typed wrapper around `window.MonarchNative` (`getAppInfo`, `haptic`, `keepScreenOn`, `scheduleRestNotification`, `cancelRestNotification`, `checkOtaUpdate`, `applyOtaUpdate`) with safe web-PWA no-op fallbacks.
 - `lib/ble-scale.ts` - Web Bluetooth (`navigator.bluetooth`) smart scale reader (`canUseWebBluetooth`, `readBleScaleWeight`).
 - `lib/use-today-key.ts` & `lib/utils.ts` - Midnight-reactive local date key hook and Tailwind `cn` helper.
-- `lib/__tests__/monarch-engine.test.ts` - Vitest unit tests for store math, selectors, weight EMA, and nutrition/workout rules.
+- `lib/__tests__/monarch-engine.test.ts` & `lib/__tests__/native-bridge.test.ts` - Vitest unit tests for store math, selectors, weight EMA, nutrition/workout rules, and native bridge contracts.
+- `scripts/build-ota-bundle.mjs` - Post-build script invoked by `npm run build` that packages `out/` into `out/ota/bundle.zip` + `out/ota/version.json` and mirrors `out/` into `android/app/src/main/assets/www/`.
+- `android/` - Pure Kotlin Android WebView APK shell (`com.piyush.monarch`, SDK 26-35) serving `https://monarch.local/*` from OTA `filesDir/ota/active/` or embedded `assets/www/`, with `OtaUpdater.kt` (Zip-Slip-safe staging + atomic swap), `RestTimerReceiver.kt` (`AlarmManager` lock-screen rest notifications), and `MainActivity.kt` (`MonarchNative` `@JavascriptInterface`).
+- `.github/workflows/build-apk.yml` - CI workflow triggered on `workflow_dispatch` or `v*-apk` tags that builds the static OTA bundle, compiles `Monarch-Android.apk` via Gradle 8.11.1, and attaches it to GitHub Releases.
 - `../scripts/MONARCH_APPS_SCRIPT.gs` - Google Apps Script 2-way bridge for `MONARCH_LEDGER` (Health Connect webhook, sheet sync, and cloud backup/restore).
 
 ## 3. Hard Engineering & Craft Guardrails

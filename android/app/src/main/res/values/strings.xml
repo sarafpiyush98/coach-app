@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Monarch</string>
+    <string name="rest_channel_name">Rest Timer</string>
+    <string name="rest_channel_desc">Alerts when a workout rest timer expires</string>
+</resources>

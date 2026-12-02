@@ -1,3 +1,5 @@
+import { isNativeApk, nativeHaptic } from "@/lib/native-bridge";
+
 let ctx: AudioContext | null = null;
 let muted = false;
 
@@ -16,6 +18,9 @@ const HAPTIC_PATTERNS: Record<HapticKind, number | number[]> = {
 };
 
 export function haptic(kind: HapticKind) {
+  if (isNativeApk() && nativeHaptic(kind)) {
+    return;
+  }
   if (typeof navigator === "undefined") return;
   try {
     navigator.vibrate?.(HAPTIC_PATTERNS[kind]);

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Monarch" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#3B6CF6</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSurface">#11131A</item>
+        <item name="colorOnSurface">#F8FAFC</item>
+        <item name="android:colorBackground">#0B0C10</item>
+        <item name="android:windowBackground">#0B0C10</item>
+        <item name="android:statusBarColor">#0B0C10</item>
+        <item name="android:navigationBarColor">#0B0C10</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

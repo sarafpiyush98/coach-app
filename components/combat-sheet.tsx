@@ -50,6 +50,13 @@ import {
   playShadowArise,
   playSystemPing,
 } from "@/lib/sounds";
+import {
+  cancelNativeRestNotification,
+  isNativeApk,
+  nativeHaptic,
+  scheduleNativeRestNotification,
+  setNativeKeepScreenOn,
+} from "@/lib/native-bridge";
 import { useSystemFxStore } from "@/components/ui/system-fx";
 import { useToastStore } from "@/components/ui/system-toast";
 
@@ -180,6 +187,14 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     }
   }, [open, arena, split, normRank, todayKey, activeSession, activeSessionHasProgress, syncActiveSession]);
 
+  // Keep native APK screen awake while Combat HUD is open
+  useEffect(() => {
+    setNativeKeepScreenOn(open);
+    return () => {
+      setNativeKeepScreenOn(false);
+    };
+  }, [open]);
+
   // Keep S25 Ultra awake & auto-reacquire when returning from WhatsApp/Spotify
   useEffect(() => {
     if (!open) {
@@ -235,7 +250,11 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
         if (restTargetSec > 0 && sec >= restTargetSec && pingedRestAtRef.current !== lastSetAtMs) {
           pingedRestAtRef.current = lastSetAtMs;
           try {
-            navigator.vibrate?.([120, 60, 120]);
+            if (isNativeApk()) {
+              nativeHaptic("quest");
+            } else {
+              navigator.vibrate?.([120, 60, 120]);
+            }
           } catch {
             // ignore
           }
@@ -265,7 +284,10 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   const setLogsMap = activeSession?.setLogs ?? {};
   const draftLoads = activeSession?.draftLoads ?? {};
 
-  function resolveSetList(ex: (typeof exercises)[number]): {
+  function resolveSetList(
+    ex: (typeof exercises)[number],
+    completedMap: Record<string, boolean[]> = completedSets
+  ): {
     progKey: string;
     isSwapped: boolean;
     activeTrackLoad: boolean;
@@ -358,7 +380,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     const baseWeight = draft?.weightKg ?? fallbackWeight;
     const baseReps = draft?.reps ?? fallbackReps;
     const savedSetArr = setLogsMap[progKey] ?? [];
-    const savedDoneArr = completedSets[ex.id] ?? [];
+    const savedDoneArr = completedMap[ex.id] ?? [];
 
     const setList: ActiveSetDraft[] = Array.from({ length: activeSets }, (_, i) => ({
       weightKg: savedSetArr[i]?.weightKg ?? baseWeight,
@@ -420,32 +442,65 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
   const totalRestSec = clock.totalRestSec;
   const avgRestSec = clock.avgRestSec;
 
-  let upNextLabel: string | null = null;
-  for (const ex of exercises) {
-    const { isSwapped, activeTrackLoad, activeBodyweightOnly, setList } = resolveSetList(ex);
-    const nextIdx = setList.findIndex((item) => !item.done);
-    if (nextIdx !== -1) {
-      const name = isSwapped ? ex.swap.name : ex.name;
-      const item = setList[nextIdx];
-      const spec = activeTrackLoad
-        ? activeBodyweightOnly
-          ? `BW x ${item.reps}`
-          : `${item.weightKg}kg x ${item.reps}`
-        : "";
-      upNextLabel = `${name} · Set ${nextIdx + 1}${spec ? ` (${spec})` : ""}`;
-      break;
+  function computeUpNextLabel(
+    completedMap: Record<string, boolean[]>,
+    bonusList: typeof bonusExercises
+  ): string | null {
+    for (const ex of exercises) {
+      const { isSwapped, activeTrackLoad, activeBodyweightOnly, setList } =
+        resolveSetList(ex, completedMap);
+      const nextIdx = setList.findIndex((item) => !item.done);
+      if (nextIdx !== -1) {
+        const name = isSwapped ? ex.swap.name : ex.name;
+        const item = setList[nextIdx];
+        const spec = activeTrackLoad
+          ? activeBodyweightOnly
+            ? `BW x ${item.reps}`
+            : `${item.weightKg}kg x ${item.reps}`
+          : "";
+        return `${name} · Set ${nextIdx + 1}${spec ? ` (${spec})` : ""}`;
+      }
     }
-  }
-  if (!upNextLabel) {
-    for (const bonus of bonusExercises) {
+    for (const bonus of bonusList) {
       const nextIdx = bonus.sets.findIndex((s) => !s.done);
       if (nextIdx !== -1) {
         const item = bonus.sets[nextIdx];
-        upNextLabel = `${bonus.name} · Set ${nextIdx + 1} (${item.weightKg}kg x ${item.reps})`;
-        break;
+        return `${bonus.name} · Set ${nextIdx + 1} (${item.weightKg}kg x ${item.reps})`;
       }
     }
+    return null;
   }
+
+  function scheduleRestNotificationFromStore(fallbackSec = 90) {
+    const session = useMonarchStore.getState().activeSession;
+    if (!session || session.pausedAtMs || !session.lastSetAtMs) {
+      cancelNativeRestNotification();
+      return;
+    }
+    const target = Math.max(15, session.activeRestTargetSec ?? fallbackSec);
+    const elapsed = Math.max(0, Math.floor((nowEpochMs() - session.lastSetAtMs) / 1000));
+    const remaining = target - elapsed;
+    if (remaining <= 0) {
+      cancelNativeRestNotification();
+      return;
+    }
+    const nextLabel = computeUpNextLabel(
+      session.completedSets ?? {},
+      session.bonusExercises ?? []
+    );
+    scheduleNativeRestNotification(
+      remaining,
+      "READY TO STRIKE",
+      nextLabel || "Next set ready"
+    );
+  }
+
+  function handleClearRestTimer() {
+    clearActiveRestTimer();
+    cancelNativeRestNotification();
+  }
+
+  const upNextLabel = computeUpNextLabel(completedSets, bonusExercises);
 
   const completedWarmupDrills = activeSession?.completedWarmupDrillIds ?? [];
   const completedWarmupSetKeys = activeSession?.completedWarmupSetKeys ?? [];
@@ -493,6 +548,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     });
     if (turnedOn) {
       setNowMs(nowEpochMs());
+      scheduleRestNotificationFromStore(restSec);
       if (opts?.isLivePr) {
         playPrCrit();
         spawnFloat({ text: "CRIT · PR!", tone: "gold", x: opts.x, y: opts.y });
@@ -681,6 +737,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
     }
 
     setZeroFinishPrompt(false);
+    cancelNativeRestNotification();
     onClose();
     showGateCleared({
       workoutId: res.workoutId,
@@ -724,6 +781,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
       variant: "success",
     });
     setZeroFinishPrompt(false);
+    cancelNativeRestNotification();
     onClose();
   }
 
@@ -773,7 +831,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
               <span>{formatRestDuration(elapsedRestSec)}</span>
               <span className="text-[11px] font-sans hidden sm:inline">{restPhase.label}</span>
               <button
-                onClick={clearActiveRestTimer}
+                onClick={handleClearRestTimer}
                 className="ml-0.5 opacity-70 hover:opacity-100"
                 aria-label="Clear rest timer"
               >
@@ -786,6 +844,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
               onClick={() => {
                 discardActiveSession();
                 syncActiveSession({ reset: true, split, arena, gateRank: normRank });
+                cancelNativeRestNotification();
                 setZeroFinishPrompt(false);
               }}
               className="h-9 px-2.5 rounded-full bg-[var(--surface-2)] text-xs font-medium text-[var(--text-secondary)] inline-flex items-center gap-1"
@@ -815,6 +874,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                 onClick={() => {
                   setNowMs(nowEpochMs());
                   toggleActiveSessionPause();
+                  scheduleRestNotificationFromStore();
                 }}
                 className="h-6 px-2 rounded-md bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[var(--text-primary)] font-semibold inline-flex items-center gap-1"
                 aria-label={clock.isPaused ? "Resume workout clock" : "Pause workout clock"}
@@ -928,6 +988,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                   onClick={() => {
                     setNowMs(nowEpochMs());
                     startActiveRestTimer(sec);
+                    scheduleRestNotificationFromStore(sec);
                   }}
                   className={`h-7 px-2 rounded-lg font-mono text-[11px] border transition-colors ${
                     elapsedRestSec !== null && targetSec === sec
@@ -945,6 +1006,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                 onClick={() => {
                   setNowMs(nowEpochMs());
                   startActiveRestTimer(targetSec);
+                  scheduleRestNotificationFromStore(targetSec);
                 }}
                 className="h-7 px-2.5 rounded-lg bg-[#3b6cf6]/15 border border-[#3b6cf6]/40 text-[#93c5fd] text-[11px] font-medium inline-flex items-center gap-1"
               >
@@ -955,6 +1017,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                 onClick={() => {
                   setNowMs(nowEpochMs());
                   extendActiveRestTimer(-15);
+                  scheduleRestNotificationFromStore();
                 }}
                 className="h-7 px-1.5 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-mono text-[11px]"
               >
@@ -964,6 +1027,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                 onClick={() => {
                   setNowMs(nowEpochMs());
                   extendActiveRestTimer(30);
+                  scheduleRestNotificationFromStore();
                 }}
                 className="h-7 px-1.5 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-mono text-[11px] inline-flex items-center gap-0.5"
               >
@@ -973,7 +1037,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                 <button
                   onClick={() => {
                     setNowMs(nowEpochMs());
-                    clearActiveRestTimer();
+                    handleClearRestTimer();
                   }}
                   className="h-7 px-2 rounded-lg bg-[#22c55e]/15 border border-[#22c55e]/35 text-[#4ade80] text-[11px] font-medium"
                 >
@@ -1010,9 +1074,10 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                 Resume {formatSplitHeading(activeSession.split)}
               </button>
               <button
-                onClick={() =>
-                  syncActiveSession({ reset: true, split, arena, gateRank: normRank })
-                }
+                onClick={() => {
+                  syncActiveSession({ reset: true, split, arena, gateRank: normRank });
+                  cancelNativeRestNotification();
+                }}
                 className="h-8 px-3 rounded-lg bg-[var(--surface-2)] text-[var(--text-primary)] text-xs font-medium"
               >
                 Start fresh {formatSplitHeading(split)}
@@ -1389,7 +1454,10 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                             onClick={() => {
                               setNowMs(nowEpochMs());
                               const { turnedOn } = toggleWarmupSet(ex.id, ws.id, ws.restSec);
-                              if (turnedOn) playSystemPing();
+                              if (turnedOn) {
+                                scheduleRestNotificationFromStore(ws.restSec);
+                                playSystemPing();
+                              }
                             }}
                             className={`h-8 px-2.5 rounded-lg border font-mono text-[11px] inline-flex items-center gap-1 transition-colors ${
                               wuDone
@@ -1822,6 +1890,7 @@ export function CombatSheet({ open, onClose }: CombatSheetProps) {
                             });
                             if (turnedOn) {
                               setNowMs(nowEpochMs());
+                              scheduleRestNotificationFromStore(90);
                               playSetLock();
                               spawnFloat({
                                 text: `SET ${setIdx + 1} ✓`,

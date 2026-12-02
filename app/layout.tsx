@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistration";
+import { NativeRuntimeBridge } from "@/components/NativeRuntimeBridge";
 import { BottomNav } from "@/components/BottomNav";
 import { SystemFxOverlay } from "@/components/ui/system-fx";
 import { SystemToastContainer } from "@/components/ui/system-toast";
@@ -81,6 +82,7 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col bg-background text-foreground">
         <ServiceWorkerRegistration />
+        <NativeRuntimeBridge />
         <SystemFxOverlay />
         <SystemToastContainer />
         <main className="flex-1 pb-20">{children}</main>

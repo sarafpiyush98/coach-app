@@ -371,12 +371,11 @@ export default function CommandDeckPage() {
     spawnFloat,
   ]);
 
-  // Fresh-APK cloud snapshot auto-restore once per browser session when local store is empty
+  // Fresh-APK cloud snapshot auto-restore when local store has no completed workouts/lifts yet
   useEffect(() => {
     if (!hasHydrated || !webhookUrl.trim() || typeof window === "undefined") return;
     try {
       if (window.sessionStorage.getItem("monarch-auto-restore-checked")) return;
-      window.sessionStorage.setItem("monarch-auto-restore-checked", "1");
     } catch {
       // ignore sessionStorage errors
     }
@@ -385,10 +384,16 @@ export default function CommandDeckPage() {
       (sum, d) => sum + (d?.workouts?.length ?? 0),
       0
     );
-    if (snap.legacyXp === 0 && snap.earnedXp <= 60 && totalWorkouts === 0) {
+    const loggedExercises = Object.keys(snap.exerciseLogs ?? {}).length;
+    if (totalWorkouts === 0 && loggedExercises <= 1) {
       snap
         .restoreSnapshotFromLedger()
         .then((res) => {
+          try {
+            window.sessionStorage.setItem("monarch-auto-restore-checked", "1");
+          } catch {
+            // ignore sessionStorage errors
+          }
           if (res.ok) {
             addToast({
               title: "CLOUD BACKUP RESTORED",
@@ -398,6 +403,12 @@ export default function CommandDeckPage() {
           }
         })
         .catch(() => {});
+    } else {
+      try {
+        window.sessionStorage.setItem("monarch-auto-restore-checked", "1");
+      } catch {
+        // ignore sessionStorage errors
+      }
     }
   }, [hasHydrated, webhookUrl, addToast]);
 
@@ -663,7 +674,7 @@ export default function CommandDeckPage() {
           addToast({
             title: "APK INSTALL REQUIRED",
             message:
-              "OTA updated the UI, but Health Connect needs Monarch-v3.6.1.apk installed once.",
+              "OTA updated the UI, but Health Connect needs Monarch-v3.6.2.apk installed once.",
             variant: "warning",
             duration: 3600,
           });

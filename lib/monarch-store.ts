@@ -315,6 +315,8 @@ export const DEFAULT_LEDGER_SHEET_ID =
   process.env.NEXT_PUBLIC_MONARCH_SHEET_ID ?? "";
 export const DEFAULT_WEBHOOK_URL =
   process.env.NEXT_PUBLIC_MONARCH_WEBHOOK_URL ?? "";
+export const DEFAULT_SYNC_TOKEN =
+  process.env.NEXT_PUBLIC_MONARCH_SYNC_TOKEN ?? "";
 
 function enqueuePending(existing: string[], dateKey: string): string[] {
   return existing.includes(dateKey) ? existing : [...existing, dateKey];
@@ -393,7 +395,7 @@ const INITIAL_PERSISTED_STATE: MonarchPersistedState = {
   coachBanner: "",
   dismissedBannerText: "",
   ledgerSheetId: DEFAULT_LEDGER_SHEET_ID,
-  syncToken: "",
+  syncToken: DEFAULT_SYNC_TOKEN,
   lastSyncedAt: null,
   lastHcSyncAt: null,
   lastHcSyncSummary: null,
@@ -3539,8 +3541,8 @@ export const useMonarchStore = create<MonarchStore>()(
       },
 
       restoreSnapshotFromLedger: async () => {
-        const state = get();
-        const url = state.webhookUrl.trim();
+        const localBefore = get();
+        const url = localBefore.webhookUrl.trim();
         if (!url) {
           return { ok: false, message: "Configure Apps Script Web App URL first." };
         }
@@ -3550,7 +3552,7 @@ export const useMonarchStore = create<MonarchStore>()(
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             body: JSON.stringify({
               action: "restore_snapshot",
-              token: state.syncToken?.trim() || undefined,
+              token: localBefore.syncToken?.trim() || undefined,
             }),
             redirect: "follow",
           });
@@ -3568,6 +3570,136 @@ export const useMonarchStore = create<MonarchStore>()(
           if (!imported.ok) {
             return { ok: false, message: imported.error || "Invalid cloud snapshot." };
           }
+
+          // Merge any fresher local entries on or after todayKey (e.g. Health Connect steps or logs captured before restore completed)
+          const todayKey = getTodayKey();
+          const restoredState = get();
+          const mergedDays: Record<string, DayRecord> = { ...restoredState.days };
+          let mergedFreshLocal = false;
+
+          for (const [dt, localDay] of Object.entries(localBefore.days ?? {})) {
+            if (!localDay || dt < todayKey || dt < EPOCH_START_DATE) continue;
+            const restoredDay = mergedDays[dt] ?? createEmptyDay(dt);
+
+            const mergeById = <T extends { id: string }>(base: T[], extra: T[]): T[] => {
+              const seen = new Set(base.map((x) => x.id));
+              const out = [...base];
+              for (const item of extra) {
+                if (item && item.id && !seen.has(item.id)) {
+                  seen.add(item.id);
+                  out.push(item);
+                }
+              }
+              return out;
+            };
+
+            const foods = mergeById(restoredDay.foods ?? [], localDay.foods ?? []);
+            const workouts = mergeById(restoredDay.workouts ?? [], localDay.workouts ?? []);
+            const movements = mergeById(
+              restoredDay.movements ?? [],
+              localDay.movements ?? []
+            );
+            const readingLogs = mergeById(
+              restoredDay.readingLogs ?? [],
+              localDay.readingLogs ?? []
+            );
+            const nextSteps = Math.max(
+              restoredDay.samsungSteps ?? 0,
+              localDay.samsungSteps ?? 0
+            );
+            const nextWeight =
+              restoredDay.scaleWeightKg ??
+              (typeof localDay.scaleWeightKg === "number" && localDay.scaleWeightKg >= 40
+                ? localDay.scaleWeightKg
+                : null);
+            const nextBf = restoredDay.bodyFatPct ?? localDay.bodyFatPct ?? null;
+            const nextSleep = restoredDay.sleepHours ?? localDay.sleepHours ?? null;
+            const nextSwim = Math.max(
+              restoredDay.swimSportMin ?? 0,
+              localDay.swimSportMin ?? 0
+            );
+            const nextFlex = Math.max(
+              restoredDay.activeFlexKcal ?? 0,
+              localDay.activeFlexKcal ?? 0
+            );
+
+            const hadDiff =
+              foods.length !== (restoredDay.foods ?? []).length ||
+              workouts.length !== (restoredDay.workouts ?? []).length ||
+              movements.length !== (restoredDay.movements ?? []).length ||
+              readingLogs.length !== (restoredDay.readingLogs ?? []).length ||
+              nextSteps !== (restoredDay.samsungSteps ?? 0) ||
+              nextWeight !== restoredDay.scaleWeightKg ||
+              nextBf !== restoredDay.bodyFatPct ||
+              nextSleep !== (restoredDay.sleepHours ?? null) ||
+              nextSwim !== (restoredDay.swimSportMin ?? 0) ||
+              (localDay.survivalFloorCleared && !restoredDay.survivalFloorCleared) ||
+              (localDay.dinnerSkipped && !restoredDay.dinnerSkipped) ||
+              (localDay.waterDone && !restoredDay.waterDone) ||
+              (localDay.electrolytesDone && !restoredDay.electrolytesDone) ||
+              (localDay.creatineDone && !restoredDay.creatineDone);
+
+            if (hadDiff) {
+              mergedFreshLocal = true;
+              mergedDays[dt] = {
+                ...restoredDay,
+                samsungSteps: nextSteps,
+                hcStepsLive: Boolean(restoredDay.hcStepsLive || localDay.hcStepsLive),
+                steps10kAwarded: Boolean(
+                  restoredDay.steps10kAwarded ||
+                    localDay.steps10kAwarded ||
+                    nextSteps >= 10000
+                ),
+                steps15kAwarded: Boolean(
+                  restoredDay.steps15kAwarded ||
+                    localDay.steps15kAwarded ||
+                    nextSteps >= 15000
+                ),
+                scaleWeightKg: nextWeight,
+                bodyFatPct: nextBf,
+                sleepHours: nextSleep,
+                swimSportMin: nextSwim,
+                activeFlexKcal: nextFlex,
+                foods,
+                workouts,
+                movements,
+                readingLogs,
+                readingFloorXpAwarded: Boolean(
+                  restoredDay.readingFloorXpAwarded || localDay.readingFloorXpAwarded
+                ),
+                survivalFloorCleared: Boolean(
+                  restoredDay.survivalFloorCleared || localDay.survivalFloorCleared
+                ),
+                dinnerSkipped: Boolean(restoredDay.dinnerSkipped || localDay.dinnerSkipped),
+                waterDone: Boolean(restoredDay.waterDone || localDay.waterDone),
+                electrolytesDone: Boolean(
+                  restoredDay.electrolytesDone || localDay.electrolytesDone
+                ),
+                creatineDone: Boolean(restoredDay.creatineDone || localDay.creatineDone),
+                waterLiters: Math.max(
+                  restoredDay.waterLiters ?? 0,
+                  localDay.waterLiters ?? 0
+                ),
+              };
+            }
+          }
+
+          if (mergedFreshLocal || (localBefore.lastHcSyncAt && !restoredState.lastHcSyncAt)) {
+            const reconciled = reconcileWeightAndRecords({
+              ...restoredState,
+              days: mergedDays,
+            });
+            const minXp = computeMinimumEarnedXpFromDays(mergedDays);
+            set({
+              days: mergedDays,
+              ...reconciled,
+              earnedXp: Math.max(restoredState.earnedXp, minXp),
+              lastHcSyncAt: restoredState.lastHcSyncAt ?? localBefore.lastHcSyncAt,
+              lastHcSyncSummary:
+                restoredState.lastHcSyncSummary ?? localBefore.lastHcSyncSummary,
+            });
+          }
+
           return {
             ok: true,
             message: `Restored full state from ${json.backedUpAt?.slice(0, 16) || "MONARCH_LEDGER"}.`,
@@ -3658,9 +3790,29 @@ export const useMonarchStore = create<MonarchStore>()(
           if (!parsed || typeof parsed !== "object" || !parsed.days) {
             return { ok: false, error: "Invalid Monarch JSON payload." };
           }
+          const filteredDays: Record<string, DayRecord> = {};
+          for (const [dt, rec] of Object.entries(parsed.days ?? {})) {
+            if (dt >= EPOCH_START_DATE && rec) {
+              filteredDays[dt] = rec;
+            }
+          }
+          const currentStore = get();
           const combined: MonarchPersistedState = {
             ...INITIAL_PERSISTED_STATE,
             ...parsed,
+            days: filteredDays,
+            webhookUrl:
+              parsed.webhookUrl?.trim() ||
+              currentStore.webhookUrl?.trim() ||
+              DEFAULT_WEBHOOK_URL.trim(),
+            ledgerSheetId:
+              parsed.ledgerSheetId?.trim() ||
+              currentStore.ledgerSheetId?.trim() ||
+              DEFAULT_LEDGER_SHEET_ID.trim(),
+            syncToken:
+              parsed.syncToken?.trim() ||
+              currentStore.syncToken?.trim() ||
+              DEFAULT_SYNC_TOKEN.trim(),
             split: normalizeSplitId(parsed.split as unknown as string),
             gateRank: normalizeGateRankId(parsed.gateRank as unknown as string),
             mesocycleBlock: parsed.mesocycleBlock === "block_2" ? "block_2" : "block_1",
@@ -3763,12 +3915,15 @@ export const useMonarchStore = create<MonarchStore>()(
       onRehydrateStorage: () => (state) => {
         if (state) {
           state.applyMigrationsIfNeeded();
-          // Never wipe an existing user-configured webhookUrl or sheetId
+          // Never wipe an existing user-configured webhookUrl, sheetId, or syncToken
           if (!state.webhookUrl?.trim() && DEFAULT_WEBHOOK_URL.trim()) {
             state.setWebhookUrl(DEFAULT_WEBHOOK_URL.trim());
           }
           if (!state.ledgerSheetId?.trim() && DEFAULT_LEDGER_SHEET_ID.trim()) {
             state.setLedgerSheetId(DEFAULT_LEDGER_SHEET_ID.trim());
+          }
+          if (!state.syncToken?.trim() && DEFAULT_SYNC_TOKEN.trim()) {
+            state.setSyncToken(DEFAULT_SYNC_TOKEN.trim());
           }
           // Only upgrade default weekly meal plan if user has NOT customized it
           if (

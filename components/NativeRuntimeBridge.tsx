@@ -182,9 +182,21 @@ export function NativeRuntimeBridge() {
       if (now - lastAutoBackupAttemptMs < CLOUD_AUTO_BACKUP_COOLDOWN_MS) return;
       const state = useMonarchStore.getState();
       if (!state.webhookUrl.trim()) return;
-      const hasUserData =
-        state.earnedXp > 0 || Object.keys(state.days ?? {}).length > 0;
-      if (!hasUserData) return;
+      const dayList = Object.values(state.days ?? {});
+      const totalWorkouts = dayList.reduce(
+        (sum, d) => sum + (d?.workouts?.length ?? 0),
+        0
+      );
+      const daysWithRealLogs = dayList.filter(
+        (d) =>
+          (d?.workouts?.length ?? 0) > 0 ||
+          (d?.foods?.length ?? 0) > 0 ||
+          (d?.movements?.length ?? 0) > 0 ||
+          (typeof d?.scaleWeightKg === "number" && d.scaleWeightKg >= 40)
+      ).length;
+      if (totalWorkouts === 0 && daysWithRealLogs < 2) {
+        return;
+      }
       const lastBackupMs = state.lastCloudBackupAt
         ? Date.parse(state.lastCloudBackupAt)
         : 0;

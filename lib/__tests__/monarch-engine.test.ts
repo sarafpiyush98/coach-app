@@ -2459,4 +2459,180 @@ describe("Monarch v3.5 Store Integrity, Streaks, Stat Math & Combat Regressions 
       bodyFatPct: baseState.bodyFatPct,
     });
   });
+
+  it("restores State_Backup history cleanly, strips pre-Nov30 dummy weight rows, and preserves today Health Connect logs", async () => {
+    const baseState = useMonarchStore.getState();
+    const todayKey = getTodayKey();
+
+    // Local store on a fresh APK already synced today's Health Connect steps + lunch before cloud restore finishes
+    useMonarchStore.setState({
+      webhookUrl: "https://example.invalid/exec",
+      ledgerSheetId: "sheet-123",
+      syncToken: "test-secret-token",
+      earnedXp: 30,
+      lastHcSyncAt: `${todayKey}T09:00:00Z`,
+      days: {
+        [todayKey]: {
+          ...createEmptyDay(todayKey),
+          samsungSteps: 4321,
+          hcStepsLive: true,
+          foods: [
+            {
+              id: "fd_today_fresh",
+              timeIso: `${todayKey}T13:15:00+05:30`,
+              label: "Hebe's Dbl-Chicken Bowl",
+              spot: "Hebe's Cafe, HSR Sec 3",
+              kcal: 520,
+              proteinG: 50,
+              multiplier: 1,
+              slot: "lunch",
+            },
+          ],
+        },
+      },
+      exerciseLogs: {},
+    });
+
+    const cloudBackupSnapshot = {
+      epochResetVersion: baseState.epochResetVersion,
+      backfilledDec1BbqNation: true,
+      backfilledDec2Badminton: true,
+      earnedXp: 698,
+      weightEma: 109.6, // inflated/deflated earlier by legacy 75.4/75.5 dummy rows
+      rawWeight: 113.3,
+      benchBest: { weightKg: 60, reps: 8, e1rm: 76, updatedAt: "2026-11-30" },
+      totalPrs: 4,
+      books: [
+        {
+          id: "bk_1d0ffbb1",
+          title: "Great Expectations",
+          author: "Charles Dickens",
+          currentPage: 70,
+          totalPages: 443,
+          status: "reading",
+          startedAtIso: "2026-11-30T16:39:19.462Z",
+        },
+      ],
+      exerciseLogs: {
+        cg_bench_heavy: {
+          exerciseId: "cg_bench_heavy",
+          lastWeightKg: 60,
+          lastReps: 8,
+          bestWeightKg: 60,
+          bestReps: 8,
+          bestE1rm: 76,
+          lastDate: "2026-11-30",
+          sessionsCount: 1,
+        },
+        cg_leg_press: {
+          exerciseId: "cg_leg_press",
+          lastWeightKg: 100,
+          lastReps: 15,
+          bestWeightKg: 100,
+          bestReps: 15,
+          bestE1rm: 150,
+          lastDate: "2026-12-02",
+          sessionsCount: 1,
+        },
+      },
+      days: {
+        "2026-11-25": { ...createEmptyDay("2026-11-25"), scaleWeightKg: 75.4 },
+        "2026-11-26": { ...createEmptyDay("2026-11-26"), scaleWeightKg: 75.5 },
+        "2026-11-30": {
+          ...createEmptyDay("2026-11-30"),
+          scaleWeightKg: 114.8,
+          bodyFatPct: 35.3,
+          samsungSteps: 18193,
+          workouts: [
+            {
+              id: "wo_94290b99",
+              timeIso: "2026-11-30T15:34:48.135Z",
+              split: "upper_a",
+              arena: "cg_gym",
+              gateRank: "regular",
+              setsCompleted: 21,
+              benchWeightKg: 60,
+              benchReps: 8,
+              e1rm: 76,
+              verticalGainM: 45,
+              xpAwarded: 175,
+            },
+          ],
+        },
+        "2026-12-01": {
+          ...createEmptyDay("2026-12-01"),
+          scaleWeightKg: 113.3,
+          bodyFatPct: 34.9,
+          samsungSteps: 8821,
+        },
+        "2026-12-02": {
+          ...createEmptyDay("2026-12-02"),
+          samsungSteps: 2338,
+          workouts: [
+            {
+              id: "wo_937884ab",
+              timeIso: "2026-12-02T15:06:39.616Z",
+              split: "lower_a",
+              arena: "cg_gym",
+              gateRank: "regular",
+              setsCompleted: 18,
+              verticalGainM: 45,
+              xpAwarded: 120,
+              durationMin: 115,
+            },
+          ],
+        },
+      },
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        backedUpAt: "2026-12-03T02:02:39+05:30",
+        snapshotJson: JSON.stringify(cloudBackupSnapshot),
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const res = await useMonarchStore.getState().restoreSnapshotFromLedger();
+      expect(res.ok).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const sentBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? "{}"));
+      expect(sentBody.action).toBe("restore_snapshot");
+      expect(sentBody.token).toBe("test-secret-token");
+
+      const after = useMonarchStore.getState();
+      // Pre-Nov 30 dummy weight rows were stripped, so weightEma stays realistic (> 113 kg, not 109.6 kg)
+      expect(after.days["2026-11-25"]).toBeUndefined();
+      expect(after.days["2026-11-26"]).toBeUndefined();
+      expect(after.weightEma).toBeGreaterThan(113);
+      expect(after.rawWeight).toBe(113.3);
+      expect(after.days["2026-11-30"].workouts).toHaveLength(1);
+      expect(after.days["2026-12-02"].workouts).toHaveLength(1);
+      expect(after.exerciseLogs["cg_bench_heavy"].bestWeightKg).toBe(60);
+      expect(after.exerciseLogs["cg_leg_press"].bestWeightKg).toBe(100);
+      expect(after.books[0].title).toBe("Great Expectations");
+      // Today's local Health Connect steps & meal captured before restore are preserved
+      expect(after.days[todayKey].samsungSteps).toBe(4321);
+      expect(after.days[todayKey].foods.some((f) => f.id === "fd_today_fresh")).toBe(true);
+      expect(after.lastHcSyncAt).toBe(`${todayKey}T09:00:00Z`);
+    } finally {
+      vi.unstubAllGlobals();
+      useMonarchStore.setState({
+        days: baseState.days,
+        earnedXp: baseState.earnedXp,
+        rawWeight: baseState.rawWeight,
+        weightEma: baseState.weightEma,
+        bodyFatPct: baseState.bodyFatPct,
+        exerciseLogs: baseState.exerciseLogs,
+        books: baseState.books,
+        webhookUrl: baseState.webhookUrl,
+        ledgerSheetId: baseState.ledgerSheetId,
+        syncToken: baseState.syncToken,
+        lastHcSyncAt: baseState.lastHcSyncAt,
+      });
+    }
+  });
 });

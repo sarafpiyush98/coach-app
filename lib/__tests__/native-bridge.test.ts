@@ -47,8 +47,8 @@ describe("native-bridge", () => {
     expect(parseNativeAppInfo("")).toBeNull();
     expect(parseNativeAppInfo("{bad-json")).toBeNull();
     expect(parseNativeAppInfo("{}")).toEqual({
-      versionName: "3.6.2",
-      versionCode: 30602,
+      versionName: "3.6.3",
+      versionCode: 30603,
       activeOtaVersion: null,
       pendingOtaVersion: null,
     });

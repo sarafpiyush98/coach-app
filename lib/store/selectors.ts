@@ -978,9 +978,18 @@ export function computeMonarchStatBreakdown(
   );
   const prsAndBench =
     (state.totalPrs ?? 0) * 3 + Math.max(0, Math.floor((benchHeavyE1rm - 75) / 2.5));
+  const trackedLiftsCount = Object.values(state.exerciseLogs ?? {}).filter(
+    (log) =>
+      log &&
+      typeof log.lastDate === "string" &&
+      log.lastDate >= EPOCH_START_DATE &&
+      (log.sessionsCount ?? 0) >= 1
+  ).length;
+  const trackedLiftBonus = Math.floor(trackedLiftsCount / 2);
 
   const strBreakdown = buildStatBreakdownEntry([
     { label: "Lifts", value: totalWorkouts * 1 },
+    { label: "Tracked Lifts", value: trackedLiftBonus },
     { label: "Tonnage", value: Math.floor(totalTonnageKg / 10000) },
     { label: "PRs & Bench", value: prsAndBench },
     { label: "Allocated", value: alloc.STR },
@@ -1043,10 +1052,14 @@ export function computeMonarchStatBreakdown(
   ]);
 
   // INT
-  const totalPagesRead = allDays.reduce(
+  const dailyLoggedPages = allDays.reduce(
     (s, d) => s + getDailyReadingPages(d),
     0
   );
+  const activeBookPages = (state.books ?? [])
+    .filter((b) => b.status !== "finished")
+    .reduce((s, b) => s + Math.max(0, b.currentPage || 0), 0);
+  const totalPagesRead = dailyLoggedPages > 0 ? dailyLoggedPages : activeBookPages;
   const finishedBooksCount = (state.books ?? []).filter(
     (b) => b.status === "finished"
   ).length;

@@ -15,9 +15,11 @@ import {
   applyDec1BbqBackfill,
   applyDec2BadmintonBackfill,
   applyNov30CleanStart,
+  applyNov30Dec2HistoryBackfill,
   applyShadowStateReset,
   computeDailyQuestStatus,
   computeDungeonRaidState,
+  computeIronTrials,
   computeMinimumEarnedXpFromDays,
   computeMonarchStatBreakdown,
   computeMonarchStats,
@@ -208,6 +210,9 @@ describe("Exercise Science & 100 kg Bench Isolation", () => {
   });
 
   it("tracks curated U+L A credit as 2 core days and guards Bench PRs to <= 10 reps", () => {
+    useMonarchStore.setState({
+      benchBest: { weightKg: 50, reps: 15, e1rm: 75, updatedAt: EPOCH_START_DATE },
+    });
     const store = useMonarchStore.getState();
     // Completing Day 5 volume 55 x 12 should NOT overwrite heavy benchBest (50x15 = 75)
     store.completeGateWorkout({
@@ -2632,7 +2637,76 @@ describe("Monarch v3.5 Store Integrity, Streaks, Stat Math & Combat Regressions 
         ledgerSheetId: baseState.ledgerSheetId,
         syncToken: baseState.syncToken,
         lastHcSyncAt: baseState.lastHcSyncAt,
+        totalPrs: baseState.totalPrs,
+        benchBest: baseState.benchBest,
+        backfilledNov30Dec2History: baseState.backfilledNov30Dec2History,
       });
     }
+  });
+
+  it("backfills Nov 30 - Dec 2 progression idempotently and unlocks non-zero 5-stat radar + Iron Trials", () => {
+    const base = useMonarchStore.getState();
+    const emptyPersisted = {
+      ...base,
+      backfilledDec1BbqNation: false,
+      backfilledDec2Badminton: false,
+      backfilledNov30Dec2History: false,
+      earnedXp: 0,
+      legacyXp: 0,
+      legacyWorkouts: 0,
+      totalPrs: 0,
+      weightEma: EPOCH_BASELINE_KG,
+      rawWeight: EPOCH_BASELINE_KG,
+      bestWeightEma: EPOCH_BASELINE_KG,
+      bodyFatPct: null,
+      benchBest: { weightKg: 50, reps: 15, e1rm: 75, updatedAt: EPOCH_START_DATE },
+      exerciseLogs: {},
+      books: [],
+      savedFoods: [],
+      statAllocations: {},
+      days: {},
+    };
+
+    const dec3Date = new Date(2026, 11, 3, 9, 45, 0);
+    const once = applyNov30Dec2HistoryBackfill(
+      applyDec2BadmintonBackfill(
+        applyDec1BbqBackfill(emptyPersisted),
+        dec3Date
+      )
+    );
+
+    expect(once.backfilledNov30Dec2History).toBe(true);
+    expect(once.days["2026-11-30"]?.scaleWeightKg).toBe(114.8);
+    expect(once.days["2026-11-30"]?.samsungSteps).toBe(18193);
+    expect(once.days["2026-11-30"]?.workouts).toHaveLength(1);
+    expect(once.days["2026-12-01"]?.scaleWeightKg).toBe(113.3);
+    expect(once.days["2026-12-01"]?.foods.length).toBeGreaterThanOrEqual(5);
+    expect(once.days["2026-12-02"]?.workouts).toHaveLength(1);
+    expect(once.days["2026-12-02"]?.movements).toHaveLength(1);
+    expect(Object.keys(once.exerciseLogs)).toHaveLength(12);
+    expect(once.benchBest.e1rm).toBe(76);
+    expect(once.totalPrs).toBeGreaterThanOrEqual(4);
+    expect(once.bodyFatPct).toBe(34.9);
+    expect(once.rawWeight).toBe(113.3);
+    expect(once.weightEma).toBeGreaterThan(114);
+    expect(once.weightEma).toBeLessThan(114.8);
+    expect(once.books.some((b) => b.title === "Great Expectations" && b.currentPage === 70)).toBe(true);
+
+    const breakdown = computeMonarchStatBreakdown(once);
+    expect(breakdown.totals.STR).toBeGreaterThanOrEqual(20);
+    expect(breakdown.totals.AGI).toBeGreaterThanOrEqual(3);
+    expect(breakdown.totals.VIT).toBeGreaterThanOrEqual(3);
+    expect(breakdown.totals.INT).toBeGreaterThanOrEqual(4);
+    expect(breakdown.totals.DSC).toBeGreaterThanOrEqual(4);
+
+    const trials = computeIronTrials(once);
+    expect(trials.every((t) => t.currentKg > 0)).toBe(true);
+
+    // Running backfill a second time must be 100% idempotent
+    const twice = applyNov30Dec2HistoryBackfill(once);
+    expect(twice.earnedXp).toBe(once.earnedXp);
+    expect(twice.days["2026-11-30"]?.workouts).toHaveLength(1);
+    expect(twice.days["2026-12-02"]?.workouts).toHaveLength(1);
+    expect(twice.days["2026-11-30"]?.foods).toHaveLength(once.days["2026-11-30"]?.foods.length);
   });
 });

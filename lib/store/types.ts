@@ -241,6 +241,7 @@ export interface MonarchPersistedState {
   epochResetVersion?: string;
   backfilledDec1BbqNation?: boolean;
   backfilledDec2Badminton?: boolean;
+  backfilledNov30Dec2History?: boolean;
   shadowStateResetV1?: boolean;
   context: ContextId;
   split: SplitId;

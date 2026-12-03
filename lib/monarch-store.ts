@@ -370,6 +370,7 @@ const INITIAL_PERSISTED_STATE: MonarchPersistedState = {
   epochResetVersion: EPOCH_RESET_VERSION,
   backfilledDec1BbqNation: false,
   backfilledDec2Badminton: false,
+  backfilledNov30Dec2History: false,
   shadowStateResetV1: false,
   context: "cg_home",
   split: "upper_a",
@@ -685,6 +686,444 @@ export function applyDec2BadmintonBackfill(
   };
 }
 
+export function applyNov30Dec2HistoryBackfill(
+  state: MonarchPersistedState
+): MonarchPersistedState {
+  if (state.backfilledNov30Dec2History) {
+    return state;
+  }
+
+  const updatedDays: Record<string, DayRecord> = { ...(state.days ?? {}) };
+
+  const mergeMissingFoods = (
+    existingFoods: FoodLogEntry[],
+    candidates: FoodLogEntry[]
+  ): FoodLogEntry[] => {
+    const out = [...existingFoods];
+    for (const item of candidates) {
+      const hasMatch = out.some(
+        (f) =>
+          f.id === item.id ||
+          f.label.trim().toLowerCase() === item.label.trim().toLowerCase()
+      );
+      if (!hasMatch) {
+        out.push(item);
+      }
+    }
+    return out;
+  };
+
+  // --- 2026-11-30: Upper A + 114.8kg + 35.3% BF + 18,193 steps + OMAD + Great Expectations p.70 ---
+  const nov30Base = updatedDays["2026-11-30"] ?? createEmptyDay("2026-11-30");
+  const nov30Foods = mergeMissingFoods(nov30Base.foods ?? [], [
+    {
+      id: "fd_nov30_salsa",
+      timeIso: "2026-11-30T13:30:00+05:30",
+      label: "Hebe's Salsa Egg (Solo)",
+      spot: "Hebe's Cafe, HSR Sec 3",
+      kcal: 380,
+      proteinG: 19,
+      multiplier: 1,
+      slot: "lunch",
+    },
+    {
+      id: "fd_nov30_mega",
+      timeIso: "2026-11-30T13:40:00+05:30",
+      label: "Mega Sandwitch",
+      spot: "Hebe's",
+      kcal: 1000,
+      proteinG: 60,
+      multiplier: 1,
+      slot: "lunch",
+    },
+    {
+      id: "fd_nov30_shake",
+      timeIso: "2026-11-30T14:00:00+05:30",
+      label: "Banana Almond Shake",
+      spot: "Hebe's",
+      kcal: 320,
+      proteinG: 10,
+      multiplier: 1,
+      slot: "lunch",
+    },
+  ]);
+
+  let nov30Workouts = [...(nov30Base.workouts ?? [])];
+  const hasNov30UpperA = nov30Workouts.some((w) => w.split === "upper_a");
+  if (!hasNov30UpperA) {
+    nov30Workouts.push({
+      id: "wo_94290b99",
+      timeIso: "2026-11-30T15:34:48.135Z",
+      split: "upper_a",
+      arena: "cg_gym",
+      gateRank: "regular",
+      setsCompleted: 21,
+      benchWeightKg: 60,
+      benchReps: 8,
+      e1rm: 76,
+      tonnageKg: 10500,
+      xpAwarded: 175,
+    });
+  } else {
+    nov30Workouts = nov30Workouts.map((w) =>
+      w.id === "wo_94290b99" && (w.tonnageKg === undefined || w.tonnageKg === null)
+        ? { ...w, tonnageKg: 10500 }
+        : w
+    );
+  }
+
+  const anyReadingLogsExist = Object.values(updatedDays).some(
+    (d) => (d?.readingLogs?.length ?? 0) > 0
+  );
+  const nov30ReadingLogs = [...(nov30Base.readingLogs ?? [])];
+  if (!anyReadingLogsExist && !nov30ReadingLogs.some((r) => r.id === "rd_nov30_great_exp")) {
+    nov30ReadingLogs.push({
+      id: "rd_nov30_great_exp",
+      timeIso: "2026-11-30T16:39:19.462Z",
+      bookId: "bk_1d0ffbb1",
+      bookTitle: "Great Expectations",
+      fromPage: 0,
+      toPage: 70,
+      pagesDelta: 70,
+    });
+  }
+
+  const nov30Steps = Math.max(nov30Base.samsungSteps ?? 0, 18193);
+  updatedDays["2026-11-30"] = {
+    ...nov30Base,
+    scaleWeightKg: nov30Base.scaleWeightKg ?? 114.8,
+    bodyFatPct: nov30Base.bodyFatPct ?? 35.3,
+    samsungSteps: nov30Steps,
+    steps10kAwarded: Boolean(nov30Base.steps10kAwarded || nov30Steps >= 10000),
+    steps15kAwarded: Boolean(nov30Base.steps15kAwarded || nov30Steps >= 15000),
+    dinnerSkipped: true,
+    survivalFloorCleared: true,
+    readingFloorXpAwarded: Boolean(
+      nov30Base.readingFloorXpAwarded || nov30ReadingLogs.length > 0
+    ),
+    foods: nov30Foods,
+    workouts: nov30Workouts,
+    readingLogs: nov30ReadingLogs,
+  };
+
+  // --- 2026-12-01: 113.3kg + 34.9% BF + 8,821 steps + Hebe's Dbl-Chicken Bowl & Shake ---
+  const dec1Base = updatedDays["2026-12-01"] ?? createEmptyDay("2026-12-01");
+  const dec1Foods = mergeMissingFoods(dec1Base.foods ?? [], [
+    {
+      id: "fd_dec1_dbl_chicken",
+      timeIso: "2026-12-01T13:30:00+05:30",
+      label: "Hebe's Dbl-Chicken Bowl",
+      spot: "Hebe's Cafe, HSR Sec 3",
+      kcal: 520,
+      proteinG: 50,
+      multiplier: 1,
+      slot: "lunch",
+    },
+    {
+      id: "fd_dec1_shake",
+      timeIso: "2026-12-01T13:45:00+05:30",
+      label: "Banana Almond Shake",
+      spot: "Hebe's",
+      kcal: 320,
+      proteinG: 10,
+      multiplier: 1,
+      slot: "lunch",
+    },
+  ]);
+
+  updatedDays["2026-12-01"] = {
+    ...dec1Base,
+    scaleWeightKg: dec1Base.scaleWeightKg ?? 113.3,
+    bodyFatPct: dec1Base.bodyFatPct ?? 34.9,
+    samsungSteps: Math.max(dec1Base.samsungSteps ?? 0, 8821),
+    foods: dec1Foods,
+  };
+
+  // --- 2026-12-02: Lower A + 2,338 steps + OMAD + Snacks ---
+  const dec2Base = updatedDays["2026-12-02"] ?? createEmptyDay("2026-12-02");
+  const dec2Foods = mergeMissingFoods(dec2Base.foods ?? [], [
+    {
+      id: "fd_dec2_snacks",
+      timeIso: "2026-12-02T12:11:44.140Z",
+      label: "Snacks",
+      spot: "My Saved Foods",
+      kcal: 450,
+      proteinG: 3,
+      multiplier: 1,
+      slot: "lunch",
+    },
+  ]);
+
+  let dec2Workouts = [...(dec2Base.workouts ?? [])];
+  const hasDec2LowerA = dec2Workouts.some((w) => w.split === "lower_a");
+  if (!hasDec2LowerA) {
+    dec2Workouts.push({
+      id: "wo_937884ab",
+      timeIso: "2026-12-02T15:06:39.616Z",
+      split: "lower_a",
+      arena: "cg_gym",
+      gateRank: "regular",
+      setsCompleted: 18,
+      durationMin: 115,
+      totalRestSec: 5168,
+      avgRestSec: 161,
+      tonnageKg: 11500,
+      xpAwarded: 120,
+    });
+  } else {
+    dec2Workouts = dec2Workouts.map((w) =>
+      w.id === "wo_937884ab" && (w.tonnageKg === undefined || w.tonnageKg === null)
+        ? { ...w, tonnageKg: 11500 }
+        : w
+    );
+  }
+
+  updatedDays["2026-12-02"] = {
+    ...dec2Base,
+    samsungSteps: Math.max(dec2Base.samsungSteps ?? 0, 2338),
+    dinnerSkipped: true,
+    survivalFloorCleared: true,
+    foods: dec2Foods,
+    workouts: dec2Workouts,
+  };
+
+  // --- Merge all 12 verified Nov 30 & Dec 2 CG Gym lifts ---
+  const seedExerciseLogs: Record<string, ExerciseProgress> = {
+    cg_bench_heavy: {
+      exerciseId: "cg_bench_heavy",
+      lastWeightKg: 60,
+      lastReps: 8,
+      allSetsAtCap: true,
+      bestWeightKg: 60,
+      bestReps: 8,
+      bestE1rm: 76,
+      lastDate: "2026-11-30",
+      sessionsCount: 1,
+    },
+    cg_cable_row: {
+      exerciseId: "cg_cable_row",
+      lastWeightKg: 72,
+      lastReps: 15,
+      allSetsAtCap: true,
+      bestWeightKg: 72,
+      bestReps: 15,
+      bestE1rm: 108,
+      lastDate: "2026-11-30",
+      sessionsCount: 1,
+    },
+    cg_inc_db: {
+      exerciseId: "cg_inc_db",
+      lastWeightKg: 25,
+      lastReps: 8,
+      allSetsAtCap: false,
+      bestWeightKg: 25,
+      bestReps: 8,
+      bestE1rm: 31.7,
+      lastDate: "2026-11-30",
+      sessionsCount: 1,
+    },
+    cg_lat_pd_wide: {
+      exerciseId: "cg_lat_pd_wide",
+      lastWeightKg: 54,
+      lastReps: 9,
+      allSetsAtCap: false,
+      bestWeightKg: 54,
+      bestReps: 9,
+      bestE1rm: 70.2,
+      lastDate: "2026-11-30",
+      sessionsCount: 1,
+    },
+    swap_cg_lat_cable: {
+      exerciseId: "swap_cg_lat_cable",
+      lastWeightKg: 10,
+      lastReps: 12,
+      allSetsAtCap: false,
+      bestWeightKg: 10,
+      bestReps: 12,
+      bestE1rm: 14,
+      lastDate: "2026-11-30",
+      sessionsCount: 1,
+    },
+    cg_inc_curl: {
+      exerciseId: "cg_inc_curl",
+      lastWeightKg: 7.5,
+      lastReps: 10,
+      allSetsAtCap: false,
+      bestWeightKg: 7.5,
+      bestReps: 10,
+      bestE1rm: 10,
+      lastDate: "2026-11-30",
+      sessionsCount: 1,
+    },
+    cg_rope_tri: {
+      exerciseId: "cg_rope_tri",
+      lastWeightKg: 36,
+      lastReps: 10,
+      allSetsAtCap: false,
+      bestWeightKg: 36,
+      bestReps: 10,
+      bestE1rm: 48,
+      lastDate: "2026-11-30",
+      sessionsCount: 1,
+    },
+    cg_leg_ext: {
+      exerciseId: "cg_leg_ext",
+      lastWeightKg: 55,
+      lastReps: 15,
+      allSetsAtCap: true,
+      bestWeightKg: 55,
+      bestReps: 15,
+      bestE1rm: 82.5,
+      lastDate: "2026-12-02",
+      sessionsCount: 1,
+    },
+    cg_goblet_squat: {
+      exerciseId: "cg_goblet_squat",
+      lastWeightKg: 25,
+      lastReps: 15,
+      allSetsAtCap: true,
+      bestWeightKg: 25,
+      bestReps: 15,
+      bestE1rm: 37.5,
+      lastDate: "2026-12-02",
+      sessionsCount: 1,
+    },
+    cg_bb_rdl: {
+      exerciseId: "cg_bb_rdl",
+      lastWeightKg: 60,
+      lastReps: 15,
+      allSetsAtCap: false,
+      bestWeightKg: 60,
+      bestReps: 15,
+      bestE1rm: 90,
+      lastDate: "2026-12-02",
+      sessionsCount: 1,
+    },
+    cg_leg_press: {
+      exerciseId: "cg_leg_press",
+      lastWeightKg: 100,
+      lastReps: 15,
+      allSetsAtCap: true,
+      bestWeightKg: 100,
+      bestReps: 15,
+      bestE1rm: 150,
+      lastDate: "2026-12-02",
+      sessionsCount: 1,
+    },
+    cg_cable_crunch: {
+      exerciseId: "cg_cable_crunch",
+      lastWeightKg: 66,
+      lastReps: 12,
+      allSetsAtCap: false,
+      bestWeightKg: 66,
+      bestReps: 12,
+      bestE1rm: 92.4,
+      lastDate: "2026-12-02",
+      sessionsCount: 1,
+    },
+  };
+
+  const mergedExerciseLogs: Record<string, ExerciseProgress> = {
+    ...(state.exerciseLogs ?? {}),
+  };
+  for (const [exId, seedLog] of Object.entries(seedExerciseLogs)) {
+    const cur = mergedExerciseLogs[exId];
+    if (!cur || !cur.lastDate || cur.lastDate < seedLog.lastDate) {
+      mergedExerciseLogs[exId] = seedLog;
+    }
+  }
+
+  const benchBest =
+    (state.benchBest?.e1rm ?? 0) < 76
+      ? { weightKg: 60, reps: 8, e1rm: 76, updatedAt: "2026-11-30" }
+      : state.benchBest;
+  const totalPrs = Math.max(state.totalPrs ?? 0, 4);
+
+  const books: BookItem[] = [...(state.books ?? [])];
+  const hasGreatExpectations = books.some(
+    (b) =>
+      b.id === "bk_1d0ffbb1" ||
+      b.title.trim().toLowerCase() === "great expectations"
+  );
+  if (!hasGreatExpectations) {
+    books.push({
+      id: "bk_1d0ffbb1",
+      title: "Great Expectations",
+      author: "Charles Dickens",
+      currentPage: 70,
+      totalPages: 443,
+      status: "reading",
+      startedAtIso: "2026-11-30T16:39:19.462Z",
+    });
+  }
+
+  const savedFoods: SavedFoodItem[] = [...(state.savedFoods ?? [])];
+  const seedSavedFoods: SavedFoodItem[] = [
+    {
+      id: "sf_27d10b9b",
+      label: "Snacks",
+      spot: "My Saved Foods",
+      kcal: 450,
+      proteinG: 3,
+      defaultSlot: "lunch",
+      createdAtIso: "2026-12-02T12:11:42.111Z",
+    },
+    {
+      id: "sf_d9dd772d",
+      label: "Banana Almond Shake",
+      spot: "Hebe's",
+      kcal: 320,
+      proteinG: 10,
+      defaultSlot: "lunch",
+      createdAtIso: "2026-11-30T12:14:43.842Z",
+    },
+    {
+      id: "sf_c2aac698",
+      label: "Mega Sandwitch",
+      spot: "Hebe's",
+      kcal: 1000,
+      proteinG: 60,
+      defaultSlot: "lunch",
+      createdAtIso: "2026-11-30T12:14:00.903Z",
+    },
+  ];
+  for (const sf of seedSavedFoods) {
+    const exists = savedFoods.some(
+      (x) =>
+        x.id === sf.id ||
+        x.label.trim().toLowerCase() === sf.label.trim().toLowerCase()
+    );
+    if (!exists) {
+      savedFoods.push(sf);
+    }
+  }
+
+  const reconciled = reconcileWeightAndRecords({
+    ...state,
+    days: updatedDays,
+  });
+  const minXp = computeMinimumEarnedXpFromDays(updatedDays);
+  const omadCount = Object.values(updatedDays).filter((d) =>
+    Boolean(d?.dinnerSkipped)
+  ).length;
+
+  return {
+    ...state,
+    ...reconciled,
+    backfilledNov30Dec2History: true,
+    bodyFatPct: state.bodyFatPct ?? 34.9,
+    benchBest,
+    totalPrs,
+    exerciseLogs: mergedExerciseLogs,
+    books,
+    activeBookId: state.activeBookId ?? "bk_1d0ffbb1",
+    savedFoods,
+    lateNightsSaved: Math.max(state.lateNightsSaved ?? 0, omadCount),
+    earnedXp: Math.max(state.earnedXp ?? 0, minXp),
+    days: updatedDays,
+  };
+}
+
 export function applyShadowStateReset(state: MonarchPersistedState): MonarchPersistedState {
   if (state.shadowStateResetV1) {
     return state;
@@ -860,7 +1299,9 @@ export const useMonarchStore = create<MonarchStore>()(
       applyMigrationsIfNeeded: () =>
         set((s) => {
           const migrated = applyShadowStateReset(
-            applyDec2BadmintonBackfill(applyDec1BbqBackfill(applyNov30CleanStart(s)))
+            applyNov30Dec2HistoryBackfill(
+              applyDec2BadmintonBackfill(applyDec1BbqBackfill(applyNov30CleanStart(s)))
+            )
           );
           const minXp = computeMinimumEarnedXpFromDays(migrated.days);
           return migrated.earnedXp < minXp
@@ -3718,6 +4159,7 @@ export const useMonarchStore = create<MonarchStore>()(
           epochResetVersion: s.epochResetVersion ?? EPOCH_RESET_VERSION,
           backfilledDec1BbqNation: Boolean(s.backfilledDec1BbqNation),
           backfilledDec2Badminton: Boolean(s.backfilledDec2Badminton),
+          backfilledNov30Dec2History: Boolean(s.backfilledNov30Dec2History),
           shadowStateResetV1: Boolean(s.shadowStateResetV1),
           context: s.context,
           split: s.split,
@@ -3890,7 +4332,9 @@ export const useMonarchStore = create<MonarchStore>()(
                 : 165,
           };
           const cleaned = applyShadowStateReset(
-            applyDec2BadmintonBackfill(applyDec1BbqBackfill(applyNov30CleanStart(combined)))
+            applyNov30Dec2HistoryBackfill(
+              applyDec2BadmintonBackfill(applyDec1BbqBackfill(applyNov30CleanStart(combined)))
+            )
           );
           const minXp = computeMinimumEarnedXpFromDays(cleaned.days);
           const safeCleaned =
@@ -3958,6 +4402,7 @@ export const useMonarchStore = create<MonarchStore>()(
         epochResetVersion: state.epochResetVersion ?? EPOCH_RESET_VERSION,
         backfilledDec1BbqNation: Boolean(state.backfilledDec1BbqNation),
         backfilledDec2Badminton: Boolean(state.backfilledDec2Badminton),
+        backfilledNov30Dec2History: Boolean(state.backfilledNov30Dec2History),
         shadowStateResetV1: Boolean(state.shadowStateResetV1),
         context: state.context,
         split: state.split,

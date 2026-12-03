@@ -674,7 +674,7 @@ export default function CommandDeckPage() {
           addToast({
             title: "APK INSTALL REQUIRED",
             message:
-              "OTA updated the UI, but Health Connect needs Monarch-v3.6.2.apk installed once.",
+              "OTA updated the UI, but Health Connect needs Monarch-v3.6.3.apk installed once.",
             variant: "warning",
             duration: 3600,
           });

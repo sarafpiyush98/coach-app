@@ -20,9 +20,11 @@ interface OtaStatusEventDetail {
 }
 
 const HC_AUTO_SYNC_COOLDOWN_MS = 5 * 60 * 1000;
+const LEDGER_AUTO_SYNC_COOLDOWN_MS = 2 * 60 * 1000;
 const CLOUD_AUTO_BACKUP_INTERVAL_MS = 30 * 60 * 1000;
 const CLOUD_AUTO_BACKUP_COOLDOWN_MS = 5 * 60 * 1000;
 let lastAutoHcSyncMs = 0;
+let lastAutoLedgerSyncMs = 0;
 let lastAutoBackupAttemptMs = 0;
 
 const emptySubscribe = () => () => {};
@@ -176,13 +178,23 @@ export function NativeRuntimeBridge() {
   useEffect(() => {
     if (!isNativeApk() || !hasHydrated) return;
 
-    const maybeAutoBackup = (minIntervalMs: number) => {
+    const maybeAutoSyncAndBackup = async (
+      backupMinIntervalMs: number,
+      forceLedgerSync = false
+    ) => {
       if (typeof navigator !== "undefined" && !navigator.onLine) return;
       const now = Date.now();
-      if (now - lastAutoBackupAttemptMs < CLOUD_AUTO_BACKUP_COOLDOWN_MS) return;
       const state = useMonarchStore.getState();
       if (!state.webhookUrl.trim()) return;
-      const dayList = Object.values(state.days ?? {});
+
+      if (forceLedgerSync || now - lastAutoLedgerSyncMs >= LEDGER_AUTO_SYNC_COOLDOWN_MS) {
+        lastAutoLedgerSyncMs = now;
+        await state.syncWithLedger().catch(() => {});
+      }
+
+      if (now - lastAutoBackupAttemptMs < CLOUD_AUTO_BACKUP_COOLDOWN_MS) return;
+      const latest = useMonarchStore.getState();
+      const dayList = Object.values(latest.days ?? {});
       const totalWorkouts = dayList.reduce(
         (sum, d) => sum + (d?.workouts?.length ?? 0),
         0
@@ -197,40 +209,42 @@ export function NativeRuntimeBridge() {
       if (totalWorkouts === 0 && daysWithRealLogs < 2) {
         return;
       }
-      const lastBackupMs = state.lastCloudBackupAt
-        ? Date.parse(state.lastCloudBackupAt)
+      const lastBackupMs = latest.lastCloudBackupAt
+        ? Date.parse(latest.lastCloudBackupAt)
         : 0;
       if (
         Number.isFinite(lastBackupMs) &&
         lastBackupMs > 0 &&
-        now - lastBackupMs < minIntervalMs
+        now - lastBackupMs < backupMinIntervalMs
       ) {
         return;
       }
       lastAutoBackupAttemptMs = now;
-      state.backupSnapshotToLedger().catch(() => {});
+      await latest.backupSnapshotToLedger().catch(() => {});
     };
 
-    const handleVisibilityHidden = () => {
-      if (document.visibilityState === "hidden") {
-        maybeAutoBackup(CLOUD_AUTO_BACKUP_COOLDOWN_MS);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void maybeAutoSyncAndBackup(CLOUD_AUTO_BACKUP_INTERVAL_MS);
+      } else if (document.visibilityState === "hidden") {
+        void maybeAutoSyncAndBackup(CLOUD_AUTO_BACKUP_COOLDOWN_MS);
       }
     };
 
     const handleOnline = () => {
-      maybeAutoBackup(CLOUD_AUTO_BACKUP_COOLDOWN_MS);
+      void maybeAutoSyncAndBackup(CLOUD_AUTO_BACKUP_COOLDOWN_MS);
     };
 
-    document.addEventListener("visibilitychange", handleVisibilityHidden);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("online", handleOnline);
 
-    const backupTimer = window.setTimeout(() => {
-      maybeAutoBackup(CLOUD_AUTO_BACKUP_INTERVAL_MS);
-    }, 8000);
+    const startupTimer = window.setTimeout(() => {
+      void maybeAutoSyncAndBackup(CLOUD_AUTO_BACKUP_INTERVAL_MS, true);
+    }, 2500);
 
     return () => {
-      window.clearTimeout(backupTimer);
-      document.removeEventListener("visibilitychange", handleVisibilityHidden);
+      window.clearTimeout(startupTimer);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("online", handleOnline);
     };
   }, [hasHydrated]);

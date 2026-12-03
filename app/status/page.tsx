@@ -428,6 +428,32 @@ export default function HunterStatusPage() {
     });
   }
 
+  async function handleSyncAndBackupNow() {
+    if (syncing || cloudBusy) return;
+    setSyncing(true);
+    setCloudBusy(true);
+    const syncRes = await store.syncWithLedger();
+    const backupRes = await store.backupSnapshotToLedger();
+    setSyncing(false);
+    setCloudBusy(false);
+    if (syncRes.ok && backupRes.ok) {
+      addToast({
+        title: "LEDGER + DRIVE SYNCED",
+        message: "Daily_Summary, logs, and full Drive snapshot updated.",
+        variant: "success",
+      });
+    } else {
+      const msg = !syncRes.ok
+        ? `Ledger: ${syncRes.message}`
+        : `Backup: ${backupRes.message}`;
+      addToast({
+        title: "SYNC & BACKUP ISSUE",
+        message: msg,
+        variant: "warning",
+      });
+    }
+  }
+
   function handleSaveTargets(targets: {
     kcalTarget: number;
     proteinTargetG: number;
@@ -1560,7 +1586,7 @@ export default function HunterStatusPage() {
                 {hcStatus.sdkStatus === "apk_update_required" ? (
                   <p className="font-mono text-[11px] text-[#fbbf24] leading-relaxed break-words">
                     OTA updated the UI, but direct Health Connect requires installing
-                    Monarch-v3.6.3.apk once (your current APK shell is v
+                    Monarch-v3.6.4.apk once (your current APK shell is v
                     {nativeInfo?.versionName ?? "3.5.x"}).
                   </p>
                 ) : hcStatus.allGranted && hcStatus.sdkStatus === "available" ? (
@@ -1682,7 +1708,7 @@ export default function HunterStatusPage() {
                       APK Version
                     </div>
                     <div className="font-mono tabular-nums font-semibold text-[var(--text-primary)] mt-0.5 truncate">
-                      v{nativeInfo?.versionName ?? "3.6.3"} ({nativeInfo?.versionCode ?? 30603})
+                      v{nativeInfo?.versionName ?? "3.6.4"} ({nativeInfo?.versionCode ?? 30604})
                     </div>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] min-w-0">
@@ -1693,17 +1719,45 @@ export default function HunterStatusPage() {
                       className="font-mono tabular-nums font-semibold mt-0.5 truncate"
                       style={{ color: "var(--sys-accent)" }}
                     >
-                      {nativeInfo?.activeOtaVersion ?? "Embedded (v3.6.3)"}
+                      {nativeInfo?.activeOtaVersion ?? "Embedded (v3.6.4)"}
                     </div>
                   </div>
                 </div>
 
                 {store.webhookUrl.trim() && (
-                  <p className="font-mono text-[10px] text-[var(--text-muted)] truncate">
-                    {store.lastCloudBackupAt
-                      ? `Drive auto-backup: ${formatSyncTimestamp(store.lastCloudBackupAt)}`
-                      : "Drive auto-backup: Active"}
-                  </p>
+                  <div className="space-y-1.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] px-3 py-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="font-mono text-[10px] text-[var(--text-secondary)] truncate">
+                          {store.lastSyncedAt
+                            ? `Ledger sync: ${formatSyncTimestamp(store.lastSyncedAt)}`
+                            : "Ledger sync: Pending"}
+                        </p>
+                        <p className="font-mono text-[10px] text-[var(--text-muted)] truncate">
+                          {store.lastCloudBackupAt
+                            ? `Drive backup: ${formatSyncTimestamp(store.lastCloudBackupAt)}`
+                            : "Drive backup: Active"}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={syncing || cloudBusy}
+                        onClick={() => {
+                          haptic("tick");
+                          void handleSyncAndBackupNow();
+                        }}
+                        className="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#22c55e]/15 border border-[#22c55e]/45 text-[#4ade80] text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                      >
+                        <RefreshCw size={11} className={syncing || cloudBusy ? "animate-spin" : ""} />
+                        <span>Sync &amp; Backup Now</span>
+                      </button>
+                    </div>
+                    {store.lastSyncError && (
+                      <p className="font-mono text-[10px] text-[#f87171] break-words">
+                        Sync error: {store.lastSyncError}
+                      </p>
+                    )}
+                  </div>
                 )}
 
                 {nativeInfo?.pendingOtaVersion && (
@@ -1773,7 +1827,7 @@ export default function HunterStatusPage() {
                 <div className="space-y-2.5">
                   <div className="px-3 py-2.5 rounded-xl bg-[var(--surface-0)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
                     <span className="font-mono tabular-nums text-[var(--text-primary)]">
-                      Web PWA · OTA Bundle Ready (v3.6.3)
+                      Web PWA · OTA Bundle Ready (v3.6.4)
                     </span>
                   </div>
                   <a

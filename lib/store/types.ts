@@ -309,6 +309,7 @@ export interface MonarchPersistedState {
 
 export interface MonarchActions {
   hasHydrated: boolean;
+  lastSyncError: string | null;
   setHasHydrated: (v: boolean) => void;
   applyCleanEpochIfNeeded: () => void;
   applyMigrationsIfNeeded: () => void;

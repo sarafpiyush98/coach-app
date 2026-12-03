@@ -674,31 +674,42 @@ export default function CommandDeckPage() {
           addToast({
             title: "APK INSTALL REQUIRED",
             message:
-              "OTA updated the UI, but Health Connect needs Monarch-v3.6.3.apk installed once.",
+              "OTA updated the UI, but Health Connect needs Monarch-v3.6.4.apk installed once.",
             variant: "warning",
             duration: 3600,
           });
           return;
         }
+        let hcPulled = false;
         if (hcStatus.grantedCount > 0) {
           syncNativeHealthConnect(14);
-          const backupRes = await useMonarchStore.getState().backupSnapshotToLedger();
-          playSystemPing();
-          addToast({
-            title: "HEALTH CONNECT SYNCED",
-            message: backupRes.ok
-              ? "Pulled last 14 days from Health Connect and backed up to Drive."
-              : "Pulled last 14 days from Health Connect (cloud backup offline).",
-            variant: "success",
-            duration: 2400,
-          });
+          hcPulled = true;
         } else {
           requestNativeHealthConnectPermissions();
+        }
+        const syncRes = await syncWithLedger();
+        const backupRes = await useMonarchStore.getState().backupSnapshotToLedger();
+        if (syncRes.ok && backupRes.ok) {
+          playSystemPing();
           addToast({
-            title: "CONNECT HEALTH CONNECT",
-            message: "Grant Health Connect access for steps, weight, sleep, and sports.",
-            variant: "info",
+            title: hcPulled ? "HEALTH CONNECT + LEDGER SYNCED" : "LEDGER + BACKUP SYNCED",
+            message: hcPulled
+              ? "Synced Health Connect, MONARCH_LEDGER, and Drive backup."
+              : "Synced MONARCH_LEDGER and Drive backup (grant Health Connect for steps/sleep).",
+            variant: "success",
             duration: 2600,
+          });
+        } else {
+          const failureReason = !syncRes.ok
+            ? `Ledger sync: ${syncRes.message}`
+            : `Drive backup: ${backupRes.message}`;
+          addToast({
+            title: "CLOUD SYNC ISSUE",
+            message: hcPulled
+              ? `Health Connect pulled locally, but ${failureReason}`
+              : failureReason,
+            variant: "warning",
+            duration: 3600,
           });
         }
         return;

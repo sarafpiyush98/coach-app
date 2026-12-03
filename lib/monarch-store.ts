@@ -332,20 +332,20 @@ function fireWebhookIfConfigured(
   triggerSync?: () => Promise<unknown>
 ) {
   if (!webhookUrl.trim() || typeof window === "undefined") return;
+  if (triggerSync) {
+    if (syncDebounceTimer) {
+      clearTimeout(syncDebounceTimer);
+    }
+    syncDebounceTimer = setTimeout(() => {
+      syncDebounceTimer = null;
+      triggerSync().catch(() => {});
+    }, 1200);
+  }
   if (isNativeApk()) {
     fireBackupIfConfigured(webhookUrl, () =>
       useMonarchStore.getState().backupSnapshotToLedger()
     );
-    return;
   }
-  if (!triggerSync) return;
-  if (syncDebounceTimer) {
-    clearTimeout(syncDebounceTimer);
-  }
-  syncDebounceTimer = setTimeout(() => {
-    syncDebounceTimer = null;
-    triggerSync().catch(() => {});
-  }, 1200);
 }
 
 function fireBackupIfConfigured(
@@ -1290,6 +1290,7 @@ export const useMonarchStore = create<MonarchStore>()(
     (set, get) => ({
       ...INITIAL_PERSISTED_STATE,
       hasHydrated: false,
+      lastSyncError: null,
 
       setHasHydrated: (v) => set({ hasHydrated: v }),
 
@@ -3402,7 +3403,24 @@ export const useMonarchStore = create<MonarchStore>()(
           }
 
           const todayKey = getTodayKey();
-          const datesToPush = Array.from(new Set([...state.pendingSyncDates, todayKey]));
+          const minAutoSyncDateKey = shiftDateKey(todayKey, -14);
+          const recentLoggedDays = Object.keys(state.days ?? {}).filter((dt) => {
+            if (dt < EPOCH_START_DATE || dt < minAutoSyncDateKey || dt > todayKey) {
+              return false;
+            }
+            const d = state.days[dt];
+            if (!d) return false;
+            return (
+              (d.workouts?.length ?? 0) > 0 ||
+              (d.foods?.length ?? 0) > 0 ||
+              (d.movements?.length ?? 0) > 0 ||
+              (d.readingLogs?.length ?? 0) > 0 ||
+              Boolean(d.survivalFloorCleared)
+            );
+          });
+          const datesToPush = Array.from(
+            new Set([...state.pendingSyncDates, ...recentLoggedDays, todayKey])
+          ).sort();
           const pushDays = datesToPush.map((dt) => {
             const day = state.days[dt] ?? createEmptyDay(dt);
             const totals = getDailyTotals(day, state.kcalTarget, state.proteinTargetG);
@@ -3512,7 +3530,9 @@ export const useMonarchStore = create<MonarchStore>()(
               redirect: "follow",
             });
             if (!res.ok) {
-              return { ok: false, message: `HTTP ${res.status} from Apps Script.` };
+              const errMsg = `HTTP ${res.status} from Apps Script.`;
+              set({ lastSyncError: errMsg });
+              return { ok: false, message: errMsg };
             }
             const json = (await res.json()) as {
               ok?: boolean;
@@ -3549,7 +3569,9 @@ export const useMonarchStore = create<MonarchStore>()(
             };
 
             if (!json?.ok) {
-              return { ok: false, message: json?.error || "Apps Script returned error response." };
+              const errMsg = json?.error || "Apps Script returned error response.";
+              set({ lastSyncError: errMsg });
+              return { ok: false, message: errMsg };
             }
 
             const latest = get();
@@ -3557,6 +3579,7 @@ export const useMonarchStore = create<MonarchStore>()(
             let bonusXp = 0;
             let nextBf = latest.bodyFatPct;
             let nextBw = latest.bodyWaterPct;
+            const nativeMode = isNativeApk();
 
             const incoming = [
               ...(json.recentMetrics ?? []),
@@ -3567,8 +3590,11 @@ export const useMonarchStore = create<MonarchStore>()(
               if (!m || !m.date || m.date < EPOCH_START_DATE) continue;
               const cur = mergedDays[m.date] ?? createEmptyDay(m.date);
               const isLive = Boolean(m.hcStepsLive);
-              const steps =
-                isLive || cur.pendingStepReset
+              const steps = nativeMode
+                ? cur.pendingStepReset
+                  ? Math.max(0, m.samsungSteps ?? 0)
+                  : Math.max(cur.samsungSteps ?? 0, m.samsungSteps ?? 0)
+                : isLive || cur.pendingStepReset
                   ? Math.max(0, m.samsungSteps ?? 0)
                   : Math.max(cur.samsungSteps ?? 0, m.samsungSteps ?? 0);
               let s10 = cur.steps10kAwarded ?? false;
@@ -3586,7 +3612,13 @@ export const useMonarchStore = create<MonarchStore>()(
                 typeof m.rawWeightKg === "number" && m.rawWeightKg >= 40
                   ? m.rawWeightKg
                   : null;
-              const rawKg = validIncomingKg ?? cur.scaleWeightKg ?? null;
+              const localValidKg =
+                typeof cur.scaleWeightKg === "number" && cur.scaleWeightKg >= 40
+                  ? cur.scaleWeightKg
+                  : null;
+              const rawKg = nativeMode
+                ? localValidKg ?? validIncomingKg
+                : validIncomingKg ?? cur.scaleWeightKg ?? null;
               const bf = m.bodyFatPct ?? cur.bodyFatPct ?? null;
               const bw = m.bodyWaterPct ?? cur.bodyWaterPct ?? null;
               const sleepHrs = m.sleepHours ?? cur.sleepHours ?? null;
@@ -3653,13 +3685,17 @@ export const useMonarchStore = create<MonarchStore>()(
                 (d) => !datesToPush.includes(d)
               ),
               lastSyncedAt: json.syncedAt || new Date().toISOString(),
+              lastSyncError: null,
             });
 
             return { ok: true, message: "2-Way Sync complete." };
           } catch (err) {
+            const errMsg =
+              err instanceof Error ? err.message : "Network sync failed (queued offline).";
+            set({ lastSyncError: errMsg });
             return {
               ok: false,
-              message: err instanceof Error ? err.message : "Network sync failed (queued offline).",
+              message: errMsg,
             };
           }
         };
@@ -3964,19 +4000,29 @@ export const useMonarchStore = create<MonarchStore>()(
             }),
             redirect: "follow",
           });
-          if (!res.ok) return { ok: false, message: `HTTP ${res.status}` };
+          if (!res.ok) {
+            const errMsg = `HTTP ${res.status}`;
+            set({ lastSyncError: errMsg });
+            return { ok: false, message: errMsg };
+          }
           const json = (await res.json()) as { ok?: boolean; error?: string; chunks?: number };
-          if (!json.ok) return { ok: false, message: json.error || "Cloud backup failed." };
+          if (!json.ok) {
+            const errMsg = json.error || "Cloud backup failed.";
+            set({ lastSyncError: errMsg });
+            return { ok: false, message: errMsg };
+          }
           lastAutoBackupMs = Date.now();
-          set({ lastCloudBackupAt: new Date().toISOString() });
+          set({ lastCloudBackupAt: new Date().toISOString(), lastSyncError: null });
           return {
             ok: true,
             message: `Full state backed up to MONARCH_LEDGER (${json.chunks || 1} chunk).`,
           };
         } catch (err) {
+          const errMsg = err instanceof Error ? err.message : "Cloud backup failed.";
+          set({ lastSyncError: errMsg });
           return {
             ok: false,
-            message: err instanceof Error ? err.message : "Cloud backup failed.",
+            message: errMsg,
           };
         }
       },
@@ -4012,14 +4058,13 @@ export const useMonarchStore = create<MonarchStore>()(
             return { ok: false, message: imported.error || "Invalid cloud snapshot." };
           }
 
-          // Merge any fresher local entries on or after todayKey (e.g. Health Connect steps or logs captured before restore completed)
-          const todayKey = getTodayKey();
+          // Merge any fresher local entries since EPOCH_START_DATE (including past unsynced days like Dec 3 + today's Health Connect data)
           const restoredState = get();
           const mergedDays: Record<string, DayRecord> = { ...restoredState.days };
           let mergedFreshLocal = false;
 
           for (const [dt, localDay] of Object.entries(localBefore.days ?? {})) {
-            if (!localDay || dt < todayKey || dt < EPOCH_START_DATE) continue;
+            if (!localDay || dt < EPOCH_START_DATE) continue;
             const restoredDay = mergedDays[dt] ?? createEmptyDay(dt);
 
             const mergeById = <T extends { id: string }>(base: T[], extra: T[]): T[] => {
@@ -4125,7 +4170,46 @@ export const useMonarchStore = create<MonarchStore>()(
             }
           }
 
-          if (mergedFreshLocal || (localBefore.lastHcSyncAt && !restoredState.lastHcSyncAt)) {
+          const mergedExerciseLogs: Record<string, ExerciseProgress> = {
+            ...(restoredState.exerciseLogs ?? {}),
+          };
+          let mergedExerciseLogDiff = false;
+          for (const [exId, localEx] of Object.entries(localBefore.exerciseLogs ?? {})) {
+            if (!localEx) continue;
+            const restoredEx = mergedExerciseLogs[exId];
+            if (
+              !restoredEx ||
+              localEx.lastDate > restoredEx.lastDate ||
+              localEx.bestE1rm > restoredEx.bestE1rm
+            ) {
+              mergedExerciseLogs[exId] = {
+                ...localEx,
+                bestWeightKg: Math.max(localEx.bestWeightKg ?? 0, restoredEx?.bestWeightKg ?? 0),
+                bestReps:
+                  (localEx.bestE1rm ?? 0) >= (restoredEx?.bestE1rm ?? 0)
+                    ? localEx.bestReps
+                    : restoredEx?.bestReps ?? localEx.bestReps,
+                bestE1rm: Math.max(localEx.bestE1rm ?? 0, restoredEx?.bestE1rm ?? 0),
+                sessionsCount: Math.max(
+                  localEx.sessionsCount ?? 0,
+                  restoredEx?.sessionsCount ?? 0
+                ),
+              };
+              mergedExerciseLogDiff = true;
+            }
+          }
+
+          const mergedBenchBest =
+            localBefore.benchBest &&
+            localBefore.benchBest.e1rm > (restoredState.benchBest?.e1rm ?? 0)
+              ? localBefore.benchBest
+              : restoredState.benchBest;
+
+          if (
+            mergedFreshLocal ||
+            mergedExerciseLogDiff ||
+            (localBefore.lastHcSyncAt && !restoredState.lastHcSyncAt)
+          ) {
             const reconciled = reconcileWeightAndRecords({
               ...restoredState,
               days: mergedDays,
@@ -4134,6 +4218,8 @@ export const useMonarchStore = create<MonarchStore>()(
             set({
               days: mergedDays,
               ...reconciled,
+              exerciseLogs: mergedExerciseLogs,
+              benchBest: mergedBenchBest,
               earnedXp: Math.max(restoredState.earnedXp, minXp),
               lastHcSyncAt: restoredState.lastHcSyncAt ?? localBefore.lastHcSyncAt,
               lastHcSyncSummary:

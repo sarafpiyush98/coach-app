@@ -2709,4 +2709,311 @@ describe("Monarch v3.5 Store Integrity, Streaks, Stat Math & Combat Regressions 
     expect(twice.days["2026-12-02"]?.workouts).toHaveLength(1);
     expect(twice.days["2026-11-30"]?.foods).toHaveLength(once.days["2026-11-30"]?.foods.length);
   });
+
+  it("syncWithLedger pushes past logged days within 14d (e.g. Dec 3 on Dec 4) while skipping empty past days", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-04T01:15:00+05:30"));
+    const baseState = useMonarchStore.getState();
+
+    useMonarchStore.setState({
+      webhookUrl: "https://example.invalid/exec",
+      ledgerSheetId: "sheet-123",
+      syncToken: "test-secret-token",
+      pendingSyncDates: [],
+      lastSyncError: "Previous error",
+      days: {
+        "2026-12-02": {
+          ...createEmptyDay("2026-12-02"),
+          samsungSteps: 2338,
+        },
+        "2026-12-03": {
+          ...createEmptyDay("2026-12-03"),
+          scaleWeightKg: 112.8,
+          samsungSteps: 3207,
+          workouts: [
+            {
+              id: "wo_dec3_upper_b",
+              timeIso: "2026-12-03T18:30:00+05:30",
+              split: "upper_b",
+              arena: "cg_gym",
+              gateRank: "regular",
+              setsCompleted: 18,
+              verticalGainM: 45,
+              xpAwarded: 150,
+            },
+          ],
+          foods: [
+            {
+              id: "fd_dec3_abs",
+              timeIso: "2026-12-03T21:30:00+05:30",
+              label: "Absolute Barbecues",
+              spot: "Absolute Barbecues",
+              kcal: 1890,
+              proteinG: 165,
+              multiplier: 1,
+              slot: "dinner",
+            },
+          ],
+        },
+        "2026-12-04": {
+          ...createEmptyDay("2026-12-04"),
+          samsungSteps: 8,
+        },
+      },
+    });
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        syncedAt: "2026-12-04T01:15:01+05:30",
+        todayMetrics: { date: "2026-12-04", samsungSteps: 8, hcStepsLive: true },
+        recentMetrics: [],
+      }),
+    });
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const res = await useMonarchStore.getState().syncWithLedger();
+      expect(res.ok).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const sentBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? "{}"));
+      const pushedDates = (sentBody.days as Array<{ date: string }>).map((d) => d.date);
+      expect(pushedDates).toContain("2026-12-03");
+      expect(pushedDates).toContain("2026-12-04");
+      expect(pushedDates).not.toContain("2026-12-02");
+      expect(sentBody.mealEvents).toHaveLength(1);
+      expect(sentBody.mealEvents[0].mealId).toBe("fd_dec3_abs");
+      expect(useMonarchStore.getState().lastSyncError).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+      useMonarchStore.setState({
+        days: baseState.days,
+        pendingSyncDates: baseState.pendingSyncDates,
+        webhookUrl: baseState.webhookUrl,
+        ledgerSheetId: baseState.ledgerSheetId,
+        syncToken: baseState.syncToken,
+        lastSyncedAt: baseState.lastSyncedAt,
+        lastSyncError: baseState.lastSyncError,
+      });
+    }
+  });
+
+  it("syncWithLedger in native APK mode keeps higher local Health Connect steps over stale sheet hcStepsLive", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-04T10:00:00+05:30"));
+    const baseState = useMonarchStore.getState();
+
+    useMonarchStore.setState({
+      webhookUrl: "https://example.invalid/exec",
+      syncToken: "test-secret-token",
+      days: {
+        "2026-12-04": {
+          ...createEmptyDay("2026-12-04"),
+          samsungSteps: 6500,
+          hcStepsLive: true,
+          scaleWeightKg: 112.4,
+        },
+      },
+    });
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        syncedAt: "2026-12-04T10:00:01+05:30",
+        todayMetrics: {
+          date: "2026-12-04",
+          samsungSteps: 1200,
+          hcStepsLive: true,
+          rawWeightKg: 113.1,
+        },
+        recentMetrics: [],
+      }),
+    });
+    vi.stubGlobal("window", {
+      MonarchNative: {
+        getAppInfo: () => JSON.stringify({ versionName: "3.6.4", versionCode: 30604 }),
+      },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const res = await useMonarchStore.getState().syncWithLedger();
+      expect(res.ok).toBe(true);
+      const day = useMonarchStore.getState().days["2026-12-04"];
+      expect(day?.samsungSteps).toBe(6500);
+      expect(day?.scaleWeightKg).toBe(112.4);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+      useMonarchStore.setState({
+        days: baseState.days,
+        webhookUrl: baseState.webhookUrl,
+        syncToken: baseState.syncToken,
+        lastSyncedAt: baseState.lastSyncedAt,
+        lastSyncError: baseState.lastSyncError,
+      });
+    }
+  });
+
+  it("restoreSnapshotFromLedger preserves Dec 3 local workouts and foods when executed on Dec 4", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-04T01:15:00+05:30"));
+    const baseState = useMonarchStore.getState();
+
+    useMonarchStore.setState({
+      webhookUrl: "https://example.invalid/exec",
+      syncToken: "test-secret-token",
+      days: {
+        "2026-12-03": {
+          ...createEmptyDay("2026-12-03"),
+          workouts: [
+            {
+              id: "wo_dec3_local",
+              timeIso: "2026-12-03T18:30:00+05:30",
+              split: "upper_b",
+              arena: "cg_gym",
+              gateRank: "regular",
+              setsCompleted: 18,
+              verticalGainM: 45,
+              xpAwarded: 150,
+            },
+          ],
+          foods: [
+            {
+              id: "fd_dec3_local",
+              timeIso: "2026-12-03T21:30:00+05:30",
+              label: "Absolute Barbecues",
+              kcal: 1890,
+              proteinG: 165,
+              multiplier: 1,
+              slot: "dinner",
+            },
+          ],
+        },
+      },
+      exerciseLogs: {
+        cg_ohp_db: {
+          exerciseId: "cg_ohp_db",
+          lastWeightKg: 20,
+          lastReps: 10,
+          bestWeightKg: 20,
+          bestReps: 10,
+          bestE1rm: 26.7,
+          lastDate: "2026-12-03",
+          sessionsCount: 1,
+        },
+      },
+    });
+
+    const staleBackup = {
+      epochResetVersion: baseState.epochResetVersion,
+      backfilledDec1BbqNation: true,
+      backfilledDec2Badminton: true,
+      backfilledNov30Dec2History: true,
+      earnedXp: 698,
+      weightEma: 114.1,
+      rawWeight: 112.8,
+      benchBest: { weightKg: 60, reps: 8, e1rm: 76, updatedAt: "2026-11-30" },
+      exerciseLogs: {},
+      days: {
+        "2026-12-02": { ...createEmptyDay("2026-12-02"), samsungSteps: 2338 },
+      },
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        backedUpAt: "2026-12-03T02:02:39+05:30",
+        snapshotJson: JSON.stringify(staleBackup),
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const res = await useMonarchStore.getState().restoreSnapshotFromLedger();
+      expect(res.ok).toBe(true);
+      const after = useMonarchStore.getState();
+      expect(after.days["2026-12-03"]?.workouts.some((w) => w.id === "wo_dec3_local")).toBe(true);
+      expect(after.days["2026-12-03"]?.foods.some((f) => f.id === "fd_dec3_local")).toBe(true);
+      expect(after.exerciseLogs["cg_ohp_db"]?.lastDate).toBe("2026-12-03");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+      useMonarchStore.setState({
+        days: baseState.days,
+        exerciseLogs: baseState.exerciseLogs,
+        earnedXp: baseState.earnedXp,
+        webhookUrl: baseState.webhookUrl,
+        syncToken: baseState.syncToken,
+        benchBest: baseState.benchBest,
+      });
+    }
+  });
+
+  it("syncWithLedger and backupSnapshotToLedger record lastSyncError on Unauthorized and clear it on success", async () => {
+    const baseState = useMonarchStore.getState();
+    useMonarchStore.setState({
+      webhookUrl: "https://example.invalid/exec",
+      syncToken: "bad-token",
+      lastSyncError: null,
+    });
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ ok: false, error: "Unauthorized" }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          ok: true,
+          syncedAt: "2026-12-04T01:20:00+05:30",
+          recentMetrics: [],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ ok: false, error: "Unauthorized" }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ ok: true, chunks: 1 }),
+      });
+
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const syncFail = await useMonarchStore.getState().syncWithLedger();
+      expect(syncFail.ok).toBe(false);
+      expect(useMonarchStore.getState().lastSyncError).toBe("Unauthorized");
+
+      const syncOk = await useMonarchStore.getState().syncWithLedger();
+      expect(syncOk.ok).toBe(true);
+      expect(useMonarchStore.getState().lastSyncError).toBeNull();
+
+      const backupFail = await useMonarchStore.getState().backupSnapshotToLedger();
+      expect(backupFail.ok).toBe(false);
+      expect(useMonarchStore.getState().lastSyncError).toBe("Unauthorized");
+
+      const backupOk = await useMonarchStore.getState().backupSnapshotToLedger();
+      expect(backupOk.ok).toBe(true);
+      expect(useMonarchStore.getState().lastSyncError).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      useMonarchStore.setState({
+        webhookUrl: baseState.webhookUrl,
+        syncToken: baseState.syncToken,
+        lastSyncError: baseState.lastSyncError,
+        lastSyncedAt: baseState.lastSyncedAt,
+        lastCloudBackupAt: baseState.lastCloudBackupAt,
+      });
+    }
+  });
 });

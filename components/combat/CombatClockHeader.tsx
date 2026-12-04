@@ -1,13 +1,15 @@
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
-import { Pause, Play, Plus, RotateCcw, Timer, X } from "lucide-react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AlertTriangle, Pause, Play, Timer, Wind, X } from "lucide-react";
+import type { ActiveWorkoutSession } from "@/lib/monarch-store";
+import { computeWorkoutClock, formatRestDuration } from "@/lib/monarch-store";
 import {
-  computeWorkoutClock,
-  formatRestDuration,
-  type ActiveWorkoutSession,
-} from "@/lib/monarch-store";
-import { isNativeApk, nativeHaptic } from "@/lib/native-bridge";
+  canScheduleNativeExactAlarms,
+  isNativeApk,
+  nativeHaptic,
+  openNativeExactAlarmSettings,
+} from "@/lib/native-bridge";
 import { playSystemPing } from "@/lib/sounds";
 
 export interface CombatClockHeaderProps {
@@ -20,18 +22,42 @@ export interface CombatClockHeaderProps {
   arenaLabel: string;
   rankTag: string;
   activeSession: ActiveWorkoutSession | null;
-  activeSessionHasProgress: boolean;
+  activeSessionHasProgress?: boolean;
   upNextLabel: string | null;
   targetSec: number;
+  breathGuardActive?: boolean;
+  breathGuardReason?: string;
+  onToggleBreathGuard?: () => void;
   onUpdateRestTarget: (sec: number) => void;
-  onAdjustRest: (deltaSec: number) => void;
-  onResetRest: () => void;
+  onSelectRestTarget?: (sec: number) => void;
+  onRestartRest?: () => void;
+  onAdjustRest?: (deltaSec: number) => void;
+  onResetRest?: () => void;
   onTogglePause: () => void;
-  onResetSession: () => void;
+  onResetSession?: () => void;
   onClose: () => void;
 }
 
-export const CombatClockHeader = memo(function CombatClockHeader({
+function subscribeExactAlarms(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onFocusOrVisibility = () => {
+    callback();
+  };
+  window.addEventListener("focus", onFocusOrVisibility);
+  document.addEventListener("visibilitychange", onFocusOrVisibility);
+  return () => {
+    window.removeEventListener("focus", onFocusOrVisibility);
+    document.removeEventListener("visibilitychange", onFocusOrVisibility);
+  };
+}
+
+function getExactAlarmSnapshot(): boolean {
+  if (typeof window === "undefined") return true;
+  if (!isNativeApk()) return true;
+  return canScheduleNativeExactAlarms();
+}
+
+export const CombatClockHeader = React.memo(function CombatClockHeader({
   splitTitle,
   showBlockBadge,
   blockLabel,
@@ -41,30 +67,30 @@ export const CombatClockHeader = memo(function CombatClockHeader({
   arenaLabel,
   rankTag,
   activeSession,
-  activeSessionHasProgress,
-  upNextLabel,
   targetSec,
+  breathGuardActive = false,
+  breathGuardReason,
+  onToggleBreathGuard,
   onUpdateRestTarget,
-  onAdjustRest,
-  onResetRest,
+  onRestartRest,
   onTogglePause,
-  onResetSession,
   onClose,
 }: CombatClockHeaderProps) {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const [confirmReset, setConfirmReset] = useState(false);
   const pingedKeyRef = useRef<string | null>(null);
+  const exactAlarmsAllowed = useSyncExternalStore(
+    subscribeExactAlarms,
+    getExactAlarmSnapshot,
+    () => true
+  );
 
   const lastSetAtMs = activeSession?.lastSetAtMs ?? null;
   const sessionPaused = Boolean(activeSession?.pausedAtMs);
 
   useEffect(() => {
-    if (!confirmReset) return;
-    const t = setTimeout(() => setConfirmReset(false), 3000);
-    return () => clearTimeout(t);
-  }, [confirmReset]);
-
-  useEffect(() => {
+    if (!lastSetAtMs) {
+      pingedKeyRef.current = null;
+    }
     if (sessionPaused) return;
     const id = setInterval(() => {
       const now = Date.now();
@@ -103,41 +129,28 @@ export const CombatClockHeader = memo(function CombatClockHeader({
   const elapsedRestSec = clock.elapsedRestSec;
   const restRemainingSec =
     elapsedRestSec !== null ? targetSec - elapsedRestSec : null;
-  const restProgressPct =
-    elapsedRestSec !== null ? Math.min(100, Math.round((elapsedRestSec / targetSec) * 100)) : 0;
+  const restRatio =
+    elapsedRestSec !== null && targetSec > 0
+      ? Math.max(0, Math.min(1, elapsedRestSec / targetSec))
+      : 0;
+  const restReady = restRemainingSec !== null && restRemainingSec <= 0;
 
-  const workoutElapsedSec = clock.elapsedWorkoutSec;
-  const totalRestSec = clock.totalRestSec;
-  const avgRestSec = clock.avgRestSec;
-
-  const restPhase =
-    elapsedRestSec === null
-      ? null
-      : elapsedRestSec < targetSec
-        ? {
-            label: `Rest (${formatRestDuration(targetSec)})`,
-            color: "text-[var(--text-secondary)]",
-            border: "border-[var(--border-subtle)] bg-[var(--surface-2)]",
-          }
-        : elapsedRestSec < targetSec + 90
-          ? {
-              label: "Ready",
-              color: "text-[var(--sys-accent)]",
-              border: "border-[var(--border-accent)] bg-[var(--surface-2)]",
-            }
-          : {
-              label: "Long rest",
-              color: "text-[#fbbf24]",
-              border: "border-[#f59e0b]/45 bg-[#f59e0b]/10",
-            };
+  const handleStartRest = () => {
+    setNowMs(Date.now());
+    if (onRestartRest) {
+      onRestartRest();
+    } else {
+      onUpdateRestTarget(targetSec);
+    }
+  };
 
   return (
-    <>
-      {/* Clean Top Bar */}
-      <div className="flex items-center justify-between gap-2 px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--surface-1)]">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)] truncate">
+    <header className="shrink-0">
+      {/* Row 1: 52px Compact Top Bar */}
+      <div className="h-[52px] px-3.5 border-b border-[var(--border-subtle)] bg-[var(--surface-1)] flex items-center justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h2 className="text-[15px] font-semibold tracking-tight text-[var(--text-primary)] truncate">
               {splitTitle}
             </h2>
             {showBlockBadge && (
@@ -159,54 +172,53 @@ export const CombatClockHeader = memo(function CombatClockHeader({
               />
             )}
           </div>
-          <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate">
-            {doneSets} of {totalSets} sets · {arenaLabel} · {rankTag}
+          <p className="text-[11px] text-[var(--text-secondary)] truncate leading-tight">
+            {doneSets}/{totalSets} sets · {arenaLabel} · {rankTag}
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {elapsedRestSec !== null && restPhase && (
-            <div
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border font-mono text-xs font-medium ${restPhase.border} ${restPhase.color}`}
-            >
-              <Timer size={12} />
-              <span>{formatRestDuration(elapsedRestSec)}</span>
-              <span className="text-[11px] font-sans hidden sm:inline">{restPhase.label}</span>
-              <button
-                onClick={() => {
-                  setNowMs(Date.now());
-                  onResetRest();
-                }}
-                className="ml-0.5 opacity-70 hover:opacity-100"
-                aria-label="Clear rest timer"
-              >
-                <X size={11} />
-              </button>
-            </div>
-          )}
-          {activeSessionHasProgress && (
+        <div className="flex items-center gap-1.5 shrink-0">
+          {!exactAlarmsAllowed && (
             <button
-              onClick={() => {
-                if (!confirmReset) {
-                  setConfirmReset(true);
-                  return;
-                }
-                setConfirmReset(false);
-                onResetSession();
-              }}
-              className={`h-9 px-2.5 rounded-full text-xs font-medium inline-flex items-center gap-1 transition-colors ${
-                confirmReset
-                  ? "bg-[#ef4444]/20 border border-[#ef4444]/50 text-[#fca5a5]"
-                  : "bg-[var(--surface-2)] text-[var(--text-secondary)]"
-              }`}
-              title={confirmReset ? "Tap again to confirm session reset" : "Reset checked sets"}
+              type="button"
+              onClick={() => openNativeExactAlarmSettings()}
+              className="h-11 min-w-[44px] px-2.5 rounded-xl border border-[#f59e0b]/50 bg-[#f59e0b]/14 text-[#fbbf24] text-[11px] font-mono font-semibold inline-flex items-center gap-1 shrink-0"
+              title="Exact alarms disabled - tap to enable rest timer alarms"
+              aria-label="Enable exact alarms in settings"
             >
-              <RotateCcw size={12} /> {confirmReset ? "Confirm?" : "Reset"}
+              <AlertTriangle size={13} />
+              <span>Alarm</span>
             </button>
           )}
+
+          {onToggleBreathGuard && (
+            <button
+              type="button"
+              onClick={onToggleBreathGuard}
+              className={`h-11 min-w-[44px] px-2.5 rounded-xl border text-[11px] font-mono font-semibold inline-flex items-center gap-1 shrink-0 transition-colors ${
+                breathGuardActive
+                  ? "border-[#22c55e]/50 bg-[#22c55e]/15 text-[#4ade80]"
+                  : "border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+              title={
+                breathGuardActive
+                  ? `Breath guard active${breathGuardReason ? ` (${breathGuardReason})` : ""} - 90s+ min rest`
+                  : "Enable breath guard (locks rest >= 90s)"
+              }
+              aria-label={
+                breathGuardActive ? "Disable breath guard" : "Enable breath guard"
+              }
+              aria-pressed={breathGuardActive}
+            >
+              <Wind size={13} />
+              <span>{breathGuardActive ? "90s+" : "Breath"}</span>
+            </button>
+          )}
+
           <button
+            type="button"
             onClick={onClose}
-            className="h-9 w-9 rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-secondary)] hover:text-white"
+            className="h-11 w-11 rounded-full bg-[var(--surface-2)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0"
             aria-label="Close workout"
           >
             <X size={17} />
@@ -214,195 +226,88 @@ export const CombatClockHeader = memo(function CombatClockHeader({
         </div>
       </div>
 
-      {/* Sticky Live Workout & Inter-Set Rest Tracker Bar */}
-      <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-0)]/95 backdrop-blur-sm">
-        <div className="max-w-lg mx-auto space-y-2">
-          {/* Row 1: Session Clock + Pause/Resume + Avg Rest */}
-          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
-            <div className="flex items-center gap-2 text-[var(--text-secondary)]">
-              <button
-                type="button"
-                onClick={() => {
-                  setNowMs(Date.now());
-                  onTogglePause();
-                }}
-                className="h-6 px-2 rounded-md bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[var(--text-primary)] font-semibold inline-flex items-center gap-1"
-                aria-label={clock.isPaused ? "Resume workout clock" : "Pause workout clock"}
-              >
-                {clock.isPaused ? (
-                  <Play size={10} className="text-[#4ade80]" />
-                ) : (
-                  <Pause size={10} style={{ color: "var(--sys-accent)" }} />
-                )}
-                <span>{formatRestDuration(workoutElapsedSec)}</span>
-              </button>
-              <span>
-                {doneSets}/{totalSets} sets
-              </span>
-              <span className="hidden sm:inline">
-                Rest {formatRestDuration(totalRestSec)}
-              </span>
-            </div>
+      {/* Row 2: 52px Live Telemetry Strip (48px row + 4px GPU scaleX progress bar) */}
+      <div className="bg-[var(--surface-0)] border-b border-[var(--border-subtle)]">
+        <div className="h-[48px] px-3.5 max-w-lg mx-auto flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+          <div className="flex items-center gap-2 min-w-0 text-[var(--text-secondary)]">
+            <button
+              type="button"
+              onClick={() => {
+                setNowMs(Date.now());
+                onTogglePause();
+              }}
+              className="h-11 min-w-[44px] px-2.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-semibold inline-flex items-center gap-1.5 shrink-0"
+              aria-label={clock.isPaused ? "Resume workout clock" : "Pause workout clock"}
+            >
+              {clock.isPaused ? (
+                <Play size={12} className="text-[#4ade80]" />
+              ) : (
+                <Pause size={12} style={{ color: "var(--sys-accent)" }} />
+              )}
+              <span>{formatRestDuration(clock.elapsedWorkoutSec)}</span>
+            </button>
 
-            <div className="flex items-center gap-2.5">
-              <span className="text-[var(--text-muted)]">
-                Avg rest: {avgRestSec !== null ? formatRestDuration(avgRestSec) : "--"}
-              </span>
-              {restRemainingSec !== null ? (
-                <span
-                  className={`font-semibold ${
-                    clock.isPaused
-                      ? "text-[#fbbf24]"
-                      : restRemainingSec <= 0
-                        ? "text-[#4ade80]"
-                        : "text-[var(--sys-accent)]"
-                  }`}
-                >
+            <span className="truncate">
+              Rest {formatRestDuration(clock.totalRestSec)} · Avg{" "}
+              {clock.avgRestSec !== null ? formatRestDuration(clock.avgRestSec) : "--"}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {elapsedRestSec !== null ? (
+              <div
+                className={`h-9 px-2.5 rounded-lg border inline-flex items-center gap-1.5 font-semibold ${
+                  clock.isPaused
+                    ? "border-[#f59e0b]/40 bg-[#f59e0b]/10 text-[#fbbf24]"
+                    : restReady
+                      ? "border-[#22c55e]/50 bg-[#22c55e]/15 text-[#4ade80]"
+                      : "border-[var(--border-accent)] bg-[var(--surface-2)] text-[var(--sys-accent)]"
+                }`}
+              >
+                <Timer size={12} />
+                <span>
                   {clock.isPaused
                     ? "PAUSED"
-                    : restRemainingSec > 0
-                      ? `${formatRestDuration(restRemainingSec)} left`
-                      : `READY +${formatRestDuration(Math.abs(restRemainingSec))}`}
+                    : (restRemainingSec ?? 0) > 0
+                      ? `REST ${formatRestDuration(restRemainingSec ?? 0)}`
+                      : `READY +${formatRestDuration(Math.abs(restRemainingSec ?? 0))}`}
                 </span>
-              ) : (
-                <span className="text-[var(--text-muted)]">
-                  {clock.isPaused ? "PAUSED" : "Rest idle"}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Row 2: Elevated Mana Recovery Rest HUD + Up Next Cue */}
-          {(elapsedRestSec !== null || upNextLabel) && (
-            <div className="space-y-1.5">
-              {elapsedRestSec !== null && (
-                <div
-                  className={`p-2.5 rounded-xl border transition-colors ${
-                    (restRemainingSec ?? 0) <= 0 && !clock.isPaused
-                      ? "bg-[#22c55e]/12 border-[#22c55e]/55 ready-pulse"
-                      : "bg-[var(--surface-1)] border-[var(--border-accent)]"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className={`font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-widest ${
-                          (restRemainingSec ?? 0) <= 0 ? "text-[#4ade80]" : "text-[var(--sys-accent)]"
-                        }`}
-                      >
-                        {(restRemainingSec ?? 0) <= 0 ? "READY TO STRIKE" : "MANA RECOVERY"}
-                      </span>
-                      {upNextLabel && (
-                        <span className="text-[11px] text-[var(--text-secondary)] truncate">
-                          · {upNextLabel}
-                        </span>
-                      )}
-                    </div>
-                    <span
-                      className={`font-mono tabular-nums text-lg font-bold leading-none shrink-0 ${
-                        clock.isPaused
-                          ? "text-[#fbbf24]"
-                          : (restRemainingSec ?? 0) <= 0
-                            ? "text-[#4ade80]"
-                            : "text-white"
-                      }`}
-                    >
-                      {clock.isPaused
-                        ? "PAUSED"
-                        : (restRemainingSec ?? 0) > 0
-                          ? formatRestDuration(restRemainingSec ?? 0)
-                          : `+${formatRestDuration(Math.abs(restRemainingSec ?? 0))}`}
-                    </span>
-                  </div>
-                  <div className="mt-2 h-2 w-full rounded-full bg-[var(--surface-0)] overflow-hidden">
-                    <div
-                      className={`h-full mana-bar-fill transition-all duration-300 ${
-                        (restRemainingSec ?? 0) <= 0 ? "progress-green" : "progress-blue"
-                      }`}
-                      style={{ width: `${restProgressPct}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-              {elapsedRestSec === null && upNextLabel && (
-                <p className="text-[11px] text-[var(--text-secondary)] truncate">
-                  <span className="text-[var(--text-muted)] mr-1">Up next:</span>
-                  <span className="font-medium text-[var(--text-primary)]">{upNextLabel}</span>
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* Row 3: Presets + Adjust + Start / Reset / End Rest */}
-          <div className="flex items-center justify-between gap-1.5 flex-wrap">
-            <div className="flex items-center gap-1">
-              {[60, 90, 120, 180].map((sec) => (
-                <button
-                  key={sec}
-                  onClick={() => {
-                    setNowMs(Date.now());
-                    onUpdateRestTarget(sec);
-                  }}
-                  className={`h-7 px-2 rounded-lg font-mono text-[11px] border transition-colors ${
-                    elapsedRestSec !== null && targetSec === sec
-                      ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--sys-accent)] font-semibold"
-                      : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {sec < 120 ? `${sec}s` : `${sec / 60}m`}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-1">
+              </div>
+            ) : (
               <button
-                onClick={() => {
-                  setNowMs(Date.now());
-                  onUpdateRestTarget(targetSec);
-                }}
-                className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1"
+                type="button"
+                onClick={handleStartRest}
+                className="h-11 min-w-[44px] px-2.5 rounded-xl border text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0"
                 style={{
                   backgroundColor: "rgba(var(--sys-rgb), 0.14)",
-                  borderColor: "rgba(var(--sys-rgb), 0.42)",
+                  borderColor: "rgba(var(--sys-rgb), 0.38)",
                   color: "var(--sys-accent)",
                 }}
+                aria-label="Start rest timer"
               >
-                <Timer size={10} />
-                <span>{elapsedRestSec !== null ? "Reset" : "Start Rest"}</span>
+                <Timer size={13} />
+                <span>{clock.isPaused ? "Paused" : "Rest"}</span>
               </button>
-              <button
-                onClick={() => {
-                  setNowMs(Date.now());
-                  onAdjustRest(-15);
-                }}
-                className="h-7 px-1.5 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-mono text-[11px]"
-              >
-                -15s
-              </button>
-              <button
-                onClick={() => {
-                  setNowMs(Date.now());
-                  onAdjustRest(30);
-                }}
-                className="h-7 px-1.5 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-mono text-[11px] inline-flex items-center gap-0.5"
-              >
-                <Plus size={10} />30s
-              </button>
-              {elapsedRestSec !== null && (
-                <button
-                  onClick={() => {
-                    setNowMs(Date.now());
-                    onResetRest();
-                  }}
-                  className="h-7 px-2 rounded-lg bg-[#22c55e]/15 border border-[#22c55e]/35 text-[#4ade80] text-[11px] font-medium"
-                >
-                  End Rest
-                </button>
-              )}
-            </div>
+            )}
           </div>
         </div>
+
+        {/* 4px GPU scaleX Rest Progress Track */}
+        <div className="h-1 w-full bg-[var(--surface-2)] overflow-hidden">
+          <div
+            className={`h-full w-full origin-left transition-transform duration-300 ${
+              elapsedRestSec === null
+                ? "opacity-0"
+                : restReady
+                  ? "bg-[#22c55e]"
+                  : "bg-[var(--sys-accent)]"
+            }`}
+            style={{
+              transform: `scaleX(${restRatio})`,
+            }}
+          />
+        </div>
       </div>
-    </>
+    </header>
   );
 });

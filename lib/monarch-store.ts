@@ -1,36 +1,70 @@
 "use client";
 
 import { create } from "zustand";
-import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
 import {
+  SHADOW_GRADING_COSTS,
   SYSTEM_STORE_ITEMS,
+  computeAuthoritativeReadinessAndFatigue,
+  computeDungeonRaidState,
+  computeIronTrials,
   computeMovementBossDamage,
   computePlayerIdentity,
   computeWorkoutBossDamage,
   type SystemThemeId,
 } from "./boss-engine";
+import { TECHNIQUE_FACTOR } from "./analytics-engine";
 import {
   autoDetectContext,
   CONTEXTS,
   DEFAULT_WEEKLY_MEAL_PLAN,
   FOOD_PRESETS,
   GATE_RANKS,
+  getAllWorkoutCatalogSpecs,
+  inferExerciseMetadata,
 } from "./monarch-catalog";
 import {
   DEFAULT_EMA_ALPHA,
+  MIN_TARGET_KCAL,
   recomputeWeightTrend,
   shiftDateKey,
 } from "./weight-engine";
-import { isNativeApk } from "./native-bridge";
+import { isNativeApk, setNativeAudioPrefs } from "./native-bridge";
+import {
+  clearStorageError,
+  flushPendingStorageWrites,
+  monarchIdbStorage,
+  setStorageErrorCallback,
+} from "./store/idb-storage";
+import {
+  mergeRestoredSnapshotWithLocal,
+  selectDatesToPush,
+  serializePersistedState,
+} from "./store/ledger-sync";
+import { mergeHealthConnectPayload } from "./store/hc-sync";
+import { emitVfx } from "./vfx-bus";
+import {
+  dispatchCue,
+  playBossShatter,
+  playOmadSeal,
+  playUrgePulse,
+  setAudioMuted,
+  setHapticMode,
+  setMasterVolume,
+} from "./sounds";
 import type {
   ActiveSetDraft,
   ActiveWorkoutSession,
+  ArisePayload,
   BonusExerciseDraft,
   BookItem,
   BookStatus,
+  BreathGuardState,
+  CaffeineLogEntry,
   DayRecord,
   ExerciseProgress,
   FoodLogEntry,
+  HapticMode,
   LoggedExerciseDetail,
   LoggedSetDetail,
   MonarchPersistedState,
@@ -38,6 +72,8 @@ import type {
   MovementLogEntry,
   ReadingLogEntry,
   SavedFoodItem,
+  ShadowGrade,
+  ShadowId,
   StorePurchaseEntry,
   WorkoutLogSummary,
 } from "./store/types";
@@ -45,23 +81,33 @@ import {
   EPOCH_BASELINE_KG,
   EPOCH_RESET_VERSION,
   EPOCH_START_DATE,
+  FAT_FLOOR_G,
   MOVEMENT_PRESETS,
   applyMonarchXpBonus,
+  calibratedE1rm,
+  computeBestHistoricalStreaks,
+  computeDailyQuestStatus,
   computeStreakAndCombo,
+  computeV4LevelMigrationDelta,
   computeWaistTrend,
   computeWeeklyTraining,
   computeWorkoutClock,
   createEmptyDay,
+  effectiveCrashFloor,
   epley1Rm,
   evaluateShadowExtractions,
   getAvailableStatPoints,
   getDailyReadingPages,
   getDailyTotals,
+  getMondayKey,
   getTodayKey,
+  isOmadWindowAdhered,
   isReliableBenchPrSet,
+  levelFromMonarchXp,
   makeTimeIsoForDate,
   normalizeGateRankId,
   normalizeSplitId,
+  resolvePriorNightDateKey,
   resolveTargetDateKey,
   syncBossSlainIds,
 } from "./store/selectors";
@@ -69,246 +115,141 @@ import {
 export * from "./store/types";
 export * from "./store/selectors";
 export * from "./boss-engine";
+export {
+  clearStorageError,
+  decodeStorageEnvelope,
+  encodeStorageEnvelope,
+  flushPendingStorageWrites,
+  getLastStorageError,
+  getStorageUsageBytes,
+  resetMonarchPersistence,
+} from "./store/idb-storage";
 
-// ============================================================
-// IndexedDB Storage with Graceful localStorage Fallback
-// ============================================================
-
-const DB_NAME = "monarch-system-v2";
-const STORE_NAME = "kv";
-const STORAGE_WRITE_DEBOUNCE_MS = 250;
-
-const pendingWrites = new Map<string, string>();
-const writeTimers = new Map<string, ReturnType<typeof setTimeout>>();
-let flushListenersRegistered = false;
-let idbPromise: Promise<IDBDatabase> | null = null;
-
-interface MonarchStorageEnvelope {
-  __monarchEnvelope: 1;
-  savedAtMs: number;
-  raw: string;
-}
-
-export function encodeStorageEnvelope(raw: string, savedAtMs: number = Date.now()): string {
-  const env: MonarchStorageEnvelope = {
-    __monarchEnvelope: 1,
-    savedAtMs,
-    raw,
+/** Bump day revision counter whenever a local day record changes so delta sync pushes only dirty days. */
+function bumpDayRevision(day: DayRecord): DayRecord {
+  return {
+    ...day,
+    dayRevision: (day.dayRevision ?? 0) + 1,
   };
-  return JSON.stringify(env);
 }
-
-export function decodeStorageEnvelope(
-  stored: string | null | undefined
-): { savedAtMs: number; raw: string } | null {
-  if (typeof stored !== "string" || !stored) return null;
-  try {
-    const parsed = JSON.parse(stored) as Partial<MonarchStorageEnvelope>;
-    if (
-      parsed &&
-      typeof parsed === "object" &&
-      parsed.__monarchEnvelope === 1 &&
-      typeof parsed.raw === "string"
-    ) {
-      return {
-        savedAtMs:
-          typeof parsed.savedAtMs === "number" && Number.isFinite(parsed.savedAtMs)
-            ? parsed.savedAtMs
-            : 0,
-        raw: parsed.raw,
-      };
-    }
-  } catch {
-    // Legacy plain JSON string fallback
-  }
-  return { savedAtMs: 0, raw: stored };
-}
-
-function openIdb(): Promise<IDBDatabase> {
-  if (typeof window === "undefined" || typeof indexedDB === "undefined") {
-    return Promise.reject(new Error("IndexedDB unavailable"));
-  }
-  if (idbPromise) return idbPromise;
-
-  idbPromise = new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME);
-      }
-    };
-    req.onsuccess = () => {
-      const db = req.result;
-      db.onclose = () => {
-        idbPromise = null;
-      };
-      db.onerror = () => {
-        idbPromise = null;
-      };
-      db.onversionchange = () => {
-        try {
-          db.close();
-        } catch {
-          // ignore
-        }
-        idbPromise = null;
-      };
-      resolve(db);
-    };
-    req.onerror = () => {
-      idbPromise = null;
-      reject(req.error);
-    };
-  });
-
-  return idbPromise;
-}
-
-async function persistIdbNow(name: string, enveloped: string): Promise<void> {
-  if (typeof window === "undefined") return;
-  try {
-    const db = await openIdb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      const req = tx.objectStore(STORE_NAME).put(enveloped, name);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
-  } catch {
-    // localStorage fallback already persisted synchronously
-  }
-}
-
-export function flushPendingStorageWrites(): void {
-  if (typeof window === "undefined") return;
-  for (const timer of writeTimers.values()) {
-    clearTimeout(timer);
-  }
-  writeTimers.clear();
-  if (pendingWrites.size === 0) return;
-  const snapshot = Array.from(pendingWrites.entries());
-  pendingWrites.clear();
-  for (const [name, enveloped] of snapshot) {
-    try {
-      window.localStorage.setItem(name, enveloped);
-    } catch {
-      // ignore quota/private mode error
-    }
-    void persistIdbNow(name, enveloped);
-  }
-}
-
-function ensureFlushListeners(): void {
-  if (typeof window === "undefined" || flushListenersRegistered) return;
-  flushListenersRegistered = true;
-  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") {
-        flushPendingStorageWrites();
-      }
-    });
-  }
-  if (typeof window.addEventListener === "function") {
-    window.addEventListener("pagehide", flushPendingStorageWrites);
-    window.addEventListener("beforeunload", flushPendingStorageWrites);
-  }
-}
-
-const monarchIdbStorage: StateStorage = {
-  getItem: async (name: string): Promise<string | null> => {
-    if (typeof window === "undefined") return null;
-    if (pendingWrites.has(name)) {
-      return decodeStorageEnvelope(pendingWrites.get(name))?.raw ?? null;
-    }
-
-    let idbRaw: string | null = null;
-    try {
-      const db = await openIdb();
-      idbRaw = await new Promise<string | null>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readonly");
-        const req = tx.objectStore(STORE_NAME).get(name);
-        req.onsuccess = () => resolve((req.result as string) ?? null);
-        req.onerror = () => reject(req.error);
-      });
-    } catch {
-      idbRaw = null;
-    }
-
-    let lsRaw: string | null = null;
-    try {
-      lsRaw = window.localStorage.getItem(name);
-    } catch {
-      lsRaw = null;
-    }
-
-    const idbDecoded = decodeStorageEnvelope(idbRaw);
-    const lsDecoded = decodeStorageEnvelope(lsRaw);
-    if (idbDecoded && lsDecoded) {
-      return idbDecoded.savedAtMs >= lsDecoded.savedAtMs
-        ? idbDecoded.raw
-        : lsDecoded.raw;
-    }
-    if (idbDecoded) return idbDecoded.raw;
-    if (lsDecoded) return lsDecoded.raw;
-    return null;
-  },
-  setItem: async (name: string, value: string): Promise<void> => {
-    if (typeof window === "undefined") return;
-    ensureFlushListeners();
-    const enveloped = encodeStorageEnvelope(value);
-    try {
-      window.localStorage.setItem(name, enveloped);
-    } catch {
-      // ignore quota/private mode error
-    }
-    pendingWrites.set(name, enveloped);
-    const existing = writeTimers.get(name);
-    if (existing) {
-      clearTimeout(existing);
-    }
-    const timer = setTimeout(() => {
-      writeTimers.delete(name);
-      const latest = pendingWrites.get(name);
-      if (latest !== undefined) {
-        pendingWrites.delete(name);
-        void persistIdbNow(name, latest);
-      }
-    }, STORAGE_WRITE_DEBOUNCE_MS);
-    writeTimers.set(name, timer);
-  },
-  removeItem: async (name: string): Promise<void> => {
-    if (typeof window === "undefined") return;
-    const existing = writeTimers.get(name);
-    if (existing) {
-      clearTimeout(existing);
-      writeTimers.delete(name);
-    }
-    pendingWrites.delete(name);
-    try {
-      window.localStorage.removeItem(name);
-    } catch {
-      // ignore
-    }
-    try {
-      const db = await openIdb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        const req = tx.objectStore(STORE_NAME).delete(name);
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-      });
-    } catch {
-      // ignore
-    }
-  },
-};
 
 function makeId(prefix: string): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
   }
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+let cachedPrimaryCompoundKeys: Set<string> | null = null;
+function getPrimaryCompoundKeys(): Set<string> {
+  if (!cachedPrimaryCompoundKeys) {
+    const keys = new Set<string>(["cg_bench_heavy", "cg_bench_vol"]);
+    for (const item of getAllWorkoutCatalogSpecs()) {
+      const k = item.ex.progressKey ?? item.ex.id;
+      const meta = inferExerciseMetadata(item.ex, item.arena);
+      if (item.ex.isPrimaryCompound ?? meta.isPrimaryCompound) {
+        keys.add(k);
+      }
+    }
+    cachedPrimaryCompoundKeys = keys;
+  }
+  return cachedPrimaryCompoundKeys;
+}
+
+function isPrimaryCompoundKey(key: string): boolean {
+  return getPrimaryCompoundKeys().has(key);
+}
+
+function computeSyncedGoldDebt(state: MonarchPersistedState): number {
+  return computePlayerIdentity({ ...state, goldDebt: 0 }).goldDebt;
+}
+
+function getCompletedTrialSplits(
+  state: Pick<MonarchPersistedState, "exerciseLogs" | "benchBest" | "days">,
+  todayKey: string
+): string[] {
+  const trials = computeIronTrials(state, todayKey);
+  const splits = new Set<string>();
+  for (const t of trials) {
+    if (!t.cleared) continue;
+    if (t.id === "vulcan_push") {
+      splits.add("upper_a");
+      splits.add("ul_combo_a");
+      splits.add("full_body_plus");
+    } else if (t.id === "tusk_hinge") {
+      splits.add("lower_b");
+      splits.add("ul_combo_b");
+      splits.add("full_body_plus");
+    } else if (t.id === "metus_pull") {
+      splits.add("upper_b");
+      splits.add("ul_combo_b");
+      splits.add("full_body_plus");
+    } else if (t.id === "titan_lower") {
+      splits.add("lower_a");
+      splits.add("ul_combo_a");
+      splits.add("full_body_plus");
+    }
+  }
+  return Array.from(splits);
+}
+
+function countNonAbsFoodSlotXp(foods: FoodLogEntry[]): number {
+  const nonAbsXp = foods
+    .filter((f) => !f.isAbsRaid)
+    .reduce((sum, f) => sum + (f.xpAwarded ?? 20), 0);
+  return Math.min(60, nonAbsXp);
+}
+
+function computeBestCardioXpFromMovements(movements: MovementLogEntry[]): number {
+  let best = 0;
+  for (const m of movements) {
+    if (m.kind === "steps_10k" || m.kind === "steps_15k") continue;
+    const presetXp = MOVEMENT_PRESETS[m.kind]?.xp ?? 0;
+    best = Math.max(best, m.xpAwarded ?? 0, presetXp > 0 && (m.xpAwarded ?? 0) > 0 ? m.xpAwarded ?? 0 : 0);
+  }
+  return best;
+}
+
+function buildUnsealOmadPatch(
+  state: MonarchPersistedState,
+  key: string,
+  opts?: { dinnerOutMode?: boolean }
+) {
+  const existing = state.days[key];
+  if (!existing) return null;
+  const sealDeduct =
+    existing.xpLedger?.omadEarlySealXp ??
+    (existing.earlySealXpAwarded ? 30 : 0);
+  const draftDays: Record<string, DayRecord> = {
+    ...state.days,
+    [key]: {
+      ...existing,
+      dinnerSkipped: false,
+      omadSealedAtIso: undefined,
+      earlySealXpAwarded: false,
+      ...(opts?.dinnerOutMode !== undefined ? { dinnerOutMode: opts.dinnerOutMode } : {}),
+      xpLedger: {
+        ...(existing.xpLedger ?? {}),
+        omadEarlySealXp: 0,
+      },
+    },
+  };
+  const reconciled = reconcileDailySweepAndStreaks(
+    draftDays,
+    state,
+    key,
+    Math.max(0, state.earnedXp - sealDeduct)
+  );
+  return {
+    earnedXp: reconciled.earnedXp,
+    goldDebt: reconciled.goldDebt,
+    lateNightsSaved: reconciled.lateNightsSaved,
+    bestActiveStreak: reconciled.bestActiveStreak,
+    bestFastingStreak: reconciled.bestFastingStreak,
+    bestCombo: reconciled.bestCombo,
+    pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
+    days: reconciled.days,
+  };
 }
 
 export const DEFAULT_LEDGER_SHEET_ID =
@@ -428,7 +369,31 @@ const INITIAL_PERSISTED_STATE: MonarchPersistedState = {
   activeThemeId: "monarch_cyan",
   unlockedThemeIds: ["monarch_cyan"],
   goldSpent: 0,
+  goldDebt: 0,
   storePurchases: [],
+  v4LedgerMigrated: false,
+  xpCurveMigratedV4: false,
+  shadowGrades: { igris: 1 },
+  lastTdeeCheckinDate: null,
+  redGateByWeek: {},
+  amnestyBlocks: 2,
+  lastAmnestyDate: null,
+  lastAcknowledgedLevel: 1,
+  lastAcknowledgedJob: "Awakened Player",
+  hasUnseenStatusUnlock: false,
+  breathGuard: { active: false },
+  audioMuted: false,
+  hapticMode: "full",
+  masterVolume: 0.85,
+  consumableWhetstoneCount: 0,
+  consumableShadowBannerCount: 0,
+  consumableRedGateKeyCount: 0,
+  activeRedGateKeyChallenge: null,
+  abyssalCycle: 0,
+  syncedDateKeys: [],
+  pushedRevisionByDate: {},
+  lastStorageError: null,
+  ariseQueue: [],
   days: {},
 };
 
@@ -440,29 +405,89 @@ export function computeMinimumEarnedXpFromDays(days: Record<string, DayRecord>):
     for (const wo of d.workouts ?? []) {
       earnedXp += wo.xpAwarded ?? 0;
     }
-    if ((d.workouts?.length ?? 0) === 0 && d.survivalFloorCleared) {
+    if (d.xpLedger?.survivalFloorXp !== undefined) {
+      earnedXp += d.xpLedger.survivalFloorXp;
+    } else if ((d.workouts?.length ?? 0) === 0 && d.survivalFloorCleared && !d.xpLedger?.nightBridgeXp) {
       earnedXp += 35;
     }
-    for (const mv of d.movements ?? []) {
-      earnedXp += mv.xpAwarded ?? 0;
+    const cardioMvs = (d.movements ?? []).filter(
+      (m) => m.kind !== "steps_10k" && m.kind !== "steps_15k"
+    );
+    if (d.xpLedger?.bestCardioXp !== undefined) {
+      earnedXp += d.xpLedger.bestCardioXp;
+    } else {
+      for (const mv of cardioMvs) {
+        earnedXp += mv.xpAwarded ?? 0;
+      }
     }
-    const hasMv10 = (d.movements ?? []).some((m) => m.kind === "steps_10k");
-    const hasMv15 = (d.movements ?? []).some((m) => m.kind === "steps_15k");
-    if ((d.steps10kAwarded || (d.samsungSteps ?? 0) >= 10000) && !hasMv10) {
-      earnedXp += 30;
-    }
-    if ((d.steps15kAwarded || (d.samsungSteps ?? 0) >= 15000) && !hasMv15) {
-      earnedXp += 15;
+    const stepMvs = (d.movements ?? []).filter(
+      (m) => m.kind === "steps_10k" || m.kind === "steps_15k"
+    );
+    const hasMv10 = stepMvs.some((m) => m.kind === "steps_10k");
+    const hasMv15 = stepMvs.some((m) => m.kind === "steps_15k");
+    if (
+      d.xpLedger?.steps10kXp !== undefined ||
+      d.xpLedger?.steps15kXp !== undefined
+    ) {
+      earnedXp += d.xpLedger?.steps10kXp ?? 0;
+      earnedXp += d.xpLedger?.steps15kXp ?? 0;
+    } else {
+      for (const mv of stepMvs) {
+        earnedXp += mv.xpAwarded ?? 0;
+      }
+      if ((d.steps10kAwarded || (d.samsungSteps ?? 0) >= 10000) && !hasMv10) {
+        earnedXp += 30;
+      }
+      if ((d.steps15kAwarded || (d.samsungSteps ?? 0) >= 15000) && !hasMv15) {
+        earnedXp += 15;
+      }
     }
     if ((d.foods?.length ?? 0) > 0) {
-      earnedXp += d.foods.length * 20 + (d.gluttonyRaidAwarded ? 75 : 0);
+      if (d.xpLedger?.foodSlotXp !== undefined) {
+        earnedXp += d.xpLedger.foodSlotXp;
+      } else {
+        earnedXp += countNonAbsFoodSlotXp(d.foods);
+      }
+      if (d.xpLedger?.gluttonyRaidXp !== undefined) {
+        earnedXp += d.xpLedger.gluttonyRaidXp;
+      } else if (d.gluttonyRaidAwarded) {
+        earnedXp += 50;
+      }
     }
-    if (d.earlySealXpAwarded) earnedXp += 30;
-    if (d.readingFloorXpAwarded) earnedXp += 20;
+    if (d.xpLedger?.omadEarlySealXp !== undefined) {
+      earnedXp += d.xpLedger.omadEarlySealXp;
+    } else if (d.earlySealXpAwarded) {
+      earnedXp += 30;
+    }
+    if (d.xpLedger?.readingFloorXp !== undefined) {
+      earnedXp += d.xpLedger.readingFloorXp;
+    } else if (d.readingFloorXpAwarded) {
+      earnedXp += 20;
+    }
     const rit = d.ritualXpAwarded;
-    if (rit?.water) earnedXp += 5;
-    if (rit?.electrolytes) earnedXp += 5;
-    if (rit?.creatine) earnedXp += 5;
+    if (d.xpLedger?.ritualWaterXp !== undefined) {
+      earnedXp += d.xpLedger.ritualWaterXp;
+    } else if (rit?.water) {
+      earnedXp += 15;
+    }
+    if (d.xpLedger?.ritualElectrolytesXp !== undefined) {
+      earnedXp += d.xpLedger.ritualElectrolytesXp;
+    } else if (rit?.electrolytes) {
+      earnedXp += 5;
+    }
+    if (d.xpLedger?.ritualCreatineXp !== undefined) {
+      earnedXp += d.xpLedger.ritualCreatineXp;
+    } else if (rit?.creatine) {
+      earnedXp += 5;
+    }
+    if (d.xpLedger) {
+      earnedXp += d.xpLedger.scaleWeightXp ?? 0;
+      earnedXp += d.xpLedger.urgeSurfXp ?? 0;
+      earnedXp += d.xpLedger.dailyQuestSweepXp ?? 0;
+      earnedXp += d.xpLedger.nightBridgeXp ?? 0;
+      earnedXp += d.xpLedger.penaltyQuestXp ?? 0;
+      earnedXp += d.xpLedger.ironTrialXp ?? 0;
+    }
   }
   return earnedXp;
 }
@@ -508,7 +533,7 @@ export function applyNov30CleanStart(state: MonarchPersistedState): MonarchPersi
     ? Math.min(EPOCH_BASELINE_KG, trend.bestEmaKg, weightEma)
     : EPOCH_BASELINE_KG;
   const slainBossIds = syncBossSlainIds([], weightEma);
-  const streak = computeStreakAndCombo(keptDays);
+  const bestHist = computeBestHistoricalStreaks(keptDays);
 
   const activeSession =
     state.activeSession && state.activeSession.date >= EPOCH_START_DATE
@@ -535,9 +560,9 @@ export function applyNov30CleanStart(state: MonarchPersistedState): MonarchPersi
     rawWeight,
     bestWeightEma,
     slainBossIds,
-    bestActiveStreak: streak.activeStreak,
-    bestFastingStreak: streak.fastingStreak,
-    bestCombo: streak.comboDay,
+    bestActiveStreak: bestHist.bestActiveStreak,
+    bestFastingStreak: bestHist.bestFastingStreak,
+    bestCombo: bestHist.bestCombo,
     coachBanner: "",
     dismissedBannerText: "",
     activeSession,
@@ -573,6 +598,7 @@ export function applyDec1BbqBackfill(state: MonarchPersistedState): MonarchPersi
       spot: "Barbeque Nation",
       kcal: 2125,
       proteinG: 275,
+      fatG: 85,
       multiplier: 1,
       slot: "dinner",
     },
@@ -583,6 +609,7 @@ export function applyDec1BbqBackfill(state: MonarchPersistedState): MonarchPersi
       spot: "Barbeque Nation",
       kcal: 180,
       proteinG: 17,
+      fatG: 11,
       multiplier: 1,
       slot: "dinner",
     },
@@ -593,6 +620,7 @@ export function applyDec1BbqBackfill(state: MonarchPersistedState): MonarchPersi
       spot: "Barbeque Nation",
       kcal: 260,
       proteinG: 4,
+      fatG: 12,
       multiplier: 1,
       slot: "dinner",
     },
@@ -603,6 +631,7 @@ export function applyDec1BbqBackfill(state: MonarchPersistedState): MonarchPersi
       spot: "Barbeque Nation",
       kcal: 320,
       proteinG: 5,
+      fatG: 14,
       multiplier: 1,
       slot: "dinner",
     },
@@ -617,14 +646,14 @@ export function applyDec1BbqBackfill(state: MonarchPersistedState): MonarchPersi
       foods: [...existingFoods, ...dec1Entries],
     },
   };
-  const streak = computeStreakAndCombo(updatedDays);
+  const bestHist = computeBestHistoricalStreaks(updatedDays);
 
   return {
     ...state,
     backfilledDec1BbqNation: true,
-    bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
-    bestFastingStreak: Math.max(state.bestFastingStreak ?? 0, streak.fastingStreak),
-    bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
+    bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, bestHist.bestActiveStreak),
+    bestFastingStreak: Math.max(state.bestFastingStreak ?? 0, bestHist.bestFastingStreak),
+    bestCombo: Math.max(state.bestCombo ?? 0, bestHist.bestCombo),
     pendingSyncDates: enqueuePending(state.pendingSyncDates ?? [], DEC1_BBQ_NATION_DATE),
     days: updatedDays,
   };
@@ -673,18 +702,120 @@ export function applyDec2BadmintonBackfill(
       movements: [...existingMovements, entry],
     },
   };
-  const streak = computeStreakAndCombo(updatedDays, today);
+  const bestHist = computeBestHistoricalStreaks(updatedDays, today);
 
   return {
     ...state,
     backfilledDec2Badminton: true,
     earnedXp: (state.earnedXp ?? 0) + spec.xp,
-    bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
-    bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
+    bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, bestHist.bestActiveStreak),
+    bestCombo: Math.max(state.bestCombo ?? 0, bestHist.bestCombo),
     pendingSyncDates: enqueuePending(state.pendingSyncDates ?? [], DEC2_BADMINTON_DATE),
     days: updatedDays,
   };
 }
+
+const NOV30_EXERCISES: LoggedExerciseDetail[] = [
+  {
+    key: "cg_bench_heavy",
+    name: "Flat Barbell Bench Press",
+    muscleGroup: "Chest",
+    sets: [{ setNumber: 1, weightKg: 60, reps: 8 }],
+    bestE1rm: 76,
+    tonnageKg: 480,
+  },
+  {
+    key: "cg_cable_row",
+    name: "Seated Cable Row (Neutral)",
+    muscleGroup: "Upper Back",
+    sets: [{ setNumber: 1, weightKg: 72, reps: 15 }],
+    bestE1rm: 108,
+    tonnageKg: 1080,
+  },
+  {
+    key: "cg_inc_db",
+    name: "Incline Dumbbell Press",
+    muscleGroup: "Chest",
+    sets: [{ setNumber: 1, weightKg: 25, reps: 8 }],
+    bestE1rm: 31.7,
+    tonnageKg: 200,
+  },
+  {
+    key: "cg_lat_pd_wide",
+    name: "Wide-Grip Lat Pulldown",
+    muscleGroup: "Back",
+    sets: [{ setNumber: 1, weightKg: 54, reps: 9 }],
+    bestE1rm: 70.2,
+    tonnageKg: 486,
+  },
+  {
+    key: "swap_cg_lat_cable",
+    name: "Cable Lateral Raise",
+    muscleGroup: "Shoulders",
+    sets: [{ setNumber: 1, weightKg: 10, reps: 12 }],
+    bestE1rm: 14,
+    tonnageKg: 120,
+  },
+  {
+    key: "cg_inc_curl",
+    name: "Incline Dumbbell Curl",
+    muscleGroup: "Biceps",
+    sets: [{ setNumber: 1, weightKg: 7.5, reps: 10 }],
+    bestE1rm: 10,
+    tonnageKg: 75,
+  },
+  {
+    key: "cg_rope_tri",
+    name: "Cable Rope Pushdown",
+    muscleGroup: "Triceps",
+    sets: [{ setNumber: 1, weightKg: 36, reps: 10 }],
+    bestE1rm: 48,
+    tonnageKg: 360,
+  },
+];
+
+const DEC2_EXERCISES: LoggedExerciseDetail[] = [
+  {
+    key: "cg_leg_ext",
+    name: "Leg Extension",
+    muscleGroup: "Quads",
+    sets: [{ setNumber: 1, weightKg: 55, reps: 15 }],
+    bestE1rm: 82.5,
+    tonnageKg: 825,
+  },
+  {
+    key: "cg_goblet_squat",
+    name: "Goblet Squat",
+    muscleGroup: "Quads",
+    sets: [{ setNumber: 1, weightKg: 25, reps: 15 }],
+    bestE1rm: 37.5,
+    tonnageKg: 375,
+  },
+  {
+    key: "cg_bb_rdl",
+    name: "Barbell Romanian Deadlift",
+    muscleGroup: "Hamstrings",
+    sets: [{ setNumber: 1, weightKg: 60, reps: 15 }],
+    bestE1rm: 90,
+    tonnageKg: 900,
+  },
+  {
+    key: "cg_leg_press",
+    name: "45 deg Leg Press",
+    muscleGroup: "Quads",
+    sets: [{ setNumber: 1, weightKg: 100, reps: 15 }],
+    bestE1rm: 150,
+    tonnageKg: 1500,
+  },
+  {
+    key: "cg_cable_crunch",
+    name: "Cable Crunch",
+    muscleGroup: "Core",
+    sets: [{ setNumber: 1, weightKg: 66, reps: 12 }],
+    bestE1rm: 92.4,
+    tonnageKg: 792,
+  },
+];
 
 export function applyNov30Dec2HistoryBackfill(
   state: MonarchPersistedState
@@ -723,6 +854,7 @@ export function applyNov30Dec2HistoryBackfill(
       spot: "Hebe's Cafe, HSR Sec 3",
       kcal: 380,
       proteinG: 19,
+      fatG: 20,
       multiplier: 1,
       slot: "lunch",
     },
@@ -733,6 +865,7 @@ export function applyNov30Dec2HistoryBackfill(
       spot: "Hebe's",
       kcal: 1000,
       proteinG: 60,
+      fatG: 38,
       multiplier: 1,
       slot: "lunch",
     },
@@ -743,6 +876,7 @@ export function applyNov30Dec2HistoryBackfill(
       spot: "Hebe's",
       kcal: 320,
       proteinG: 10,
+      fatG: 12,
       multiplier: 1,
       slot: "lunch",
     },
@@ -762,12 +896,17 @@ export function applyNov30Dec2HistoryBackfill(
       benchReps: 8,
       e1rm: 76,
       tonnageKg: 10500,
+      exercises: NOV30_EXERCISES,
       xpAwarded: 175,
     });
   } else {
     nov30Workouts = nov30Workouts.map((w) =>
-      w.id === "wo_94290b99" && (w.tonnageKg === undefined || w.tonnageKg === null)
-        ? { ...w, tonnageKg: 10500 }
+      w.id === "wo_94290b99"
+        ? {
+            ...w,
+            tonnageKg: w.tonnageKg ?? 10500,
+            exercises: w.exercises?.length ? w.exercises : NOV30_EXERCISES,
+          }
         : w
     );
   }
@@ -816,6 +955,7 @@ export function applyNov30Dec2HistoryBackfill(
       spot: "Hebe's Cafe, HSR Sec 3",
       kcal: 520,
       proteinG: 50,
+      fatG: 22,
       multiplier: 1,
       slot: "lunch",
     },
@@ -826,6 +966,7 @@ export function applyNov30Dec2HistoryBackfill(
       spot: "Hebe's",
       kcal: 320,
       proteinG: 10,
+      fatG: 12,
       multiplier: 1,
       slot: "lunch",
     },
@@ -849,6 +990,7 @@ export function applyNov30Dec2HistoryBackfill(
       spot: "My Saved Foods",
       kcal: 450,
       proteinG: 3,
+      fatG: 22,
       multiplier: 1,
       slot: "lunch",
     },
@@ -868,12 +1010,17 @@ export function applyNov30Dec2HistoryBackfill(
       totalRestSec: 5168,
       avgRestSec: 161,
       tonnageKg: 11500,
+      exercises: DEC2_EXERCISES,
       xpAwarded: 120,
     });
   } else {
     dec2Workouts = dec2Workouts.map((w) =>
-      w.id === "wo_937884ab" && (w.tonnageKg === undefined || w.tonnageKg === null)
-        ? { ...w, tonnageKg: 11500 }
+      w.id === "wo_937884ab"
+        ? {
+            ...w,
+            tonnageKg: w.tonnageKg ?? 11500,
+            exercises: w.exercises?.length ? w.exercises : DEC2_EXERCISES,
+          }
         : w
     );
   }
@@ -1107,6 +1254,21 @@ export function applyNov30Dec2HistoryBackfill(
     Boolean(d?.dinnerSkipped)
   ).length;
 
+  const nextEarnedXp = Math.max(state.earnedXp ?? 0, minXp);
+  const seededLvl = levelFromMonarchXp((state.legacyXp ?? 0) + nextEarnedXp).level;
+  const shouldSyncSeedAck =
+    (state.lastAcknowledgedLevel ?? 1) <= 1 &&
+    (state.lastAcknowledgedJob === "Awakened E-Rank Hunter" ||
+      state.lastAcknowledgedJob === "Awakened Player");
+  const seededIdentity = shouldSyncSeedAck
+    ? computePlayerIdentity({
+        ...state,
+        ...reconciled,
+        earnedXp: nextEarnedXp,
+        days: updatedDays,
+      })
+    : null;
+
   return {
     ...state,
     ...reconciled,
@@ -1119,8 +1281,431 @@ export function applyNov30Dec2HistoryBackfill(
     activeBookId: state.activeBookId ?? "bk_1d0ffbb1",
     savedFoods,
     lateNightsSaved: Math.max(state.lateNightsSaved ?? 0, omadCount),
-    earnedXp: Math.max(state.earnedXp ?? 0, minXp),
+    earnedXp: nextEarnedXp,
+    ...(seededIdentity
+      ? {
+          lastAcknowledgedLevel: seededLvl,
+          lastAcknowledgedJob: seededIdentity.jobClass,
+        }
+      : {}),
     days: updatedDays,
+  };
+}
+
+/**
+ * Recompute per-exercise PR/last records and benchBest purely from logged workout days.
+ * Preserves bodyweight exercises with weightKg === 0 without discarding zero loads.
+ */
+export function recomputeExerciseRecordsFromDays(
+  days: Record<string, DayRecord>,
+  prevExerciseLogs?: Record<string, ExerciseProgress>
+): {
+  exerciseLogs: Record<string, ExerciseProgress>;
+  benchBest: MonarchPersistedState["benchBest"];
+} {
+  const exerciseLogs: Record<string, ExerciseProgress> = {};
+  let benchBest: MonarchPersistedState["benchBest"] = {
+    weightKg: 0,
+    reps: 0,
+    e1rm: 0,
+    updatedAt: EPOCH_START_DATE,
+  };
+
+  for (const dt of Object.keys(days ?? {}).sort()) {
+    if (dt < EPOCH_START_DATE) continue;
+    const day = days[dt];
+    if (!day) continue;
+    for (const wo of day.workouts ?? []) {
+      const details: LoggedExerciseDetail[] =
+        wo.exercises && wo.exercises.length > 0
+          ? wo.exercises
+          : wo.benchWeightKg && wo.benchReps && wo.benchWeightKg > 0 && wo.benchReps > 0
+            ? [
+                {
+                  key: "cg_bench_heavy",
+                  name: "Flat Barbell Bench Press",
+                  muscleGroup: "Chest",
+                  sets: [{ setNumber: 1, weightKg: wo.benchWeightKg, reps: wo.benchReps }],
+                  bestE1rm: epley1Rm(wo.benchWeightKg, wo.benchReps),
+                  tonnageKg: wo.benchWeightKg * wo.benchReps,
+                },
+              ]
+            : [];
+
+      for (const ex of details) {
+        if (!ex.key) continue;
+        const validSets = (ex.sets ?? []).filter((st) => st.reps > 0 && st.weightKg >= 0);
+        const bestSet = validSets.reduce<{ weightKg: number; reps: number; score: number } | null>(
+          (best, cur) => {
+            const score = cur.weightKg > 0 ? epley1Rm(cur.weightKg, cur.reps) : cur.reps;
+            if (!best || score >= best.score) {
+              return { weightKg: cur.weightKg, reps: cur.reps, score };
+            }
+            return best;
+          },
+          null
+        );
+        const lastRaw = validSets[validSets.length - 1];
+        const lastWeightKg = bestSet ? bestSet.weightKg : lastRaw?.weightKg ?? 0;
+        const lastReps = bestSet ? bestSet.reps : lastRaw?.reps ?? 0;
+        const entryE1rm =
+          bestSet !== null
+            ? bestSet.score
+            : typeof ex.bestE1rm === "number" && ex.bestE1rm > 0
+              ? ex.bestE1rm
+              : 0;
+        if (lastReps <= 0 && entryE1rm <= 0) continue;
+
+        const prev = exerciseLogs[ex.key];
+        const prevBest = prev?.bestE1rm ?? -1;
+        const needsSpotter =
+          ex.key === "cg_bench_heavy" &&
+          lastWeightKg > 0 &&
+          (lastWeightKg >= 80 ||
+            (benchBest.e1rm > 0 && lastWeightKg >= benchBest.e1rm * 0.85));
+        const spotterOk = !needsSpotter || wo.spotterConfirmed === true;
+        const beatBest = spotterOk && (!prev || entryE1rm >= prevBest);
+        const prevCap =
+          prevExerciseLogs?.[ex.key]?.lastDate === dt
+            ? prevExerciseLogs[ex.key]?.allSetsAtCap
+            : undefined;
+        const nextSpotterConfirmed =
+          ex.key === "cg_bench_heavy"
+            ? spotterOk
+              ? true
+              : prev?.spotterConfirmed ?? false
+            : prev?.spotterConfirmed;
+
+        exerciseLogs[ex.key] = {
+          exerciseId: ex.key,
+          lastWeightKg,
+          lastReps,
+          allSetsAtCap: prevCap ?? prev?.allSetsAtCap,
+          bestWeightKg: beatBest ? lastWeightKg : prev?.bestWeightKg ?? 0,
+          bestReps: beatBest ? lastReps : prev?.bestReps ?? 0,
+          bestE1rm: beatBest ? entryE1rm : prev?.bestE1rm ?? 0,
+          spotterConfirmed: nextSpotterConfirmed,
+          lastDate: dt,
+          sessionsCount: (prev?.sessionsCount ?? 0) + 1,
+        };
+
+        if (
+          ex.key === "cg_bench_heavy" &&
+          lastWeightKg > 0 &&
+          isReliableBenchPrSet(lastReps) &&
+          spotterOk &&
+          entryE1rm > benchBest.e1rm
+        ) {
+          benchBest = {
+            weightKg: lastWeightKg,
+            reps: lastReps,
+            e1rm: entryE1rm,
+            updatedAt: dt,
+          };
+        }
+      }
+    }
+  }
+
+  return { exerciseLogs, benchBest };
+}
+
+/**
+ * Reconcile daily quest sweep validity, streaks, gold debt, and bumped revision on a date mutation.
+ */
+export function reconcileDailySweepAndStreaks(
+  days: Record<string, DayRecord>,
+  state: MonarchPersistedState,
+  dateKey: string,
+  nextEarnedXp: number
+): {
+  days: Record<string, DayRecord>;
+  earnedXp: number;
+  goldDebt: number;
+  bestActiveStreak: number;
+  bestFastingStreak: number;
+  bestCombo: number;
+  lateNightsSaved: number;
+} {
+  const nextDays = { ...days };
+  const target = nextDays[dateKey];
+  let adjustedXp = nextEarnedXp;
+
+  if (target) {
+    let workingDay = target;
+    if (workingDay.dinnerSkipped && !isOmadWindowAdhered(workingDay, state.kcalTarget)) {
+      const sealRevoke =
+        workingDay.xpLedger?.omadEarlySealXp ??
+        (workingDay.earlySealXpAwarded ? 30 : 0);
+      adjustedXp = Math.max(0, adjustedXp - sealRevoke);
+      workingDay = {
+        ...workingDay,
+        dinnerSkipped: false,
+        omadSealedAtIso: undefined,
+        earlySealXpAwarded: false,
+        xpLedger: workingDay.xpLedger
+          ? { ...workingDay.xpLedger, omadEarlySealXp: 0 }
+          : undefined,
+      };
+    }
+
+    const totals = getDailyTotals(workingDay, state.kcalTarget, state.proteinTargetG);
+    const dailyQuestOk = computeDailyQuestStatus(
+      workingDay,
+      totals,
+      state.readingMinPages || 5,
+      state.stepTarget || 12000
+    ).allDone;
+    if (workingDay.dailyQuestSweepXpAwarded && !dailyQuestOk) {
+      const sweepXp = workingDay.xpLedger?.dailyQuestSweepXp ?? 50;
+      adjustedXp = Math.max(0, adjustedXp - sweepXp);
+      workingDay = {
+        ...workingDay,
+        dailyQuestSweepXpAwarded: false,
+        xpLedger: workingDay.xpLedger ? { ...workingDay.xpLedger, dailyQuestSweepXp: 0 } : undefined,
+      };
+    }
+    nextDays[dateKey] = bumpDayRevision(workingDay);
+  }
+
+  const daysWithTrialCheck = Object.keys(nextDays).some(
+    (dk) => (nextDays[dk]?.ironTrialSurgesClaimed?.length ?? 0) > 0
+  );
+  if (daysWithTrialCheck) {
+    const recomputedRecs = recomputeExerciseRecordsFromDays(nextDays, state.exerciseLogs);
+    const trialsNow = computeIronTrials(
+      {
+        ...state,
+        days: nextDays,
+        benchBest: recomputedRecs.benchBest,
+        exerciseLogs: recomputedRecs.exerciseLogs,
+      },
+      dateKey
+    );
+    for (const dk of Object.keys(nextDays)) {
+      const dayItem = nextDays[dk];
+      const prevClaimed = dayItem?.ironTrialSurgesClaimed ?? [];
+      if (prevClaimed.length === 0) continue;
+      const keptByTrial: Record<string, number> = {};
+      const keptClaimed = prevClaimed.filter((tok) => {
+        const matchedTrial = trialsNow.find(
+          (t) => tok === t.id || tok.startsWith(`${t.id}_`) || tok.startsWith(`${t.id}:`)
+        );
+        if (!matchedTrial) return true;
+        const clearedWaves = matchedTrial.waves.filter((w) => w.cleared).length;
+        const waveMatch = /(?:_w|:w|:)(\d+)$/i.exec(tok);
+        if (waveMatch) {
+          const waveIdx = Number(waveMatch[1]);
+          if (waveIdx >= 1 && waveIdx <= matchedTrial.waves.length) {
+            return Boolean(matchedTrial.waves[waveIdx - 1]?.cleared);
+          }
+          const byTarget = matchedTrial.waves.find((w) => w.targetKg === waveIdx);
+          if (byTarget) return byTarget.cleared;
+        }
+        const curCount = keptByTrial[matchedTrial.id] ?? 0;
+        if (curCount < clearedWaves) {
+          keptByTrial[matchedTrial.id] = curCount + 1;
+          return true;
+        }
+        return false;
+      });
+      if (keptClaimed.length < prevClaimed.length) {
+        const prevTrialXp = dayItem.xpLedger?.ironTrialXp ?? 0;
+        const revokedCount = prevClaimed.length - keptClaimed.length;
+        const unitXp =
+          prevClaimed.length > 0 && prevTrialXp > 0
+            ? prevTrialXp / prevClaimed.length
+            : 50;
+        const revokeXp = Math.round(unitXp * revokedCount);
+        adjustedXp = Math.max(0, adjustedXp - revokeXp);
+        nextDays[dk] = bumpDayRevision({
+          ...dayItem,
+          ironTrialSurgesClaimed: keptClaimed,
+          xpLedger: {
+            ...(dayItem.xpLedger ?? {}),
+            ironTrialXp: Math.max(0, prevTrialXp - revokeXp),
+          },
+        });
+      }
+    }
+  }
+
+  const minXp = computeMinimumEarnedXpFromDays(nextDays);
+  const clampedXp = Math.max(minXp, adjustedXp);
+  const bestHist = computeBestHistoricalStreaks(nextDays);
+  const omadCount = Object.values(nextDays).filter((d) => Boolean(d?.dinnerSkipped)).length;
+  const candidateIdentity = computePlayerIdentity({
+    ...state,
+    days: nextDays,
+    earnedXp: clampedXp,
+    goldDebt: 0,
+  });
+  const nextGoldDebt = Math.max(
+    0,
+    (state.goldSpent ?? 0) - candidateIdentity.totalGoldEarned
+  );
+
+  return {
+    days: nextDays,
+    earnedXp: clampedXp,
+    goldDebt: nextGoldDebt,
+    bestActiveStreak: bestHist.bestActiveStreak,
+    bestFastingStreak: bestHist.bestFastingStreak,
+    bestCombo: bestHist.bestCombo,
+    lateNightsSaved: omadCount,
+  };
+}
+
+/**
+ * Idempotent v3.6.4 -> v4.0 migration:
+ * - Backfills normalized exerciseDetails onto Nov 30 (wo_94290b99) & Dec 2 (wo_937884ab) before recompute
+ * - Strips removed "tank" shadow & removes legacy theme passes
+ * - Clamps kcalTarget >= 1650 (MIN_TARGET_KCAL)
+ * - Resets synthetic 50x15=75 benchBest only when zero epoch bench logs exist (keeping 60x8=76)
+ * - Migrates XP curve proportionally once via xpCurveMigratedV4 into legacyXp
+ */
+export function migrateV364ToV40(state: MonarchPersistedState): MonarchPersistedState {
+  const days: Record<string, DayRecord> = { ...(state.days ?? {}) };
+  let didTouchNovDec = false;
+
+  const nov30 = days["2026-11-30"];
+  if (nov30?.workouts?.some((w) => w.id === "wo_94290b99" && !w.exercises?.length)) {
+    didTouchNovDec = true;
+    days["2026-11-30"] = {
+      ...nov30,
+      workouts: nov30.workouts.map((w) =>
+        w.id === "wo_94290b99" && !w.exercises?.length ? { ...w, exercises: NOV30_EXERCISES } : w
+      ),
+    };
+  }
+  const dec2 = days["2026-12-02"];
+  if (dec2?.workouts?.some((w) => w.id === "wo_937884ab" && !w.exercises?.length)) {
+    didTouchNovDec = true;
+    days["2026-12-02"] = {
+      ...dec2,
+      workouts: dec2.workouts.map((w) =>
+        w.id === "wo_937884ab" && !w.exercises?.length ? { ...w, exercises: DEC2_EXERCISES } : w
+      ),
+    };
+  }
+
+  const sanitizedShadows = Array.from(
+    new Set(
+      (state.extractedShadowIds ?? ["igris"]).filter(
+        (id) => id !== "tank"
+      )
+    )
+  );
+  if (sanitizedShadows.length === 0) {
+    sanitizedShadows.push("igris");
+  }
+
+  const rawGrades = { ...(state.shadowGrades ?? {}) } as Record<string, ShadowGrade>;
+  delete rawGrades.tank;
+  const shadowGrades: Partial<Record<ShadowId, ShadowGrade>> = {
+    igris: 1,
+    ...(rawGrades as Partial<Record<ShadowId, ShadowGrade>>),
+  };
+
+  const nextExerciseLogs = { ...(state.exerciseLogs ?? {}) };
+  let nextBenchBest = state.benchBest ?? {
+    weightKg: 0,
+    reps: 0,
+    e1rm: 0,
+    updatedAt: EPOCH_START_DATE,
+  };
+
+  if (didTouchNovDec || !state.v4LedgerMigrated) {
+    const recomputed = recomputeExerciseRecordsFromDays(days, nextExerciseLogs);
+    if (Object.keys(recomputed.exerciseLogs).length > 0) {
+      for (const [k, rec] of Object.entries(recomputed.exerciseLogs)) {
+        const existing = nextExerciseLogs[k];
+        if (!existing) {
+          nextExerciseLogs[k] = rec;
+        } else {
+          nextExerciseLogs[k] = {
+            ...existing,
+            bestWeightKg:
+              rec.bestE1rm >= existing.bestE1rm ? rec.bestWeightKg : existing.bestWeightKg,
+            bestReps: rec.bestE1rm >= existing.bestE1rm ? rec.bestReps : existing.bestReps,
+            bestE1rm: Math.max(existing.bestE1rm, rec.bestE1rm),
+            sessionsCount: Math.max(existing.sessionsCount ?? 0, rec.sessionsCount),
+            lastDate: existing.lastDate > rec.lastDate ? existing.lastDate : rec.lastDate,
+          };
+        }
+      }
+    }
+    if (recomputed.benchBest.e1rm > 0) {
+      if (
+        nextBenchBest.e1rm === 0 ||
+        recomputed.benchBest.e1rm >= nextBenchBest.e1rm ||
+        (nextBenchBest.weightKg === 50 && nextBenchBest.reps === 15 && nextBenchBest.e1rm === 75)
+      ) {
+        nextBenchBest = recomputed.benchBest;
+      }
+    }
+  }
+
+  const hasEpochBenchSessions =
+    Object.values(days).some((d) =>
+      (d?.workouts ?? []).some(
+        (w) =>
+          (w.benchWeightKg && w.benchWeightKg > 0) ||
+          (w.exercises ?? []).some((e) => e.key === "cg_bench_heavy")
+      )
+    ) || (nextExerciseLogs.cg_bench_heavy?.sessionsCount ?? 0) > 0;
+
+  if (
+    !hasEpochBenchSessions &&
+    nextBenchBest.weightKg === 50 &&
+    nextBenchBest.reps === 15 &&
+    nextBenchBest.e1rm === 75
+  ) {
+    nextBenchBest = {
+      weightKg: 0,
+      reps: 0,
+      e1rm: 0,
+      updatedAt: EPOCH_START_DATE,
+    };
+  }
+
+  let nextLegacyXp = state.legacyXp ?? 0;
+  let xpCurveMigratedV4 = state.xpCurveMigratedV4 === true;
+  if (!xpCurveMigratedV4) {
+    const oldTotalXp = Math.max(0, (state.legacyXp ?? 0) + (state.earnedXp ?? 0));
+    const delta = oldTotalXp > 0 ? computeV4LevelMigrationDelta(oldTotalXp) : 0;
+    nextLegacyXp = Math.max(0, nextLegacyXp + delta);
+    xpCurveMigratedV4 = true;
+  }
+
+  const clampedKcalTarget = Math.max(MIN_TARGET_KCAL, state.kcalTarget || 1800);
+
+  if (
+    state.v4LedgerMigrated &&
+    xpCurveMigratedV4 &&
+    !didTouchNovDec &&
+    clampedKcalTarget === state.kcalTarget &&
+    sanitizedShadows.length === (state.extractedShadowIds?.length ?? 0)
+  ) {
+    return state;
+  }
+
+  return {
+    ...state,
+    days,
+    v4LedgerMigrated: true,
+    xpCurveMigratedV4,
+    legacyXp: nextLegacyXp,
+    kcalTarget: clampedKcalTarget,
+    extractedShadowIds: sanitizedShadows,
+    shadowGrades,
+    exerciseLogs: nextExerciseLogs,
+    benchBest: nextBenchBest,
+    amnestyBlocks: state.amnestyBlocks ?? 2,
+    breathGuard: state.breathGuard ?? { active: false },
+    goldDebt: state.goldDebt ?? 0,
+    syncedDateKeys: state.syncedDateKeys ?? [],
+    pushedRevisionByDate: state.pushedRevisionByDate ?? {},
   };
 }
 
@@ -1129,7 +1714,7 @@ export function applyShadowStateReset(state: MonarchPersistedState): MonarchPers
     return state;
   }
 
-  const streak = computeStreakAndCombo(state.days ?? {});
+  const bestHist = computeBestHistoricalStreaks(state.days ?? {});
   return {
     ...state,
     shadowStateResetV1: true,
@@ -1138,9 +1723,9 @@ export function applyShadowStateReset(state: MonarchPersistedState): MonarchPers
     debloatMode: false,
     swappedExercises: {},
     lastDeloadDate: null,
-    bestActiveStreak: streak.activeStreak,
-    bestFastingStreak: streak.fastingStreak,
-    bestCombo: streak.comboDay,
+    bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, bestHist.bestActiveStreak),
+    bestFastingStreak: Math.max(state.bestFastingStreak ?? 0, bestHist.bestFastingStreak),
+    bestCombo: Math.max(state.bestCombo ?? 0, bestHist.bestCombo),
   };
 }
 
@@ -1160,16 +1745,16 @@ function reconcileWeightAndRecords(
   const rawWeight = hasAnyWeighIn ? trend.latestRawKg : state.rawWeight;
   const bestWeightEma = Math.min(state.bestWeightEma || weightEma, trend.bestEmaKg, weightEma);
   const slainBossIds = syncBossSlainIds(state.slainBossIds ?? [], weightEma);
-  const streak = computeStreakAndCombo(state.days);
+  const bestHist = computeBestHistoricalStreaks(state.days);
 
   return {
     weightEma,
     rawWeight,
     bestWeightEma,
     slainBossIds,
-    bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
-    bestFastingStreak: Math.max(state.bestFastingStreak ?? 0, streak.fastingStreak),
-    bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
+    bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, bestHist.bestActiveStreak),
+    bestFastingStreak: Math.max(state.bestFastingStreak ?? 0, bestHist.bestFastingStreak),
+    bestCombo: Math.max(state.bestCombo ?? 0, bestHist.bestCombo),
   };
 }
 
@@ -1299,15 +1884,59 @@ export const useMonarchStore = create<MonarchStore>()(
 
       applyMigrationsIfNeeded: () =>
         set((s) => {
-          const migrated = applyShadowStateReset(
-            applyNov30Dec2HistoryBackfill(
-              applyDec2BadmintonBackfill(applyDec1BbqBackfill(applyNov30CleanStart(s)))
+          const migrated = migrateV364ToV40(
+            applyShadowStateReset(
+              applyNov30Dec2HistoryBackfill(
+                applyDec2BadmintonBackfill(applyDec1BbqBackfill(applyNov30CleanStart(s)))
+              )
             )
           );
           const minXp = computeMinimumEarnedXpFromDays(migrated.days);
-          return migrated.earnedXp < minXp
-            ? { ...migrated, earnedXp: minXp }
-            : migrated;
+          const nextEarnedXp = Math.max(migrated.earnedXp, minXp);
+          const bestHist = computeBestHistoricalStreaks(migrated.days);
+          const bestActiveStreak = Math.max(
+            migrated.bestActiveStreak ?? 0,
+            bestHist.bestActiveStreak
+          );
+          const bestFastingStreak = Math.max(
+            migrated.bestFastingStreak ?? 0,
+            bestHist.bestFastingStreak
+          );
+          const bestCombo = Math.max(migrated.bestCombo ?? 0, bestHist.bestCombo);
+          const needAckFix =
+            migrated.lastAcknowledgedJob === "Awakened E-Rank Hunter";
+          const nextAck = needAckFix
+            ? (() => {
+                const lvl = levelFromMonarchXp(
+                  (migrated.legacyXp ?? 0) + nextEarnedXp
+                ).level;
+                const id = computePlayerIdentity({
+                  ...migrated,
+                  earnedXp: nextEarnedXp,
+                });
+                return {
+                  lastAcknowledgedLevel: lvl,
+                  lastAcknowledgedJob: id.jobClass,
+                };
+              })()
+            : null;
+          if (
+            nextEarnedXp === migrated.earnedXp &&
+            bestActiveStreak === migrated.bestActiveStreak &&
+            bestFastingStreak === migrated.bestFastingStreak &&
+            bestCombo === migrated.bestCombo &&
+            !nextAck
+          ) {
+            return migrated;
+          }
+          return {
+            ...migrated,
+            earnedXp: nextEarnedXp,
+            bestActiveStreak,
+            bestFastingStreak,
+            bestCombo,
+            ...(nextAck ?? {}),
+          };
         }),
 
       dismissCoachBanner: () =>
@@ -1835,26 +2464,56 @@ export const useMonarchStore = create<MonarchStore>()(
             : kind === "electrolytes"
               ? "electrolytesDone"
               : "creatineDone";
+        const ledgerField =
+          kind === "water"
+            ? "ritualWaterXp"
+            : kind === "electrolytes"
+              ? "ritualElectrolytesXp"
+              : "ritualCreatineXp";
+        const flatXp = kind === "water" ? 15 : 5;
         const nextDone = !Boolean(existing[field]);
         const prevRitualXp = existing.ritualXpAwarded ?? {};
-        const alreadyXp = Boolean(prevRitualXp[kind]);
-        const xpAwarded = nextDone && !alreadyXp ? 5 : 0;
+        const prevLedger = existing.xpLedger ?? {};
+        const prevGrantedXp =
+          prevLedger[ledgerField] ?? (prevRitualXp[kind] ? flatXp : 0);
 
-        set({
-          earnedXp: state.earnedXp + xpAwarded,
-          days: {
-            ...state.days,
-            [key]: {
-              ...existing,
-              [field]: nextDone,
-              ...(kind === "water" ? { waterLiters: nextDone ? 4 : 0 } : {}),
-              ritualXpAwarded: {
-                ...prevRitualXp,
-                [kind]: alreadyXp || nextDone,
-              },
-            },
+        let xpAwarded = 0;
+        let nextEarnedXp = state.earnedXp;
+        let nextLedgerField = prevGrantedXp;
+        if (nextDone) {
+          xpAwarded = prevGrantedXp > 0 ? 0 : flatXp;
+          nextEarnedXp = state.earnedXp + xpAwarded;
+          nextLedgerField = prevGrantedXp > 0 ? prevGrantedXp : flatXp;
+        } else {
+          // B-P1-07 full undo: revert granted XP for unchecked ritual cleanly
+          xpAwarded = -prevGrantedXp;
+          nextEarnedXp = Math.max(0, state.earnedXp - prevGrantedXp);
+          nextLedgerField = 0;
+        }
+
+        const nextDay: DayRecord = bumpDayRevision({
+          ...existing,
+          [field]: nextDone,
+          ...(kind === "water" ? { waterLiters: nextDone ? 4 : 0 } : {}),
+          ritualXpAwarded: {
+            ...prevRitualXp,
+            [kind]: nextDone,
+          },
+          xpLedger: {
+            ...prevLedger,
+            [ledgerField]: nextLedgerField,
           },
         });
+        const nextDays = { ...state.days, [key]: nextDay };
+        const minXp = computeMinimumEarnedXpFromDays(nextDays);
+        set({
+          earnedXp: Math.max(minXp, nextEarnedXp),
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
+          days: nextDays,
+        });
+        if (nextDone && xpAwarded > 0) {
+          dispatchCue("system_ping");
+        }
         return { done: nextDone, xpAwarded };
       },
 
@@ -1871,24 +2530,42 @@ export const useMonarchStore = create<MonarchStore>()(
             : Math.max(0, Math.min(4, cur + delta));
         const waterDone = next >= 4;
         const prevRitualXp = existing.ritualXpAwarded ?? {};
-        const alreadyXp = Boolean(prevRitualXp.water);
-        const xpAwarded = waterDone && !alreadyXp ? applyMonarchXpBonus(15, state) : 0;
+        const prevLedger = existing.xpLedger ?? {};
+        const prevWaterXp =
+          prevLedger.ritualWaterXp ?? (prevRitualXp.water ? 15 : 0);
 
-        set({
-          earnedXp: state.earnedXp + xpAwarded,
-          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
-          days: {
-            ...state.days,
-            [key]: {
-              ...existing,
-              waterLiters: next,
-              waterDone,
-              ritualXpAwarded: {
-                ...prevRitualXp,
-                water: alreadyXp || waterDone,
-              },
-            },
+        let xpAwarded = 0;
+        let nextEarnedXp = state.earnedXp;
+        let nextWaterXp = prevWaterXp;
+        if (waterDone && !prevRitualXp.water && prevWaterXp === 0) {
+          xpAwarded = 15;
+          nextEarnedXp += xpAwarded;
+          nextWaterXp = xpAwarded;
+        } else if (!waterDone && prevWaterXp > 0) {
+          xpAwarded = -prevWaterXp;
+          nextEarnedXp = Math.max(0, nextEarnedXp - prevWaterXp);
+          nextWaterXp = 0;
+        }
+
+        const nextDay: DayRecord = bumpDayRevision({
+          ...existing,
+          waterLiters: next,
+          waterDone,
+          ritualXpAwarded: {
+            ...prevRitualXp,
+            water: waterDone,
           },
+          xpLedger: {
+            ...prevLedger,
+            ritualWaterXp: nextWaterXp,
+          },
+        });
+        const nextDays = { ...state.days, [key]: nextDay };
+        const minXp = computeMinimumEarnedXpFromDays(nextDays);
+        set({
+          earnedXp: Math.max(minXp, nextEarnedXp),
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
+          days: nextDays,
         });
         return { waterLiters: next, waterDone, xpAwarded };
       },
@@ -1983,54 +2660,52 @@ export const useMonarchStore = create<MonarchStore>()(
         };
 
         const nextGoldSpent = (state.goldSpent ?? 0) + item.costGold;
+        const nextGoldDebt = computeSyncedGoldDebt({
+          ...state,
+          goldSpent: nextGoldSpent,
+        });
         const nextPurchases = [...(state.storePurchases ?? []), purchase];
 
         if (item.category === "theme" && item.themeId) {
           existingThemes.add(item.themeId);
           set({
             goldSpent: nextGoldSpent,
+            goldDebt: nextGoldDebt,
             storePurchases: nextPurchases,
             unlockedThemeIds: Array.from(existingThemes),
             activeThemeId: item.themeId,
           });
-        } else if (item.id === "pass_guilt_free_feast") {
-          const key = getTodayKey();
-          const existing = state.days[key] ?? createEmptyDay(key);
+        } else if (item.consumableId === "whetstone") {
           set({
             goldSpent: nextGoldSpent,
+            goldDebt: nextGoldDebt,
             storePurchases: nextPurchases,
-            pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
-            days: {
-              ...state.days,
-              [key]: {
-                ...existing,
-                dinnerOutMode: true,
-                dinnerSkipped: false,
-              },
-            },
+            consumableWhetstoneCount: (state.consumableWhetstoneCount ?? 0) + 1,
           });
-        } else if (item.id === "pass_recovery_spa") {
-          const key = getTodayKey();
-          const existing = state.days[key] ?? createEmptyDay(key);
+        } else if (item.consumableId === "shadow_banner") {
           set({
             goldSpent: nextGoldSpent,
+            goldDebt: nextGoldDebt,
             storePurchases: nextPurchases,
-            pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
-            days: {
-              ...state.days,
-              [key]: {
-                ...existing,
-                restDay: true,
-              },
-            },
+            consumableShadowBannerCount: (state.consumableShadowBannerCount ?? 0) + 1,
+          });
+        } else if (item.consumableId === "red_gate_key") {
+          set({
+            goldSpent: nextGoldSpent,
+            goldDebt: nextGoldDebt,
+            storePurchases: nextPurchases,
+            consumableRedGateKeyCount: (state.consumableRedGateKeyCount ?? 0) + 1,
           });
         } else {
           set({
             goldSpent: nextGoldSpent,
+            goldDebt: nextGoldDebt,
             storePurchases: nextPurchases,
           });
         }
 
+        flushPendingStorageWrites();
+        dispatchCue("system_ping");
         fireBackupIfConfigured(state.webhookUrl, get().backupSnapshotToLedger);
         return {
           ok: true,
@@ -2052,16 +2727,37 @@ export const useMonarchStore = create<MonarchStore>()(
         if (existing.survivalFloorCleared || existing.workouts.length > 0) {
           return { xpAwarded: 0, alreadyCleared: true };
         }
-        const xpAwarded = applyMonarchXpBonus(35, state);
+        const xpAwarded = applyMonarchXpBonus(50, state);
         const updatedDays = {
           ...state.days,
-          [key]: { ...existing, survivalFloorCleared: true, restDay: false },
+          [key]: bumpDayRevision({
+            ...existing,
+            survivalFloorCleared: true,
+            independentSurvivalFloor: true,
+            restDay: false,
+            xpLedger: {
+              ...(existing.xpLedger ?? {}),
+              survivalFloorXp: xpAwarded,
+            },
+          }),
         };
         const streak = computeStreakAndCombo(updatedDays);
+        const bestHist = computeBestHistoricalStreaks(updatedDays);
+        const nextEarnedXp = state.earnedXp + xpAwarded;
+        const nextGoldDebt = computeSyncedGoldDebt({
+          ...state,
+          earnedXp: nextEarnedXp,
+          days: updatedDays,
+        });
         set({
-          earnedXp: state.earnedXp + xpAwarded,
-          bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
-          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
+          earnedXp: nextEarnedXp,
+          goldDebt: nextGoldDebt,
+          bestActiveStreak: Math.max(
+            state.bestActiveStreak ?? 0,
+            streak.activeStreak,
+            bestHist.bestActiveStreak
+          ),
+          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay, bestHist.bestCombo),
           pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
           days: updatedDays,
         });
@@ -2078,24 +2774,31 @@ export const useMonarchStore = create<MonarchStore>()(
         }
 
         const xpAwarded = applyMonarchXpBonus(40, state);
-        const nextDay: DayRecord = {
+        const nextDay: DayRecord = bumpDayRevision({
           ...existing,
           penaltyQuestCleared: true,
           penaltyQuestChoice: choice,
           restDay: false,
-        };
+          xpLedger: {
+            ...(existing.xpLedger ?? {}),
+            penaltyQuestXp: xpAwarded,
+          },
+        });
 
-        if (choice === "walk_10m") {
+        if (choice === "walk_10m" || choice === "recovery_walk_20m") {
           const entry: MovementLogEntry = {
             id: makeId("mv"),
             timeIso: makeTimeIsoForDate(key),
             kind: "brisk_walk",
-            label: "Penalty Quest: 10m+ Walk",
+            label:
+              choice === "recovery_walk_20m"
+                ? "Recovery Gate: 20m Walk"
+                : "Recovery Gate: 10m+ Walk",
             grantsFlex: false,
             xpAwarded: 0,
           };
           nextDay.movements = [...(existing.movements ?? []), entry];
-        } else if (choice === "pushups_20") {
+        } else if (choice === "zone1_squats_5m" || choice === "mobility_5m" || choice === "pushups_20") {
           nextDay.survivalFloorCleared = true;
         } else if (choice === "hydration_4l") {
           nextDay.waterLiters = 4;
@@ -2106,11 +2809,18 @@ export const useMonarchStore = create<MonarchStore>()(
           ...state.days,
           [key]: nextDay,
         };
-        const streak = computeStreakAndCombo(updatedDays);
+        const bestHist = computeBestHistoricalStreaks(updatedDays);
+        const nextEarnedXp = state.earnedXp + xpAwarded;
+        const nextGoldDebt = computeSyncedGoldDebt({
+          ...state,
+          earnedXp: nextEarnedXp,
+          days: updatedDays,
+        });
         set({
-          earnedXp: state.earnedXp + xpAwarded,
-          bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
-          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
+          earnedXp: nextEarnedXp,
+          goldDebt: nextGoldDebt,
+          bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, bestHist.bestActiveStreak),
+          bestCombo: Math.max(state.bestCombo ?? 0, bestHist.bestCombo),
           pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
           days: updatedDays,
         });
@@ -2151,9 +2861,352 @@ export const useMonarchStore = create<MonarchStore>()(
             ...evaluation.newlyUnlocked.map((s) => s.id),
           ])
         );
-        set({ extractedShadowIds: merged });
+        const nextGrades: Partial<Record<ShadowId, ShadowGrade>> = {
+          igris: 1,
+          ...(state.shadowGrades ?? {}),
+        };
+        for (const s of evaluation.newlyUnlocked) {
+          const sid = s.id as ShadowId;
+          if (!nextGrades[sid]) {
+            nextGrades[sid] = 1;
+          }
+          set((cur) => ({
+            ariseQueue: [
+              ...(cur.ariseQueue ?? []),
+              {
+                id: s.id,
+                name: s.name,
+                title: s.title,
+                subtitle: s.reason,
+              },
+            ],
+          }));
+        }
+        set({ extractedShadowIds: merged, shadowGrades: nextGrades });
+        emitVfx({
+          kind: "shadow_arise",
+          tone: "violet",
+          label: evaluation.newlyUnlocked.map((x) => x.name).join(", "),
+        });
         fireBackupIfConfigured(state.webhookUrl, get().backupSnapshotToLedger);
         return evaluation.newlyUnlocked;
+      },
+
+      upgradeShadowGrade: (shadowId) => {
+        const state = get();
+        const extracted = state.extractedShadowIds ?? ["igris"];
+        if (!extracted.includes(shadowId)) {
+          return {
+            ok: false,
+            grade: 1,
+            costGold: 0,
+            reason: "Shadow not extracted yet.",
+          };
+        }
+        const curGrade = (state.shadowGrades?.[shadowId] ?? 1) as ShadowGrade;
+        if (curGrade >= 4) {
+          return {
+            ok: false,
+            grade: 4,
+            costGold: 0,
+            reason: "Already at Grand Marshal Grade 4.",
+          };
+        }
+        const nextGrade = (curGrade + 1) as ShadowGrade;
+        const costGold = SHADOW_GRADING_COSTS[nextGrade] ?? 200;
+        const identity = computePlayerIdentity(state);
+        if (identity.goldBalance < costGold) {
+          return {
+            ok: false,
+            grade: curGrade,
+            costGold,
+            reason: `Need ${(costGold - identity.goldBalance).toLocaleString()} more Gold.`,
+          };
+        }
+        const purchase: StorePurchaseEntry = {
+          id: makeId("pur"),
+          itemId: `shadow_grade_${shadowId}_${nextGrade}`,
+          name: `Shadow Promotion: ${shadowId.toUpperCase()} Grade ${nextGrade}`,
+          category: "consumable",
+          costGold,
+          purchasedAtIso: new Date().toISOString(),
+        };
+        set({
+          goldSpent: (state.goldSpent ?? 0) + costGold,
+          storePurchases: [...(state.storePurchases ?? []), purchase],
+          shadowGrades: {
+            ...(state.shadowGrades ?? { igris: 1 }),
+            [shadowId]: nextGrade,
+          },
+        });
+        flushPendingStorageWrites();
+        dispatchCue("system_ping");
+        fireBackupIfConfigured(state.webhookUrl, get().backupSnapshotToLedger);
+        return { ok: true, grade: nextGrade, costGold };
+      },
+
+      toggleBreathGuard: (active, reason) => {
+        const state = get();
+        const prevActive = Boolean(state.breathGuard?.active);
+        const nextActive = active !== undefined ? active : !prevActive;
+        const todayKey = getTodayKey();
+        const nextGuard: BreathGuardState = {
+          active: nextActive,
+          armedDate: nextActive ? todayKey : state.breathGuard?.armedDate,
+          reason: nextActive ? reason?.trim() || "Manual Foracort G Guard" : undefined,
+          source: "manual",
+          calmDays: nextActive ? 0 : state.breathGuard?.calmDays,
+        };
+        set({ breathGuard: nextGuard });
+        fireBackupIfConfigured(state.webhookUrl, get().backupSnapshotToLedger);
+      },
+
+      setAudioPrefs: (patch) => {
+        const state = get();
+        const audioMuted =
+          patch.audioMuted !== undefined ? Boolean(patch.audioMuted) : Boolean(state.audioMuted);
+        const hapticMode: HapticMode = patch.hapticMode ?? state.hapticMode ?? "full";
+        const masterVolume =
+          patch.masterVolume !== undefined
+            ? Math.max(0, Math.min(1, patch.masterVolume))
+            : state.masterVolume ?? 0.85;
+        setAudioMuted(audioMuted);
+        setHapticMode(hapticMode);
+        setMasterVolume(masterVolume);
+        setNativeAudioPrefs(audioMuted, hapticMode);
+        set({ audioMuted, hapticMode, masterVolume });
+      },
+
+      completeUrgeSurf: (targetDateKey) => {
+        const key = resolveTargetDateKey(targetDateKey);
+        const state = get();
+        const existing = state.days[key] ?? createEmptyDay(key);
+        const prevCount = existing.urgeSurfsCompleted ?? 0;
+        const alreadyXp = (existing.xpLedger?.urgeSurfXp ?? 0) > 0;
+        const xpAwarded = alreadyXp ? 0 : 15;
+        const nextDay: DayRecord = bumpDayRevision({
+          ...existing,
+          urgeSurfsCompleted: prevCount + 1,
+          xpLedger: {
+            ...(existing.xpLedger ?? {}),
+            urgeSurfXp: alreadyXp ? existing.xpLedger?.urgeSurfXp : xpAwarded,
+          },
+        });
+        set({
+          earnedXp: state.earnedXp + xpAwarded,
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
+          days: { ...state.days, [key]: nextDay },
+        });
+        playUrgePulse();
+        emitVfx({ kind: "urge_pulse", tone: "violet" });
+        fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
+        return { xpAwarded };
+      },
+
+      logNightBridge: (targetDateKey) => {
+        const key = targetDateKey ?? resolvePriorNightDateKey();
+        const state = get();
+        const existing = state.days[key] ?? createEmptyDay(key);
+        if (existing.nightBridgeUsed) {
+          return { xpAwarded: 0, goldEarned: 0 };
+        }
+        const xpAwarded = applyMonarchXpBonus(25, state);
+        const goldEarned = 25;
+        const nextDay: DayRecord = bumpDayRevision({
+          ...existing,
+          nightBridgeUsed: true,
+          survivalFloorCleared: true,
+          restDay: false,
+          xpLedger: {
+            ...(existing.xpLedger ?? {}),
+            nightBridgeXp: xpAwarded,
+          },
+        });
+        const nextDays = { ...state.days, [key]: nextDay };
+        const streak = computeStreakAndCombo(nextDays);
+        const bestHist = computeBestHistoricalStreaks(nextDays);
+        const nextEarnedXp = state.earnedXp + xpAwarded;
+        const nextGoldDebt = computeSyncedGoldDebt({
+          ...state,
+          earnedXp: nextEarnedXp,
+          days: nextDays,
+        });
+        set({
+          earnedXp: nextEarnedXp,
+          goldDebt: nextGoldDebt,
+          bestActiveStreak: Math.max(
+            state.bestActiveStreak ?? 0,
+            streak.activeStreak,
+            bestHist.bestActiveStreak
+          ),
+          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay, bestHist.bestCombo),
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
+          days: nextDays,
+        });
+        fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
+        return { xpAwarded, goldEarned };
+      },
+
+      activateAmnestyPause: (targetDateKey) => {
+        const key = resolveTargetDateKey(targetDateKey);
+        const state = get();
+        const remaining = Math.max(0, state.amnestyBlocks ?? 2);
+        const existing = state.days[key] ?? createEmptyDay(key);
+        if (existing.amnestyTagged) {
+          return { ok: true, remaining };
+        }
+        if (remaining <= 0) {
+          return { ok: false, reason: "No Amnesty blocks remaining (2 max).", remaining: 0 };
+        }
+        const nextRemaining = remaining - 1;
+        const nextDay: DayRecord = bumpDayRevision({
+          ...existing,
+          amnestyTagged: true,
+          restDay: true,
+        });
+        const nextDays = { ...state.days, [key]: nextDay };
+        set({
+          amnestyBlocks: nextRemaining,
+          lastAmnestyDate: key,
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
+          days: nextDays,
+        });
+        fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
+        return { ok: true, remaining: nextRemaining };
+      },
+
+      startRedGateKeyChallenge: (weekKey) => {
+        const state = get();
+        const curChallenge = state.activeRedGateKeyChallenge;
+        if (curChallenge && !curChallenge.expired && !curChallenge.cleared) {
+          return { ok: false, reason: "Red Gate challenge already active." };
+        }
+        if ((state.consumableRedGateKeyCount ?? 0) < 1) {
+          return { ok: false, reason: "Purchase a Red Gate Key from System Store first." };
+        }
+        const resolvedWeek = weekKey ?? getMondayKey();
+        set({
+          consumableRedGateKeyCount: (state.consumableRedGateKeyCount ?? 1) - 1,
+          activeRedGateKeyChallenge: {
+            id: makeId("rgk"),
+            startedAtIso: new Date().toISOString(),
+            targetWeekKey: resolvedWeek,
+            setsRequired: 4,
+            completedWorkouts: 0,
+          },
+        });
+        flushPendingStorageWrites();
+        fireBackupIfConfigured(state.webhookUrl, get().backupSnapshotToLedger);
+        return { ok: true };
+      },
+
+      setWeeklyGateContract: (input) => {
+        const state = get();
+        const wk = input.weekKey ?? getMondayKey();
+        set({
+          redGateByWeek: {
+            ...(state.redGateByWeek ?? {}),
+            [wk]: {
+              weekKey: wk,
+              kind: input.kind,
+              committedWorkouts:
+                input.committedWorkouts ?? (input.kind === "red_gate" ? 4 : 3),
+              committedZone2Min: input.committedZone2Min ?? 90,
+            },
+          },
+        });
+        fireBackupIfConfigured(state.webhookUrl, get().backupSnapshotToLedger);
+      },
+
+      claimIronTrialSurges: (trialIds) => {
+        const key = getTodayKey();
+        const state = get();
+        const existing = state.days[key] ?? createEmptyDay(key);
+        const already = new Set(existing.ironTrialSurgesClaimed ?? []);
+        const newlyClaimed = trialIds.filter((id) => Boolean(id) && !already.has(id));
+        if (newlyClaimed.length === 0) {
+          return { xpAwarded: 0, newlyClaimed: [] };
+        }
+        const xpAwarded = applyMonarchXpBonus(newlyClaimed.length * 50, state);
+        const mergedClaimed = [...Array.from(already), ...newlyClaimed];
+        const nextDay: DayRecord = bumpDayRevision({
+          ...existing,
+          ironTrialSurgesClaimed: mergedClaimed,
+          xpLedger: {
+            ...(existing.xpLedger ?? {}),
+            ironTrialXp: (existing.xpLedger?.ironTrialXp ?? 0) + xpAwarded,
+          },
+        });
+        const nextEarnedXp = state.earnedXp + xpAwarded;
+        const nextDays = { ...state.days, [key]: nextDay };
+        const nextGoldDebt = computeSyncedGoldDebt({
+          ...state,
+          earnedXp: nextEarnedXp,
+          days: nextDays,
+        });
+        set({
+          earnedXp: nextEarnedXp,
+          goldDebt: nextGoldDebt,
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
+          days: nextDays,
+        });
+        emitVfx({ kind: "set_lock_spark", tone: "gold", label: `+${xpAwarded} XP` });
+        fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
+        return { xpAwarded, newlyClaimed };
+      },
+
+      clearStorageError: () => {
+        clearStorageError();
+        set({ lastStorageError: null });
+      },
+
+      enqueueArise: (payload: ArisePayload) => {
+        set((s) => ({
+          ariseQueue: [...(s.ariseQueue ?? []), payload],
+        }));
+      },
+
+      shiftArise: () => {
+        const queue = get().ariseQueue ?? [];
+        if (queue.length === 0) return null;
+        const [first, ...rest] = queue;
+        set({ ariseQueue: rest });
+        return first;
+      },
+
+      markStatusViewed: () => {
+        set({ hasUnseenStatusUnlock: false });
+      },
+
+      acknowledgeRankAndJob: (level, job) => {
+        set({
+          lastAcknowledgedLevel: level,
+          lastAcknowledgedJob: job,
+          hasUnseenStatusUnlock: false,
+        });
+      },
+
+      logCaffeine: (mg, source, targetDateKey) => {
+        const key = resolveTargetDateKey(targetDateKey);
+        const state = get();
+        const existing = state.days[key] ?? createEmptyDay(key);
+        const cleanMg = Math.max(0, Math.min(1000, Math.round(mg)));
+        if (cleanMg <= 0) return;
+        const entry: CaffeineLogEntry = {
+          id: makeId("caf"),
+          timeIso: new Date().toISOString(),
+          mg: cleanMg,
+          source: source?.trim() || undefined,
+        };
+        const nextDay: DayRecord = bumpDayRevision({
+          ...existing,
+          caffeineLogs: [...(existing.caffeineLogs ?? []), entry],
+        });
+        set({
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
+          days: { ...state.days, [key]: nextDay },
+        });
+        fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
       },
 
       dismissWeeklyDebrief: (weekKey) => {
@@ -2167,6 +3220,13 @@ export const useMonarchStore = create<MonarchStore>()(
         setsCompleted,
         benchWeightKg,
         benchReps,
+        spotterConfirmed,
+        orderOverridden,
+        jointFlags,
+        techniqueUsed,
+        useWhetstone,
+        useShadowBanner,
+        effort,
         loggedExercises,
         durationMin,
         totalRestSec,
@@ -2179,8 +3239,19 @@ export const useMonarchStore = create<MonarchStore>()(
         const existing = state.days[key] ?? createEmptyDay(key);
         const normRank = normalizeGateRankId(gateRank as string);
         const rankDef = GATE_RANKS.find((g) => g.id === normRank) ?? GATE_RANKS[0];
+        const readiness = computeAuthoritativeReadinessAndFatigue(state);
+        const baseRankXp =
+          normRank === "low_mana_rir2" &&
+          (state.lowMana ||
+            readiness.fatigueBand === "STRAINED" ||
+            readiness.fatigueBand === "CRITICAL" ||
+            (readiness.acwr !== null && readiness.acwr > 1.5))
+            ? 100
+            : rankDef.baseXp;
         const isCombo = split === "ul_combo_a" || split === "ul_combo_b";
-        let rawXp = isCombo ? Math.round(rankDef.baseXp * 1.5) : rankDef.baseXp;
+        const baseRawXp = isCombo ? Math.round(baseRankXp * 1.5) : baseRankXp;
+        const techFactor = TECHNIQUE_FACTOR[techniqueUsed ?? "standard"] ?? 1.0;
+        let prRawXp = 0;
         let isPr = false;
         let prsHit = 0;
         let newE1rm: number | undefined;
@@ -2267,23 +3338,46 @@ export const useMonarchStore = create<MonarchStore>()(
 
         let effBenchWeight = benchWeightKg;
         let effBenchReps = benchReps;
+        let requiresHeavySpotter = false;
 
         for (const item of entries) {
           if (!item.key || item.weightKg < 0 || item.reps <= 0) continue;
           const prev = nextExerciseLogs[item.key];
+          const rawCalibrated =
+            item.weightKg > 0 ? calibratedE1rm(item.weightKg, item.reps) : item.reps;
           const itemE1rm =
-            item.weightKg > 0 ? epley1Rm(item.weightKg, item.reps) : item.reps;
+            item.weightKg > 0
+              ? Math.round(rawCalibrated * techFactor * 10) / 10
+              : item.reps;
           const isHeavyBenchItem =
             item.key === "cg_bench_heavy" || (Boolean(item.isBench) && item.key !== "cg_bench_vol");
+
+          let canPromoteBest = true;
+          let nextSpotterConfirmed = prev?.spotterConfirmed;
 
           if (isHeavyBenchItem && item.weightKg > 0) {
             effBenchWeight = item.weightKg;
             effBenchReps = item.reps;
             newE1rm = itemE1rm;
-            if (isReliableBenchPrSet(item.reps) && itemE1rm > nextBench.e1rm) {
+            const needsSpotter =
+              item.weightKg >= 80 ||
+              (nextBench.e1rm > 0 && item.weightKg >= nextBench.e1rm * 0.85);
+            if (needsSpotter) requiresHeavySpotter = true;
+            const spotterOk = !needsSpotter || spotterConfirmed === true;
+            canPromoteBest = spotterOk;
+            nextSpotterConfirmed = spotterOk ? true : prev?.spotterConfirmed ?? false;
+
+            const minGain =
+              nextBench.e1rm > 0 ? Math.max(0.5, nextBench.e1rm * 0.01) : 0;
+            if (
+              isReliableBenchPrSet(item.reps) &&
+              spotterOk &&
+              prsHit < 2 &&
+              itemE1rm >= nextBench.e1rm + minGain
+            ) {
               isPr = true;
               prsHit += 1;
-              rawXp += 75;
+              prRawXp += 75;
               nextTotalPrs += 1;
               nextBench = {
                 weightKg: item.weightKg,
@@ -2292,29 +3386,58 @@ export const useMonarchStore = create<MonarchStore>()(
                 updatedAt: key,
               };
             }
-          } else if (prev && itemE1rm > prev.bestE1rm) {
+          } else if (
+            item.weightKg > 0 &&
+            item.reps >= 1 &&
+            item.reps <= 12 &&
+            isPrimaryCompoundKey(item.key) &&
+            prev &&
+            prev.bestE1rm > 0 &&
+            prsHit < 2 &&
+            itemE1rm >= prev.bestE1rm + Math.max(0.5, prev.bestE1rm * 0.01)
+          ) {
             prsHit += 1;
-            rawXp += 25;
-            if (item.weightKg > 0) {
-              nextTotalPrs += 1;
-            }
+            prRawXp += 25;
+            nextTotalPrs += 1;
           }
 
-          const beatBest = !prev || itemE1rm >= prev.bestE1rm;
+          const beatBest = canPromoteBest && (!prev || itemE1rm >= prev.bestE1rm);
           nextExerciseLogs[item.key] = {
             exerciseId: item.key,
             lastWeightKg: item.weightKg,
             lastReps: item.reps,
             allSetsAtCap: item.allSetsAtCap,
-            bestWeightKg: beatBest ? item.weightKg : prev.bestWeightKg,
-            bestReps: beatBest ? item.reps : prev.bestReps,
-            bestE1rm: prev ? Math.max(prev.bestE1rm, itemE1rm) : itemE1rm,
+            bestWeightKg: beatBest ? item.weightKg : prev?.bestWeightKg ?? 0,
+            bestReps: beatBest ? item.reps : prev?.bestReps ?? 0,
+            ...(item.weightKg === 0
+              ? {
+                  bestRepsAtZeroKg: Math.max(
+                    prev?.bestRepsAtZeroKg ?? 0,
+                    item.reps
+                  ),
+                }
+              : prev?.bestRepsAtZeroKg !== undefined
+                ? { bestRepsAtZeroKg: prev.bestRepsAtZeroKg }
+                : {}),
+            bestE1rm: canPromoteBest
+              ? prev
+                ? Math.max(prev.bestE1rm, itemE1rm)
+                : itemE1rm
+              : prev?.bestE1rm ?? 0,
+            ...(nextSpotterConfirmed !== undefined
+              ? { spotterConfirmed: nextSpotterConfirmed }
+              : {}),
             lastDate: key,
             sessionsCount: (prev?.sessionsCount ?? 0) + 1,
           };
         }
 
-        const xpAwarded = applyMonarchXpBonus(rawXp, state, { isPr: isPr || prsHit > 0 });
+        const baseXpAwarded = applyMonarchXpBonus(baseRawXp, state);
+        const prXpAwarded =
+          prRawXp > 0
+            ? applyMonarchXpBonus(prRawXp, state, { isPrSlice: true })
+            : 0;
+        const xpAwarded = baseXpAwarded + prXpAwarded;
 
         const clock =
           state.activeSession && isActiveSessionAliveForDate(state.activeSession, key)
@@ -2325,7 +3448,38 @@ export const useMonarchStore = create<MonarchStore>()(
         const resolvedTotalRestSec = totalRestSec ?? (clock?.totalRestSec ?? 0);
         const resolvedAvgRestSec = avgRestSec !== undefined ? avgRestSec : (clock?.avgRestSec ?? null);
 
-        const summary: WorkoutLogSummary = {
+        const streakBefore = computeStreakAndCombo(state.days);
+        const raidBefore = computeDungeonRaidState(state.days, key, state);
+        const completedTrialSplits = getCompletedTrialSplits(state, key);
+
+        // Whetstone Gate Check: all 4 gates (warmup, guard, sets>=4 & non-fatigued RIR, spotter)
+        const warmupGateOk =
+          !state.activeSession ||
+          (state.activeSession.completedWarmupDrillIds?.length ?? 0) > 0 ||
+          (state.activeSession.completedWarmupSetKeys?.length ?? 0) > 0;
+        const guardGateOk = !orderOverridden && !existing.swimBeforeLiftViolation;
+        const rirGateOk =
+          setsCompleted >= 4 &&
+          effort !== "fatigued" &&
+          (!jointFlags || jointFlags.length === 0) &&
+          (readiness.fatigueBand !== "CRITICAL" || normRank === "low_mana_rir2");
+        const spotterGateOk = !requiresHeavySpotter || spotterConfirmed === true;
+        const whetstoneApplied = Boolean(
+          useWhetstone &&
+            (state.consumableWhetstoneCount ?? 0) >= 1 &&
+            warmupGateOk &&
+            guardGateOk &&
+            rirGateOk &&
+            spotterGateOk
+        );
+        const shadowBannerApplied = Boolean(
+          useShadowBanner &&
+            (state.consumableShadowBannerCount ?? 0) >= 1 &&
+            (state.extractedShadowIds?.length ?? 0) >= 2 &&
+            (readiness.fatigueBand !== "CRITICAL" || normRank === "low_mana_rir2")
+        );
+
+        const preCombatSummary: WorkoutLogSummary = {
           id: makeId("wo"),
           timeIso: new Date().toISOString(),
           split,
@@ -2342,40 +3496,133 @@ export const useMonarchStore = create<MonarchStore>()(
           tonnageKg: resolvedTonnage > 0 ? Math.round(resolvedTonnage) : undefined,
           exercises: mergedDetails.length > 0 ? mergedDetails : undefined,
           prsHit: prsHit > 0 ? prsHit : undefined,
+          effort,
+          spotterConfirmed: spotterConfirmed === true ? true : undefined,
+          orderOverridden: orderOverridden ? true : undefined,
+          jointFlags: jointFlags && jointFlags.length > 0 ? jointFlags : undefined,
+          techniqueUsed,
         };
 
-        const dayProtein = (existing.foods ?? []).reduce(
-          (sum, f) => sum + (f.proteinG || 0),
-          0
-        );
-        const armorBroken = Boolean(existing.dinnerSkipped || dayProtein >= 140);
-        const bossDamageDealt = computeWorkoutBossDamage(summary, armorBroken).damage;
+        const dmgOutcome = computeWorkoutBossDamage(preCombatSummary, {
+          day: existing,
+          boss: raidBefore.currentBoss,
+          bossHpPct: raidBefore.currentBossHpPct,
+          comboMultiplier: streakBefore.comboMultiplier,
+          extractedShadowIds: state.extractedShadowIds,
+          shadowGrades: state.shadowGrades,
+          fatigueBand: readiness.fatigueBand,
+          trendKg: state.weightEma,
+          kcalTarget: state.kcalTarget,
+          proteinTargetG: state.proteinTargetG,
+          useWhetstone: whetstoneApplied,
+          useShadowBanner: shadowBannerApplied,
+          equippedTitleId: state.equippedTitleId,
+          streakDayAtLog: streakBefore.activeStreak + 1,
+          abyssalCyclesCleared: state.abyssalCycle ?? 0,
+          completedTrialSplits,
+        });
 
+        const summary: WorkoutLogSummary = {
+          ...preCombatSummary,
+          combatMeta: {
+            ...dmgOutcome.meta,
+            ...(whetstoneApplied ? { whetstoneConsumed: true } : {}),
+            ...(shadowBannerApplied ? { shadowBannerConsumed: true } : {}),
+          },
+        };
+        const bossDamageDealt = dmgOutcome.damage;
+
+        const nextDay: DayRecord = bumpDayRevision({
+          ...existing,
+          survivalFloorCleared: true,
+          restDay: false,
+          workouts: [...existing.workouts, summary],
+        });
         const updatedDays = {
           ...state.days,
-          [key]: {
-            ...existing,
-            survivalFloorCleared: true,
-            restDay: false,
-            workouts: [...existing.workouts, summary],
-          },
+          [key]: nextDay,
         };
         const weeklyAfter = computeWeeklyTraining(updatedDays);
         const nextSplit = weeklyAfter.nextCoreSplit;
         const streak = computeStreakAndCombo(updatedDays);
+        const bestHist = computeBestHistoricalStreaks(updatedDays);
 
-        set({
-          split: nextSplit,
-          earnedXp: state.earnedXp + xpAwarded,
+        const workoutWeekKey = getMondayKey(new Date(`${key}T12:00:00`));
+        const prevChallenge = state.activeRedGateKeyChallenge;
+        const nextRedGateKeyChallenge =
+          prevChallenge &&
+          !prevChallenge.expired &&
+          !prevChallenge.cleared &&
+          prevChallenge.targetWeekKey === workoutWeekKey
+            ? (() => {
+                const nextCount = prevChallenge.completedWorkouts + 1;
+                return {
+                  ...prevChallenge,
+                  completedWorkouts: nextCount,
+                  cleared: nextCount >= prevChallenge.setsRequired,
+                };
+              })()
+            : prevChallenge;
+
+        const nextEarnedXp = state.earnedXp + xpAwarded;
+        const nextStateForEval: MonarchPersistedState = {
+          ...state,
+          earnedXp: nextEarnedXp,
+          days: updatedDays,
           totalPrs: nextTotalPrs,
           benchBest: nextBench,
           exerciseLogs: nextExerciseLogs,
-          bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
-          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
+          activeRedGateKeyChallenge: nextRedGateKeyChallenge,
+        };
+        const identityBefore = computePlayerIdentity(state);
+        const identityAfter = computePlayerIdentity(nextStateForEval);
+        const raidAfter = computeDungeonRaidState(updatedDays, key, nextStateForEval);
+        const bossDefeated =
+          raidAfter.slainBosses.length > raidBefore.slainBosses.length ||
+          raidAfter.abyssalCycle > raidBefore.abyssalCycle;
+
+        set({
+          split: nextSplit,
+          earnedXp: nextEarnedXp,
+          goldDebt: identityAfter.goldDebt,
+          totalPrs: nextTotalPrs,
+          benchBest: nextBench,
+          exerciseLogs: nextExerciseLogs,
+          activeRedGateKeyChallenge: nextRedGateKeyChallenge,
+          bestActiveStreak: Math.max(
+            state.bestActiveStreak ?? 0,
+            streak.activeStreak,
+            bestHist.bestActiveStreak
+          ),
+          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay, bestHist.bestCombo),
           activeSession: null,
+          consumableWhetstoneCount: whetstoneApplied
+            ? Math.max(0, (state.consumableWhetstoneCount ?? 1) - 1)
+            : state.consumableWhetstoneCount ?? 0,
+          consumableShadowBannerCount: shadowBannerApplied
+            ? Math.max(0, (state.consumableShadowBannerCount ?? 1) - 1)
+            : state.consumableShadowBannerCount ?? 0,
+          abyssalCycle: raidAfter.abyssalCycle,
+          hasUnseenStatusUnlock:
+            Boolean(state.hasUnseenStatusUnlock) ||
+            identityAfter.level > identityBefore.level ||
+            identityAfter.jobClass !== identityBefore.jobClass,
           pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
           days: updatedDays,
         });
+
+        flushPendingStorageWrites();
+        if (bossDefeated) {
+          playBossShatter();
+          emitVfx({ kind: "boss_slain", tone: "crimson", label: `-${bossDamageDealt.toLocaleString()} DMG` });
+        } else if (isPr || prsHit > 0) {
+          emitVfx({ kind: "set_lock_spark", tone: "gold", label: `-${bossDamageDealt.toLocaleString()} CRIT` });
+        } else {
+          emitVfx({ kind: "slash_burst", tone: "cyan", label: `-${bossDamageDealt.toLocaleString()} DMG` });
+        }
+        if (identityAfter.level > identityBefore.level) {
+          emitVfx({ kind: "set_lock_spark", tone: "gold", label: `Lv.${identityAfter.level}` });
+        }
 
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
         fireBackupIfConfigured(state.webhookUrl, get().backupSnapshotToLedger);
@@ -2403,29 +3650,81 @@ export const useMonarchStore = create<MonarchStore>()(
         if (!target) return;
 
         const nextWorkouts = day.workouts.filter((w) => w.id !== workoutId);
-        const nextDays: Record<string, DayRecord> = {
+        const draftDays: Record<string, DayRecord> = {
           ...state.days,
           [dateKey]: {
             ...day,
-            survivalFloorCleared: nextWorkouts.length > 0 ? day.survivalFloorCleared : false,
+            survivalFloorCleared:
+              nextWorkouts.length > 0 ||
+              Boolean(day.nightBridgeUsed) ||
+              Boolean(day.independentSurvivalFloor)
+                ? day.survivalFloorCleared
+                : false,
             workouts: nextWorkouts,
           },
         };
-        const minXp = computeMinimumEarnedXpFromDays(nextDays);
-        const nextEarnedXp = Math.max(
-          minXp,
-          Math.max(0, state.earnedXp - (target.xpAwarded ?? 0))
-        );
+        const recomputed = recomputeExerciseRecordsFromDays(draftDays, state.exerciseLogs);
         const nextTotalPrs = Math.max(0, (state.totalPrs ?? 0) - (target.prsHit ?? 0));
-        const streak = computeStreakAndCombo(nextDays);
+        const rawDeductedXp = Math.max(0, state.earnedXp - (target.xpAwarded ?? 0));
+
+        const workoutWeekKey = getMondayKey(new Date(`${dateKey}T12:00:00`));
+        const prevChallenge = state.activeRedGateKeyChallenge;
+        const nextRedGateKeyChallenge =
+          prevChallenge &&
+          !prevChallenge.expired &&
+          prevChallenge.targetWeekKey === workoutWeekKey &&
+          prevChallenge.completedWorkouts > 0
+            ? (() => {
+                const nextCount = Math.max(0, prevChallenge.completedWorkouts - 1);
+                return {
+                  ...prevChallenge,
+                  completedWorkouts: nextCount,
+                  cleared: nextCount >= prevChallenge.setsRequired,
+                };
+              })()
+            : prevChallenge;
+
+        const nextStateForReconcile: MonarchPersistedState = {
+          ...state,
+          benchBest: recomputed.benchBest,
+          exerciseLogs: recomputed.exerciseLogs,
+          totalPrs: nextTotalPrs,
+          activeRedGateKeyChallenge: nextRedGateKeyChallenge,
+        };
+        const reconciled = reconcileDailySweepAndStreaks(
+          draftDays,
+          nextStateForReconcile,
+          dateKey,
+          rawDeductedXp
+        );
+        const raidAfter = computeDungeonRaidState(
+          reconciled.days,
+          dateKey,
+          nextStateForReconcile
+        );
 
         set({
-          earnedXp: nextEarnedXp,
+          earnedXp: reconciled.earnedXp,
+          goldDebt: reconciled.goldDebt,
           totalPrs: nextTotalPrs,
-          bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
+          benchBest: recomputed.benchBest,
+          exerciseLogs: recomputed.exerciseLogs,
+          activeRedGateKeyChallenge: nextRedGateKeyChallenge,
+          abyssalCycle: raidAfter.abyssalCycle,
+          consumableWhetstoneCount:
+            (state.consumableWhetstoneCount ?? 0) +
+            (target.combatMeta?.whetstoneConsumed ? 1 : 0),
+          consumableShadowBannerCount:
+            (state.consumableShadowBannerCount ?? 0) +
+            (target.combatMeta?.shadowBannerConsumed ? 1 : 0),
+          bestActiveStreak: reconciled.bestActiveStreak,
+          bestFastingStreak: reconciled.bestFastingStreak,
+          bestCombo: reconciled.bestCombo,
+          lateNightsSaved: reconciled.lateNightsSaved,
           pendingSyncDates: enqueuePending(state.pendingSyncDates, dateKey),
-          days: nextDays,
+          days: reconciled.days,
         });
+        flushPendingStorageWrites();
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
         fireBackupIfConfigured(state.webhookUrl, get().backupSnapshotToLedger);
       },
@@ -2446,10 +3745,10 @@ export const useMonarchStore = create<MonarchStore>()(
           pendingSyncDates: enqueuePending(state.pendingSyncDates, dateKey),
           days: {
             ...state.days,
-            [dateKey]: {
+            [dateKey]: bumpDayRevision({
               ...existing,
               workouts: nextWorkouts,
-            },
+            }),
           },
         });
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
@@ -2466,36 +3765,60 @@ export const useMonarchStore = create<MonarchStore>()(
         let nextSteps = curSteps;
         let steps10kAwarded = existing.steps10kAwarded ?? false;
         let steps15kAwarded = existing.steps15kAwarded ?? false;
+        let nextSteps10kXp = existing.xpLedger?.steps10kXp ?? (steps10kAwarded ? 30 : 0);
+        let nextSteps15kXp = existing.xpLedger?.steps15kXp ?? (steps15kAwarded ? 15 : 0);
+        const prevBestCardioXp =
+          existing.xpLedger?.bestCardioXp ??
+          computeBestCardioXpFromMovements(existing.movements ?? []);
+        let nextBestCardioXp = prevBestCardioXp;
 
-        let rawXp = spec.xp;
-        let bossDamageDealt = computeMovementBossDamage(kind);
+        let xpAwarded = 0;
+        let bossDamageDealt = computeMovementBossDamage(kind, {
+          extractedShadowIds: state.extractedShadowIds,
+          shadowGrades: state.shadowGrades,
+          swimBeforeLiftViolation: existing.swimBeforeLiftViolation,
+        });
 
         if (kind === "steps_10k") {
           nextSteps = Math.max(curSteps, 10000);
           if (steps10kAwarded) {
-            rawXp = 0;
+            xpAwarded = 0;
             bossDamageDealt = 0;
           } else {
             steps10kAwarded = true;
+            xpAwarded = 30;
+            nextSteps10kXp = 30;
           }
         } else if (kind === "steps_15k") {
           nextSteps = Math.max(curSteps, 15000);
           if (steps15kAwarded) {
-            rawXp = 0;
+            xpAwarded = 0;
             bossDamageDealt = 0;
           } else if (steps10kAwarded) {
-            rawXp = 15;
+            xpAwarded = 15;
+            nextSteps15kXp = 15;
             bossDamageDealt =
-              computeMovementBossDamage("steps_15k") -
-              computeMovementBossDamage("steps_10k");
+              computeMovementBossDamage("steps_15k", {
+                extractedShadowIds: state.extractedShadowIds,
+                shadowGrades: state.shadowGrades,
+              }) -
+              computeMovementBossDamage("steps_10k", {
+                extractedShadowIds: state.extractedShadowIds,
+                shadowGrades: state.shadowGrades,
+              });
             steps15kAwarded = true;
           } else {
             steps10kAwarded = true;
             steps15kAwarded = true;
+            xpAwarded = 45;
+            nextSteps10kXp = 30;
+            nextSteps15kXp = 15;
           }
+        } else {
+          const candidateCardioXp = spec.xp > 0 ? applyMonarchXpBonus(spec.xp, state) : 0;
+          xpAwarded = Math.max(0, candidateCardioXp - prevBestCardioXp);
+          nextBestCardioXp = Math.max(prevBestCardioXp, candidateCardioXp);
         }
-
-        const xpAwarded = rawXp > 0 ? applyMonarchXpBonus(rawXp, state) : 0;
 
         const entry: MovementLogEntry = {
           id: makeId("mv"),
@@ -2510,27 +3833,52 @@ export const useMonarchStore = create<MonarchStore>()(
           ? Math.max(existing.activeFlexKcal, 220)
           : existing.activeFlexKcal;
 
+        const nextSwimMin =
+          kind === "cg_swim"
+            ? (existing.swimSportMin ?? 0) + 45
+            : existing.swimSportMin;
+
         const updatedDays = {
           ...state.days,
-          [key]: {
+          [key]: bumpDayRevision({
             ...existing,
             activeFlexKcal: nextFlex,
             samsungSteps: nextSteps,
             steps10kAwarded,
             steps15kAwarded,
+            swimSportMin: nextSwimMin,
             movements: [...existing.movements, entry],
-          },
+            xpLedger: {
+              ...(existing.xpLedger ?? {}),
+              steps10kXp: nextSteps10kXp,
+              steps15kXp: nextSteps15kXp,
+              bestCardioXp: nextBestCardioXp,
+            },
+          }),
         };
         const streak = computeStreakAndCombo(updatedDays);
+        const bestHist = computeBestHistoricalStreaks(updatedDays);
+        const nextEarnedXp = state.earnedXp + xpAwarded;
+        const nextGoldDebt = computeSyncedGoldDebt({
+          ...state,
+          earnedXp: nextEarnedXp,
+          days: updatedDays,
+        });
 
         set({
-          earnedXp: state.earnedXp + xpAwarded,
-          bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
-          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
+          earnedXp: nextEarnedXp,
+          goldDebt: nextGoldDebt,
+          bestActiveStreak: Math.max(
+            state.bestActiveStreak ?? 0,
+            streak.activeStreak,
+            bestHist.bestActiveStreak
+          ),
+          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay, bestHist.bestCombo),
           pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
           days: updatedDays,
         });
 
+        flushPendingStorageWrites();
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
 
         return { xpAwarded, bossDamageDealt };
@@ -2547,19 +3895,106 @@ export const useMonarchStore = create<MonarchStore>()(
         const nextFlex = nextMovements.some((m) => m.grantsFlex)
           ? Math.max(220, day.activeFlexKcal)
           : 0;
+        const has10kLeft = nextMovements.some(
+          (m) => m.kind === "steps_10k" || m.kind === "steps_15k"
+        );
+        const has15kLeft = nextMovements.some((m) => m.kind === "steps_15k");
+        const baseHcSteps = day.hcBaseSteps ?? 0;
 
-        set({
-          earnedXp: Math.max(0, state.earnedXp - (target.xpAwarded ?? 0)),
-          pendingSyncDates: enqueuePending(state.pendingSyncDates, dateKey),
-          days: {
-            ...state.days,
-            [dateKey]: {
-              ...day,
-              activeFlexKcal: nextFlex,
-              movements: nextMovements,
+        let nextSteps = day.samsungSteps ?? 0;
+        let next10k = Boolean(day.steps10kAwarded);
+        let next15k = Boolean(day.steps15kAwarded);
+        if (target.kind === "steps_15k" && !has15kLeft && baseHcSteps < 15000) {
+          next15k = false;
+          nextSteps = has10kLeft ? Math.max(baseHcSteps, 10000) : baseHcSteps;
+        }
+        if (target.kind === "steps_10k" && !has10kLeft && baseHcSteps < 10000) {
+          next10k = false;
+          next15k = false;
+          nextSteps = baseHcSteps;
+        }
+        if (!has15kLeft && nextSteps < 15000 && baseHcSteps < 15000) {
+          next15k = false;
+        }
+        if (!has10kLeft && nextSteps < 10000 && baseHcSteps < 10000) {
+          next10k = false;
+          next15k = false;
+        }
+        const stepsDropped = nextSteps < (day.samsungSteps ?? 0);
+
+        const prev10Xp = day.xpLedger?.steps10kXp ?? (day.steps10kAwarded ? 30 : 0);
+        const prev15Xp = day.xpLedger?.steps15kXp ?? (day.steps15kAwarded ? 15 : 0);
+        const next10Xp = next10k ? (prev10Xp || 30) : 0;
+        const next15Xp = next15k ? (prev15Xp || 15) : 0;
+
+        const prevBestCardioXp =
+          day.xpLedger?.bestCardioXp ??
+          computeBestCardioXpFromMovements(day.movements);
+        const remainingCardio = nextMovements.filter(
+          (m) => m.kind !== "steps_10k" && m.kind !== "steps_15k"
+        );
+        const nextBestCardioXp =
+          remainingCardio.length === 0
+            ? 0
+            : remainingCardio.reduce((best, m) => {
+                const candidate = applyMonarchXpBonus(
+                  MOVEMENT_PRESETS[m.kind]?.xp ?? 0,
+                  state
+                );
+                return Math.max(best, Math.min(prevBestCardioXp, candidate), m.xpAwarded ?? 0);
+              }, 0);
+
+        let xpDeduct = 0;
+        if (target.kind === "steps_10k" || target.kind === "steps_15k") {
+          xpDeduct = Math.max(0, prev10Xp - next10Xp + (prev15Xp - next15Xp));
+        } else {
+          xpDeduct = Math.max(0, prevBestCardioXp - nextBestCardioXp);
+        }
+
+        const swimMinutes = nextMovements.reduce((sum, mv) => {
+          if (mv.kind === "cg_swim") return sum + (mv.durationMin ?? 45);
+          return sum;
+        }, 0);
+        const swimViolation = nextMovements.some((m) => m.swimBeforeLiftViolation);
+
+        const nextDays = {
+          ...state.days,
+          [dateKey]: {
+            ...day,
+            activeFlexKcal: nextFlex,
+            samsungSteps: nextSteps,
+            pendingStepReset: stepsDropped ? true : day.pendingStepReset,
+            steps10kAwarded: next10k,
+            steps15kAwarded: next15k,
+            swimSportMin: swimMinutes > 0 ? swimMinutes : undefined,
+            swimBeforeLiftViolation: swimViolation ? true : undefined,
+            movements: nextMovements,
+            xpLedger: {
+              ...(day.xpLedger ?? {}),
+              steps10kXp: next10Xp,
+              steps15kXp: next15Xp,
+              bestCardioXp: nextBestCardioXp,
             },
           },
+        };
+        const rawDeductedXp = Math.max(0, state.earnedXp - xpDeduct);
+        const reconciled = reconcileDailySweepAndStreaks(
+          nextDays,
+          state,
+          dateKey,
+          rawDeductedXp
+        );
+
+        set({
+          earnedXp: reconciled.earnedXp,
+          goldDebt: reconciled.goldDebt,
+          bestActiveStreak: reconciled.bestActiveStreak,
+          bestFastingStreak: reconciled.bestFastingStreak,
+          bestCombo: reconciled.bestCombo,
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, dateKey),
+          days: reconciled.days,
         });
+        flushPendingStorageWrites();
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
       },
 
@@ -2579,9 +4014,27 @@ export const useMonarchStore = create<MonarchStore>()(
         const baseProtein = preset ? preset.proteinG : saved!.proteinG;
         const baseCarbs = preset ? preset.carbsG : saved?.carbsG;
         const baseFat = preset ? preset.fatG : saved?.fatG;
+        const baseFiber = preset ? preset.fiberG : saved?.fiberG;
         const spot = preset ? preset.spot : saved!.spot;
         const isAbsRaid = preset ? preset.tags.includes("abs_raid") : false;
         const isSeal = preset ? preset.tags.includes("seal") : slot === "seal";
+
+        const prevSlotXp =
+          existing.xpLedger?.foodSlotXp ?? countNonAbsFoodSlotXp(existing.foods);
+        const alreadyGluttony =
+          Boolean(existing.gluttonyRaidAwarded) ||
+          existing.foods.some((f) => Boolean(f.isAbsRaid));
+        const xpAwarded = isAbsRaid
+          ? alreadyGluttony
+            ? 0
+            : 50
+          : Math.max(0, Math.min(20, 60 - prevSlotXp));
+        const nextFoodSlotXp = isAbsRaid ? prevSlotXp : prevSlotXp + xpAwarded;
+        const nextGluttonyRaidXp =
+          isAbsRaid && !alreadyGluttony
+            ? 50
+            : existing.xpLedger?.gluttonyRaidXp ??
+              (existing.gluttonyRaidAwarded ? 50 : 0);
 
         const entry: FoodLogEntry = {
           id: makeId("fd"),
@@ -2592,87 +4045,136 @@ export const useMonarchStore = create<MonarchStore>()(
           proteinG: Math.round(baseProtein * multiplier),
           ...(baseCarbs !== undefined ? { carbsG: Math.round(baseCarbs * multiplier) } : {}),
           ...(baseFat !== undefined ? { fatG: Math.round(baseFat * multiplier) } : {}),
+          ...(baseFiber !== undefined ? { fiberG: Math.round(baseFiber * multiplier) } : {}),
           multiplier,
           slot: slot ?? saved?.defaultSlot,
           isAbsRaid,
           isSeal,
           spot,
+          xpAwarded,
         };
 
-        let rawXp = 20;
+        const nextFoods = [...existing.foods, entry];
+        const nextKcal = nextFoods.reduce((s, f) => s + (f.kcal || 0), 0);
+        const nextFat = nextFoods.reduce((s, f) => s + (f.fatG ?? 0), 0);
+        const floor = effectiveCrashFloor(existing);
         let dinnerSkipped = existing.dinnerSkipped;
         let omadSealedAtIso = existing.omadSealedAtIso;
         let dinnerOutMode = existing.dinnerOutMode ?? false;
-        let gluttonyRaidAwarded = existing.gluttonyRaidAwarded;
         let lateNightsSaved = state.lateNightsSaved;
 
-        if (isAbsRaid) {
-          if (!dinnerSkipped) {
-            dinnerSkipped = true;
-            omadSealedAtIso = omadSealedAtIso ?? new Date().toISOString();
-            dinnerOutMode = false;
-            lateNightsSaved += 1;
-          }
-          if (!gluttonyRaidAwarded) {
-            gluttonyRaidAwarded = true;
-            rawXp += 75;
-          }
+        if (isAbsRaid && !dinnerSkipped && nextKcal >= floor && nextFat >= FAT_FLOOR_G) {
+          dinnerSkipped = true;
+          omadSealedAtIso = omadSealedAtIso ?? new Date().toISOString();
+          dinnerOutMode = false;
+          lateNightsSaved += 1;
         }
 
-        const xpAwarded = applyMonarchXpBonus(rawXp, state);
+        const updatedDay = bumpDayRevision({
+          ...existing,
+          dinnerSkipped,
+          omadSealedAtIso,
+          dinnerOutMode,
+          gluttonyRaidAwarded: Boolean(existing.gluttonyRaidAwarded || isAbsRaid),
+          foods: nextFoods,
+          xpLedger: {
+            ...(existing.xpLedger ?? {}),
+            foodSlotXp: nextFoodSlotXp,
+            gluttonyRaidXp: nextGluttonyRaidXp,
+          },
+        });
         const updatedDays = {
           ...state.days,
-          [key]: {
-            ...existing,
-            dinnerSkipped,
-            omadSealedAtIso,
-            dinnerOutMode,
-            gluttonyRaidAwarded,
-            foods: [...existing.foods, entry],
-          },
+          [key]: updatedDay,
         };
         const streak = computeStreakAndCombo(updatedDays);
+        const bestHist = computeBestHistoricalStreaks(updatedDays);
+        const nextEarnedXp = state.earnedXp + xpAwarded;
+        const nextGoldDebt = computeSyncedGoldDebt({
+          ...state,
+          earnedXp: nextEarnedXp,
+          days: updatedDays,
+        });
 
         set({
-          earnedXp: state.earnedXp + xpAwarded,
+          earnedXp: nextEarnedXp,
+          goldDebt: nextGoldDebt,
           lateNightsSaved,
-          bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
-          bestFastingStreak: Math.max(state.bestFastingStreak ?? 0, streak.fastingStreak),
-          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
+          bestActiveStreak: Math.max(
+            state.bestActiveStreak ?? 0,
+            streak.activeStreak,
+            bestHist.bestActiveStreak
+          ),
+          bestFastingStreak: Math.max(
+            state.bestFastingStreak ?? 0,
+            streak.fastingStreak,
+            bestHist.bestFastingStreak
+          ),
+          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay, bestHist.bestCombo),
           pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
           days: updatedDays,
         });
 
+        flushPendingStorageWrites();
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
 
         return { xpAwarded, isAbsRaid, label: entry.label };
       },
 
-      logCustomFood: (label, kcal, proteinG, slot, targetDateKey) => {
+      logCustomFood: (label, kcal, proteinG, slot, targetDateKey, macros) => {
         const key = resolveTargetDateKey(targetDateKey);
         const state = get();
         const existing = state.days[key] ?? createEmptyDay(key);
-        const xpAwarded = applyMonarchXpBonus(15, state);
+        const prevSlotXp =
+          existing.xpLedger?.foodSlotXp ?? countNonAbsFoodSlotXp(existing.foods);
+        const xpAwarded = Math.max(0, Math.min(20, 60 - prevSlotXp));
         const entry: FoodLogEntry = {
           id: makeId("fd"),
           timeIso: makeTimeIsoForDate(key),
           label: label.trim() || "Custom Meal",
           kcal: Math.max(0, Math.round(kcal)),
           proteinG: Math.max(0, Math.round(proteinG)),
+          ...(macros?.carbsG !== undefined
+            ? { carbsG: Math.max(0, Math.round(macros.carbsG)) }
+            : {}),
+          ...(macros?.fatG !== undefined
+            ? { fatG: Math.max(0, Math.round(macros.fatG)) }
+            : {}),
+          ...(macros?.fiberG !== undefined
+            ? { fiberG: Math.max(0, Math.round(macros.fiberG)) }
+            : {}),
           multiplier: 1,
           slot,
+          xpAwarded,
         };
-        set({
-          earnedXp: state.earnedXp + xpAwarded,
-          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
-          days: {
-            ...state.days,
-            [key]: {
-              ...existing,
-              foods: [...existing.foods, entry],
+        const updatedDays = {
+          ...state.days,
+          [key]: bumpDayRevision({
+            ...existing,
+            foods: [...existing.foods, entry],
+            xpLedger: {
+              ...(existing.xpLedger ?? {}),
+              foodSlotXp: prevSlotXp + xpAwarded,
             },
-          },
+          }),
+        };
+        const nextEarnedXp = state.earnedXp + xpAwarded;
+        const bestHist = computeBestHistoricalStreaks(updatedDays);
+        const nextGoldDebt = computeSyncedGoldDebt({
+          ...state,
+          earnedXp: nextEarnedXp,
+          days: updatedDays,
         });
+        set({
+          earnedXp: nextEarnedXp,
+          goldDebt: nextGoldDebt,
+          bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, bestHist.bestActiveStreak),
+          bestFastingStreak: Math.max(state.bestFastingStreak ?? 0, bestHist.bestFastingStreak),
+          bestCombo: Math.max(state.bestCombo ?? 0, bestHist.bestCombo),
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
+          days: updatedDays,
+        });
+        flushPendingStorageWrites();
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
         return { xpAwarded };
       },
@@ -2685,13 +4187,39 @@ export const useMonarchStore = create<MonarchStore>()(
         const state = get();
         const existing = state.days[key] ?? createEmptyDay(key);
         const entryTimeIso = makeTimeIsoForDate(key);
+        const batchId = makeId("batch");
+
+        const hasAbsRaid = items.some((i) => Boolean(i.isAbsRaid));
+        const alreadyGluttony =
+          Boolean(existing.gluttonyRaidAwarded) ||
+          existing.foods.some((f) => Boolean(f.isAbsRaid));
+        const absBaseXp = hasAbsRaid && !alreadyGluttony ? 50 : 0;
+
+        const prevSlotXp =
+          existing.xpLedger?.foodSlotXp ?? countNonAbsFoodSlotXp(existing.foods);
+        let remainingSlotCap = Math.max(0, 60 - prevSlotXp);
+        let allocatedAbs = false;
+        let slotDelta = 0;
 
         const entries: FoodLogEntry[] = items.map((item) => {
           const mult = Math.max(0.25, item.multiplier || 1);
           const cleanLabel = mult === 1 ? item.label : `${item.label} (${mult}x)`;
+          const itemIsAbs = Boolean(item.isAbsRaid);
+          let itemXp = 0;
+          if (itemIsAbs) {
+            if (!allocatedAbs && absBaseXp > 0) {
+              itemXp = absBaseXp;
+              allocatedAbs = true;
+            }
+          } else if (remainingSlotCap > 0) {
+            itemXp = Math.min(20, remainingSlotCap);
+            remainingSlotCap -= itemXp;
+            slotDelta += itemXp;
+          }
           return {
             id: makeId("fd"),
             presetId: item.presetId ?? item.savedFoodId,
+            batchId,
             timeIso: entryTimeIso,
             label: cleanLabel,
             kcal: Math.max(0, Math.round(item.kcal * mult)),
@@ -2702,62 +4230,89 @@ export const useMonarchStore = create<MonarchStore>()(
             ...(item.fatG !== undefined
               ? { fatG: Math.max(0, Math.round(item.fatG * mult)) }
               : {}),
+            ...(item.fiberG !== undefined
+              ? { fiberG: Math.max(0, Math.round(item.fiberG * mult)) }
+              : {}),
             multiplier: mult,
             slot: item.slot ?? slot,
-            isAbsRaid: Boolean(item.isAbsRaid),
+            isAbsRaid: itemIsAbs,
             isSeal: Boolean(item.isSeal) || (item.slot ?? slot) === "seal",
             spot: item.spot,
+            xpAwarded: itemXp,
           };
         });
 
+        const xpAwarded = slotDelta + absBaseXp;
         const totalKcal = entries.reduce((acc, e) => acc + e.kcal, 0);
         const totalProteinG = entries.reduce((acc, e) => acc + e.proteinG, 0);
-        const hasAbsRaid = entries.some((e) => e.isAbsRaid);
+        const nextFoods = [...existing.foods, ...entries];
+        const nextDayKcal = nextFoods.reduce((s, f) => s + (f.kcal || 0), 0);
+        const nextDayFat = nextFoods.reduce((s, f) => s + (f.fatG ?? 0), 0);
+        const floor = effectiveCrashFloor(existing);
 
-        let rawXp = items.length >= 2 ? 25 : 20;
         let dinnerSkipped = existing.dinnerSkipped;
         let omadSealedAtIso = existing.omadSealedAtIso;
         let dinnerOutMode = existing.dinnerOutMode ?? false;
-        let gluttonyRaidAwarded = existing.gluttonyRaidAwarded;
         let lateNightsSaved = state.lateNightsSaved;
 
-        if (hasAbsRaid) {
-          if (!dinnerSkipped) {
-            dinnerSkipped = true;
-            omadSealedAtIso = omadSealedAtIso ?? new Date().toISOString();
-            dinnerOutMode = false;
-            lateNightsSaved += 1;
-          }
-          if (!gluttonyRaidAwarded) {
-            gluttonyRaidAwarded = true;
-            rawXp += 75;
-          }
+        if (hasAbsRaid && !dinnerSkipped && nextDayKcal >= floor && nextDayFat >= FAT_FLOOR_G) {
+          dinnerSkipped = true;
+          omadSealedAtIso = omadSealedAtIso ?? new Date().toISOString();
+          dinnerOutMode = false;
+          lateNightsSaved += 1;
         }
 
-        const xpAwarded = applyMonarchXpBonus(rawXp, state);
+        const nextGluttonyRaidXp =
+          absBaseXp > 0
+            ? (existing.xpLedger?.gluttonyRaidXp ?? 0) + absBaseXp
+            : existing.xpLedger?.gluttonyRaidXp ??
+              (existing.gluttonyRaidAwarded ? 50 : 0);
+
         const updatedDays = {
           ...state.days,
-          [key]: {
+          [key]: bumpDayRevision({
             ...existing,
             dinnerSkipped,
             omadSealedAtIso,
             dinnerOutMode,
-            gluttonyRaidAwarded,
-            foods: [...existing.foods, ...entries],
-          },
+            gluttonyRaidAwarded: Boolean(existing.gluttonyRaidAwarded || hasAbsRaid),
+            foods: nextFoods,
+            xpLedger: {
+              ...(existing.xpLedger ?? {}),
+              foodSlotXp: prevSlotXp + slotDelta,
+              gluttonyRaidXp: nextGluttonyRaidXp,
+            },
+          }),
         };
         const streak = computeStreakAndCombo(updatedDays);
+        const bestHist = computeBestHistoricalStreaks(updatedDays);
+        const nextEarnedXp = state.earnedXp + xpAwarded;
+        const nextGoldDebt = computeSyncedGoldDebt({
+          ...state,
+          earnedXp: nextEarnedXp,
+          days: updatedDays,
+        });
 
         set({
-          earnedXp: state.earnedXp + xpAwarded,
+          earnedXp: nextEarnedXp,
+          goldDebt: nextGoldDebt,
           lateNightsSaved,
-          bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
-          bestFastingStreak: Math.max(state.bestFastingStreak ?? 0, streak.fastingStreak),
-          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
+          bestActiveStreak: Math.max(
+            state.bestActiveStreak ?? 0,
+            streak.activeStreak,
+            bestHist.bestActiveStreak
+          ),
+          bestFastingStreak: Math.max(
+            state.bestFastingStreak ?? 0,
+            streak.fastingStreak,
+            bestHist.bestFastingStreak
+          ),
+          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay, bestHist.bestCombo),
           pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
           days: updatedDays,
         });
 
+        flushPendingStorageWrites();
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
 
         return {
@@ -2769,9 +4324,9 @@ export const useMonarchStore = create<MonarchStore>()(
         };
       },
 
-      repeatYesterdayMeals: () => {
-        const todayKey = getTodayKey();
-        const yesterdayKey = shiftDateKey(todayKey, -1);
+      repeatYesterdayMeals: (targetDateKey) => {
+        const resolvedTarget = resolveTargetDateKey(targetDateKey);
+        const yesterdayKey = shiftDateKey(resolvedTarget, -1);
         const yFoods = (get().days[yesterdayKey]?.foods ?? []).filter((f) => !f.isAbsRaid);
         if (yFoods.length === 0) {
           return { xpAwarded: 0, count: 0, totalKcal: 0, totalProteinG: 0 };
@@ -2786,13 +4341,14 @@ export const useMonarchStore = create<MonarchStore>()(
             proteinG: f.proteinG / mult,
             carbsG: f.carbsG !== undefined ? f.carbsG / mult : undefined,
             fatG: f.fatG !== undefined ? f.fatG / mult : undefined,
+            fiberG: f.fiberG !== undefined ? f.fiberG / mult : undefined,
             multiplier: mult,
             slot: f.slot,
             spot: f.spot,
             isSeal: f.isSeal,
           };
         });
-        const res = get().logFoodBatch(batchItems, undefined, todayKey);
+        const res = get().logFoodBatch(batchItems, undefined, resolvedTarget);
         return {
           xpAwarded: res.xpAwarded,
           count: res.count,
@@ -2824,21 +4380,39 @@ export const useMonarchStore = create<MonarchStore>()(
           ...(entry.fatG !== undefined
             ? { fatG: Math.max(0, Math.round((entry.fatG / oldMult) * cleanMult)) }
             : {}),
+          ...(entry.fiberG !== undefined
+            ? { fiberG: Math.max(0, Math.round((entry.fiberG / oldMult) * cleanMult)) }
+            : {}),
           multiplier: cleanMult,
         };
         const nextFoods = [...day.foods];
         nextFoods[idx] = updatedEntry;
 
-        set({
-          pendingSyncDates: enqueuePending(state.pendingSyncDates, dateKey),
-          days: {
-            ...state.days,
-            [dateKey]: {
-              ...day,
-              foods: nextFoods,
-            },
+        const draftDays: Record<string, DayRecord> = {
+          ...state.days,
+          [dateKey]: {
+            ...day,
+            foods: nextFoods,
           },
+        };
+        const reconciled = reconcileDailySweepAndStreaks(
+          draftDays,
+          state,
+          dateKey,
+          state.earnedXp
+        );
+
+        set({
+          earnedXp: reconciled.earnedXp,
+          goldDebt: reconciled.goldDebt,
+          bestActiveStreak: reconciled.bestActiveStreak,
+          bestFastingStreak: reconciled.bestFastingStreak,
+          bestCombo: reconciled.bestCombo,
+          lateNightsSaved: reconciled.lateNightsSaved,
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, dateKey),
+          days: reconciled.days,
         });
+        flushPendingStorageWrites();
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
       },
 
@@ -2850,6 +4424,9 @@ export const useMonarchStore = create<MonarchStore>()(
           spot: item.spot?.trim() || "My Saved Foods",
           kcal: Math.max(0, Math.round(item.kcal)),
           proteinG: Math.max(0, Math.round(item.proteinG)),
+          ...(item.carbsG !== undefined ? { carbsG: Math.max(0, Math.round(item.carbsG)) } : {}),
+          ...(item.fatG !== undefined ? { fatG: Math.max(0, Math.round(item.fatG)) } : {}),
+          ...(item.fiberG !== undefined ? { fiberG: Math.max(0, Math.round(item.fiberG)) } : {}),
           defaultSlot: item.defaultSlot,
           createdAtIso: new Date().toISOString(),
         };
@@ -2870,15 +4447,31 @@ export const useMonarchStore = create<MonarchStore>()(
         const key = getTodayKey();
         const state = get();
         const existing = state.days[key] ?? createEmptyDay(key);
+        if (enabled && existing.dinnerSkipped) {
+          const patch = buildUnsealOmadPatch(
+            {
+              ...state,
+              days: { ...state.days, [key]: existing },
+            },
+            key,
+            { dinnerOutMode: true }
+          );
+          if (patch) {
+            set(patch);
+            flushPendingStorageWrites();
+            fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
+            return;
+          }
+        }
         set({
           pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
           days: {
             ...state.days,
-            [key]: {
+            [key]: bumpDayRevision({
               ...existing,
               dinnerOutMode: enabled,
               dinnerSkipped: enabled ? false : existing.dinnerSkipped,
-            },
+            }),
           },
         });
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
@@ -2998,13 +4591,14 @@ export const useMonarchStore = create<MonarchStore>()(
         });
       },
 
-      logBookPage: (bookId, newPage) => {
+      logBookPage: (bookId, newPage, targetDateKey, opts) => {
         const state = get();
         const books = state.books ?? [];
         const book = books.find((b) => b.id === bookId);
-        const key = getTodayKey();
+        const key = resolveTargetDateKey(targetDateKey);
         const existing = state.days[key] ?? createEmptyDay(key);
         const minPages = state.readingMinPages || 5;
+        const preserveCurrentPage = Boolean(opts?.preserveCurrentPage);
 
         if (!book) {
           return {
@@ -3030,15 +4624,17 @@ export const useMonarchStore = create<MonarchStore>()(
 
         const entry: ReadingLogEntry = {
           id: makeId("rd"),
-          timeIso: new Date().toISOString(),
+          timeIso: makeTimeIsoForDate(key),
           bookId: book.id,
           bookTitle: book.title,
           fromPage: book.currentPage,
           toPage: cleanPage,
           pagesDelta,
+          ...(preserveCurrentPage ? { preserveCurrentPage: true } : {}),
         };
 
-        const finishedBook = Boolean(book.totalPages && cleanPage >= book.totalPages);
+        const finishedBook =
+          !preserveCurrentPage && Boolean(book.totalPages && cleanPage >= book.totalPages);
         const nextReadingLogs = [...(existing.readingLogs ?? []), entry];
         const nextDay: DayRecord = {
           ...existing,
@@ -3049,38 +4645,60 @@ export const useMonarchStore = create<MonarchStore>()(
         let xpAwarded = 0;
         let floorJustCleared = false;
         let readingFloorXpAwarded = Boolean(existing.readingFloorXpAwarded);
+        let readingFloorXp = existing.xpLedger?.readingFloorXp ?? (readingFloorXpAwarded ? 25 : 0);
         if (todayPages >= minPages && !readingFloorXpAwarded) {
-          xpAwarded = applyMonarchXpBonus(25, state);
+          xpAwarded = 25;
           floorJustCleared = true;
           readingFloorXpAwarded = true;
+          readingFloorXp = xpAwarded;
         }
         nextDay.readingFloorXpAwarded = readingFloorXpAwarded;
+        nextDay.readingFocusPrimed =
+          Boolean(existing.readingFocusPrimed) || todayPages >= minPages;
+        nextDay.xpLedger = {
+          ...(existing.xpLedger ?? {}),
+          readingFloorXp,
+        };
 
         const nowIso = new Date().toISOString();
-        set({
-          earnedXp: state.earnedXp + xpAwarded,
-          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
-          books: books.map((b) => {
-            if (b.id !== book.id) return b;
-            const nextStatus: BookStatus = finishedBook
-              ? "finished"
-              : b.status === "finished" && b.totalPages && cleanPage < b.totalPages
-                ? "reading"
-                : b.status === "paused"
-                  ? "reading"
-                  : b.status;
-            return {
-              ...b,
-              currentPage: cleanPage,
-              status: nextStatus,
-              finishedAtIso: nextStatus === "finished" ? b.finishedAtIso ?? nowIso : undefined,
-            };
-          }),
-          days: {
-            ...state.days,
-            [key]: nextDay,
-          },
+        const nextEarnedXp = state.earnedXp + xpAwarded;
+        const nextDays = {
+          ...state.days,
+          [key]: bumpDayRevision(nextDay),
+        };
+        const bestHist = computeBestHistoricalStreaks(nextDays);
+        const nextGoldDebt = computeSyncedGoldDebt({
+          ...state,
+          earnedXp: nextEarnedXp,
+          days: nextDays,
         });
+        set({
+          earnedXp: nextEarnedXp,
+          goldDebt: nextGoldDebt,
+          bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, bestHist.bestActiveStreak),
+          bestCombo: Math.max(state.bestCombo ?? 0, bestHist.bestCombo),
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
+          books: preserveCurrentPage
+            ? books
+            : books.map((b) => {
+                if (b.id !== book.id) return b;
+                const nextStatus: BookStatus = finishedBook
+                  ? "finished"
+                  : b.status === "finished" && b.totalPages && cleanPage < b.totalPages
+                    ? "reading"
+                    : b.status === "paused"
+                      ? "reading"
+                      : b.status;
+                return {
+                  ...b,
+                  currentPage: cleanPage,
+                  status: nextStatus,
+                  finishedAtIso: nextStatus === "finished" ? b.finishedAtIso ?? nowIso : undefined,
+                };
+              }),
+          days: nextDays,
+        });
+        flushPendingStorageWrites();
 
         return {
           pagesDelta,
@@ -3091,11 +4709,12 @@ export const useMonarchStore = create<MonarchStore>()(
         };
       },
 
-      logBookPagesDelta: (bookId, deltaPages) => {
+      logBookPagesDelta: (bookId, deltaPages, targetDateKey, opts) => {
         const state = get();
         const book = (state.books ?? []).find((b) => b.id === bookId);
+        const key = resolveTargetDateKey(targetDateKey);
         if (!book) {
-          const existing = state.days[getTodayKey()];
+          const existing = state.days[key];
           return {
             pagesDelta: 0,
             todayPages: getDailyReadingPages(existing),
@@ -3104,7 +4723,7 @@ export const useMonarchStore = create<MonarchStore>()(
             finishedBook: false,
           };
         }
-        return get().logBookPage(bookId, book.currentPage + deltaPages);
+        return get().logBookPage(bookId, book.currentPage + deltaPages, key, opts);
       },
 
       removeReadingEntry: (dateKey, entryId) => {
@@ -3116,51 +4735,134 @@ export const useMonarchStore = create<MonarchStore>()(
 
         const nextLogs = day.readingLogs.filter((r) => r.id !== entryId);
         const books = state.books ?? [];
-        const updatedBooks = books.map((b) => {
-          if (b.id !== target.bookId) return b;
-          const revertedPage =
-            b.currentPage === target.toPage
-              ? Math.max(0, target.fromPage)
-              : Math.max(0, b.currentPage - target.pagesDelta);
-          const nextStatus: BookStatus =
-            b.status === "finished" && b.totalPages && revertedPage < b.totalPages
-              ? "reading"
-              : b.status;
-          return {
-            ...b,
-            currentPage: revertedPage,
-            status: nextStatus,
-            finishedAtIso: nextStatus === "finished" ? b.finishedAtIso : undefined,
-          };
-        });
+        const updatedBooks = target.preserveCurrentPage
+          ? books
+          : books.map((b) => {
+              if (b.id !== target.bookId) return b;
+              const revertedPage =
+                b.currentPage === target.toPage
+                  ? Math.max(0, target.fromPage)
+                  : Math.max(0, b.currentPage - target.pagesDelta);
+              const nextStatus: BookStatus =
+                b.status === "finished" && b.totalPages && revertedPage < b.totalPages
+                  ? "reading"
+                  : b.status;
+              return {
+                ...b,
+                currentPage: revertedPage,
+                status: nextStatus,
+                finishedAtIso: nextStatus === "finished" ? b.finishedAtIso : undefined,
+              };
+            });
+
+        const minPages = state.readingMinPages || 5;
+        const remainingPages = nextLogs.reduce((s, r) => s + r.pagesDelta, 0);
+        let readingFloorXpAwarded = Boolean(day.readingFloorXpAwarded);
+        let readingFloorXp = day.xpLedger?.readingFloorXp ?? (readingFloorXpAwarded ? 25 : 0);
+        let xpDeduct = 0;
+        if (remainingPages < minPages && readingFloorXpAwarded) {
+          xpDeduct = readingFloorXp > 0 ? readingFloorXp : 25;
+          readingFloorXpAwarded = false;
+          readingFloorXp = 0;
+        }
+
+        const draftDays: Record<string, DayRecord> = {
+          ...state.days,
+          [dateKey]: {
+            ...day,
+            readingFloorXpAwarded,
+            readingFocusPrimed: remainingPages >= minPages,
+            readingLogs: nextLogs,
+            xpLedger: {
+              ...(day.xpLedger ?? {}),
+              readingFloorXp,
+            },
+          },
+        };
+        const reconciled = reconcileDailySweepAndStreaks(
+          draftDays,
+          state,
+          dateKey,
+          Math.max(0, state.earnedXp - xpDeduct)
+        );
 
         set({
           books: updatedBooks,
+          earnedXp: reconciled.earnedXp,
+          goldDebt: reconciled.goldDebt,
+          bestActiveStreak: reconciled.bestActiveStreak,
+          bestFastingStreak: reconciled.bestFastingStreak,
+          bestCombo: reconciled.bestCombo,
           pendingSyncDates: enqueuePending(state.pendingSyncDates, dateKey),
-          days: {
-            ...state.days,
-            [dateKey]: {
-              ...day,
-              readingLogs: nextLogs,
-            },
-          },
+          days: reconciled.days,
         });
+        flushPendingStorageWrites();
       },
 
       removeFoodEntry: (dateKey, entryId) => {
         const state = get();
         const day = state.days[dateKey];
         if (!day) return;
-        set({
-          pendingSyncDates: enqueuePending(state.pendingSyncDates, dateKey),
-          days: {
-            ...state.days,
-            [dateKey]: {
-              ...day,
-              foods: day.foods.filter((f) => f.id !== entryId),
+        const target = day.foods.find((f) => f.id === entryId);
+        if (!target) return;
+
+        const nextFoods = day.foods.filter((f) => f.id !== entryId);
+        const hasAbsLeft = nextFoods.some((f) => Boolean(f.isAbsRaid));
+        const prevSlotXp =
+          day.xpLedger?.foodSlotXp ?? countNonAbsFoodSlotXp(day.foods);
+        const nextSlotXp = countNonAbsFoodSlotXp(nextFoods);
+        const slotDeduct = Math.max(0, prevSlotXp - nextSlotXp);
+
+        let raidDeduct = 0;
+        let gluttonyRaidAwarded = day.gluttonyRaidAwarded;
+        let gluttonyRaidXp =
+          day.xpLedger?.gluttonyRaidXp ?? (day.gluttonyRaidAwarded ? 50 : 0);
+        if (day.gluttonyRaidAwarded && !hasAbsLeft) {
+          gluttonyRaidAwarded = false;
+          raidDeduct = gluttonyRaidXp > 0 ? gluttonyRaidXp : 50;
+          gluttonyRaidXp = 0;
+        }
+        let dinnerSkipped = day.dinnerSkipped;
+        let omadSealedAtIso = day.omadSealedAtIso;
+        if (target.isAbsRaid && !hasAbsLeft && !day.earlySealXpAwarded && dinnerSkipped) {
+          dinnerSkipped = false;
+          omadSealedAtIso = undefined;
+        }
+        const xpDeduct = slotDeduct + raidDeduct;
+
+        const draftDays: Record<string, DayRecord> = {
+          ...state.days,
+          [dateKey]: {
+            ...day,
+            dinnerSkipped,
+            omadSealedAtIso,
+            gluttonyRaidAwarded,
+            foods: nextFoods,
+            xpLedger: {
+              ...(day.xpLedger ?? {}),
+              foodSlotXp: nextSlotXp,
+              gluttonyRaidXp,
             },
           },
+        };
+        const reconciled = reconcileDailySweepAndStreaks(
+          draftDays,
+          state,
+          dateKey,
+          Math.max(0, state.earnedXp - xpDeduct)
+        );
+
+        set({
+          earnedXp: reconciled.earnedXp,
+          goldDebt: reconciled.goldDebt,
+          lateNightsSaved: reconciled.lateNightsSaved,
+          bestActiveStreak: reconciled.bestActiveStreak,
+          bestFastingStreak: reconciled.bestFastingStreak,
+          bestCombo: reconciled.bestCombo,
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, dateKey),
+          days: reconciled.days,
         });
+        flushPendingStorageWrites();
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
       },
 
@@ -3171,28 +4873,62 @@ export const useMonarchStore = create<MonarchStore>()(
         if (existing.dinnerSkipped && !existing.dinnerOutMode) {
           return { xpAwarded: 0, alreadyLocked: true };
         }
+        const totals = getDailyTotals(existing, state.kcalTarget, state.proteinTargetG);
+        const floor = effectiveCrashFloor(existing);
+        // OMAD Seal locked below effectiveCrashFloor (1500/1650 debloat) or 50g fat
+        if (totals.kcal < floor || totals.fatG < FAT_FLOOR_G) {
+          return { xpAwarded: 0, alreadyLocked: false };
+        }
+
         const xpAwarded = existing.earlySealXpAwarded ? 0 : applyMonarchXpBonus(30, state);
-        const lateNightsDelta = existing.earlySealXpAwarded ? 0 : 1;
+        const nextOmadEarlySealXp = existing.earlySealXpAwarded
+          ? existing.xpLedger?.omadEarlySealXp ?? 30
+          : xpAwarded;
+        const lateNightsDelta = existing.dinnerSkipped ? 0 : 1;
         const updatedDays = {
           ...state.days,
-          [key]: {
+          [key]: bumpDayRevision({
             ...existing,
             dinnerSkipped: true,
             omadSealedAtIso: existing.omadSealedAtIso ?? new Date().toISOString(),
             dinnerOutMode: false,
             earlySealXpAwarded: true,
-          },
+            xpLedger: {
+              ...(existing.xpLedger ?? {}),
+              omadEarlySealXp: nextOmadEarlySealXp,
+            },
+          }),
         };
         const streak = computeStreakAndCombo(updatedDays);
-        set({
-          earnedXp: state.earnedXp + xpAwarded,
+        const bestHist = computeBestHistoricalStreaks(updatedDays);
+        const nextEarnedXp = state.earnedXp + xpAwarded;
+        const nextGoldDebt = computeSyncedGoldDebt({
+          ...state,
+          earnedXp: nextEarnedXp,
           lateNightsSaved: state.lateNightsSaved + lateNightsDelta,
-          bestActiveStreak: Math.max(state.bestActiveStreak ?? 0, streak.activeStreak),
-          bestFastingStreak: Math.max(state.bestFastingStreak ?? 0, streak.fastingStreak),
-          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay),
+          days: updatedDays,
+        });
+        set({
+          earnedXp: nextEarnedXp,
+          goldDebt: nextGoldDebt,
+          lateNightsSaved: state.lateNightsSaved + lateNightsDelta,
+          bestActiveStreak: Math.max(
+            state.bestActiveStreak ?? 0,
+            streak.activeStreak,
+            bestHist.bestActiveStreak
+          ),
+          bestFastingStreak: Math.max(
+            state.bestFastingStreak ?? 0,
+            streak.fastingStreak,
+            bestHist.bestFastingStreak
+          ),
+          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay, bestHist.bestCombo),
           pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
           days: updatedDays,
         });
+        flushPendingStorageWrites();
+        playOmadSeal();
+        emitVfx({ kind: "omad_seal", tone: "cyan" });
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
         return { xpAwarded, alreadyLocked: false };
       },
@@ -3202,21 +4938,15 @@ export const useMonarchStore = create<MonarchStore>()(
         const state = get();
         const existing = state.days[key];
         if (!existing || !existing.dinnerSkipped) return;
-
-        const updatedDays = {
-          ...state.days,
-          [key]: {
-            ...existing,
-            dinnerSkipped: false,
-            omadSealedAtIso: undefined,
-          },
-        };
-        set({
-          lateNightsSaved: Math.max(0, state.lateNightsSaved - 1),
-          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
-          days: updatedDays,
-        });
+        const patch = buildUnsealOmadPatch(state, key);
+        if (!patch) return;
+        set(patch);
+        flushPendingStorageWrites();
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
+      },
+
+      unsealOmad: (targetDateKey) => {
+        get().unlockDinnerSkip(targetDateKey);
       },
 
       claimDailyQuestSweep: () => {
@@ -3226,25 +4956,48 @@ export const useMonarchStore = create<MonarchStore>()(
         if (existing.dailyQuestSweepXpAwarded) {
           return { xpAwarded: 0, alreadyClaimed: true };
         }
+        const totals = getDailyTotals(existing, state.kcalTarget, state.proteinTargetG);
+        const questStatus = computeDailyQuestStatus(
+          existing,
+          totals,
+          state.readingMinPages || 5,
+          state.stepTarget || 12000
+        );
+        if (!questStatus.allDone) {
+          return { xpAwarded: 0, alreadyClaimed: false };
+        }
         const xpAwarded = applyMonarchXpBonus(50, state);
         const updatedDays = {
           ...state.days,
-          [key]: {
+          [key]: bumpDayRevision({
             ...existing,
             dailyQuestSweepXpAwarded: true,
-          },
+            xpLedger: {
+              ...(existing.xpLedger ?? {}),
+              dailyQuestSweepXp: xpAwarded,
+            },
+          }),
         };
+        const nextEarnedXp = state.earnedXp + xpAwarded;
+        const nextGoldDebt = computeSyncedGoldDebt({
+          ...state,
+          earnedXp: nextEarnedXp,
+          days: updatedDays,
+        });
         set({
-          earnedXp: state.earnedXp + xpAwarded,
+          earnedXp: nextEarnedXp,
+          goldDebt: nextGoldDebt,
           pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
           days: updatedDays,
         });
+        flushPendingStorageWrites();
+        emitVfx({ kind: "set_lock_spark", tone: "gold", label: `+${xpAwarded} XP` });
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
         return { xpAwarded, alreadyClaimed: false };
       },
 
-      logScaleWeight: (kg, bodyFatPct = null, bodyWaterPct = null, targetDateKey) => {
-        const clamped = Math.round(Math.max(45, Math.min(200, kg)) * 10) / 10;
+      logScaleWeight: (kg, bodyFatPct = null, bodyWaterPct = null, targetDateKey, opts) => {
+        const clamped = Math.round(Math.max(40, Math.min(220, kg)) * 10) / 10;
         const key = resolveTargetDateKey(targetDateKey);
         const state = get();
         const existing = state.days[key] ?? createEmptyDay(key);
@@ -3258,14 +5011,34 @@ export const useMonarchStore = create<MonarchStore>()(
             ? Math.round(bodyWaterPct * 10) / 10
             : existing.bodyWaterPct ?? state.bodyWaterPct;
 
+        const alreadyAwarded =
+          Boolean(existing.scaleWeightXpAwarded) || existing.scaleWeightKg !== null;
+        const xpAwarded = alreadyAwarded ? 0 : 15;
+
+        const resolvedManualOverride =
+          opts?.manualOverride === false
+            ? existing.manualWeightOverride
+            : typeof opts?.manualOverride === "number"
+              ? opts.manualOverride
+              : clamped;
+
         const nextDays: Record<string, DayRecord> = {
           ...state.days,
-          [key]: {
+          [key]: bumpDayRevision({
             ...existing,
             scaleWeightKg: clamped,
             bodyFatPct: cleanBf,
             bodyWaterPct: cleanBw,
-          },
+            manualWeightOverride: resolvedManualOverride,
+            impedanceOhm:
+              opts?.impedanceOhm !== undefined ? opts.impedanceOhm : existing.impedanceOhm,
+            scaleWeightXpAwarded: existing.scaleWeightXpAwarded || xpAwarded > 0,
+            xpLedger: {
+              ...(existing.xpLedger ?? {}),
+              scaleWeightXp:
+                (existing.xpLedger?.scaleWeightXp ?? 0) + xpAwarded,
+            },
+          }),
         };
 
         const reconciled = reconcileWeightAndRecords({
@@ -3278,14 +5051,54 @@ export const useMonarchStore = create<MonarchStore>()(
           ...reconciled,
           bodyFatPct: cleanBf,
           bodyWaterPct: cleanBw,
-          earnedXp: state.earnedXp + (existing.scaleWeightKg === null ? 15 : 0),
+          earnedXp: state.earnedXp + xpAwarded,
           pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
           days: nextDays,
         });
 
+        flushPendingStorageWrites();
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
 
-        return { ema: reconciled.weightEma, raw: clamped };
+        return { ema: reconciled.weightEma, raw: clamped, xpAwarded };
+      },
+
+      removeScaleWeight: (targetDateKey) => {
+        const key = resolveTargetDateKey(targetDateKey);
+        const state = get();
+        const existing = state.days[key];
+        if (!existing || existing.scaleWeightKg === null) return;
+
+        const xpToDeduct =
+          existing.xpLedger?.scaleWeightXp ??
+          (existing.scaleWeightXpAwarded ? 15 : 0);
+
+        const nextDays: Record<string, DayRecord> = {
+          ...state.days,
+          [key]: bumpDayRevision({
+            ...existing,
+            scaleWeightKg: null,
+            manualWeightOverride: undefined,
+            scaleWeightXpAwarded: false,
+            xpLedger: {
+              ...(existing.xpLedger ?? {}),
+              scaleWeightXp: 0,
+            },
+          }),
+        };
+        const reconciled = reconcileWeightAndRecords({
+          ...state,
+          days: nextDays,
+        });
+        const minXp = computeMinimumEarnedXpFromDays(nextDays);
+
+        set({
+          ...reconciled,
+          earnedXp: Math.max(minXp, Math.max(0, state.earnedXp - xpToDeduct)),
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
+          days: nextDays,
+        });
+        flushPendingStorageWrites();
+        fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
       },
 
       logWaistCm: (cm, targetDateKey) => {
@@ -3329,33 +5142,49 @@ export const useMonarchStore = create<MonarchStore>()(
           ? Math.max(0, Math.round(steps))
           : Math.max(existing.samsungSteps ?? 0, Math.round(steps));
 
-        let rawXp = 0;
+        let xpAwarded = 0;
         let steps10kAwarded = existing.steps10kAwarded ?? false;
         let steps15kAwarded = existing.steps15kAwarded ?? false;
+        let nextSteps10kXp = existing.xpLedger?.steps10kXp ?? (steps10kAwarded ? 30 : 0);
+        let nextSteps15kXp = existing.xpLedger?.steps15kXp ?? (steps15kAwarded ? 15 : 0);
 
         if (nextSteps >= 10000 && !steps10kAwarded) {
           steps10kAwarded = true;
-          rawXp += 30;
+          xpAwarded += 30;
+          nextSteps10kXp = 30;
         }
         if (nextSteps >= 15000 && !steps15kAwarded) {
           steps15kAwarded = true;
-          rawXp += 15;
+          xpAwarded += 15;
+          nextSteps15kXp = 15;
         }
 
-        const xpAwarded = rawXp > 0 ? applyMonarchXpBonus(rawXp, state) : 0;
-        set({
-          earnedXp: state.earnedXp + xpAwarded,
-          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
-          days: {
-            ...state.days,
-            [key]: {
-              ...existing,
-              samsungSteps: nextSteps,
-              pendingStepReset: allowLower ? true : existing.pendingStepReset,
-              steps10kAwarded,
-              steps15kAwarded,
+        const updatedDays = {
+          ...state.days,
+          [key]: bumpDayRevision({
+            ...existing,
+            samsungSteps: nextSteps,
+            pendingStepReset: allowLower ? true : existing.pendingStepReset,
+            steps10kAwarded,
+            steps15kAwarded,
+            xpLedger: {
+              ...(existing.xpLedger ?? {}),
+              steps10kXp: nextSteps10kXp,
+              steps15kXp: nextSteps15kXp,
             },
-          },
+          }),
+        };
+        const nextEarnedXp = state.earnedXp + xpAwarded;
+        const nextGoldDebt = computeSyncedGoldDebt({
+          ...state,
+          earnedXp: nextEarnedXp,
+          days: updatedDays,
+        });
+        set({
+          earnedXp: nextEarnedXp,
+          goldDebt: nextGoldDebt,
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
+          days: updatedDays,
         });
 
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
@@ -3373,7 +5202,7 @@ export const useMonarchStore = create<MonarchStore>()(
         set((s) => ({
           kcalTarget:
             patch.kcalTarget !== undefined
-              ? Math.max(1450, Math.min(3500, Math.round(patch.kcalTarget)))
+              ? Math.max(MIN_TARGET_KCAL, Math.min(3500, Math.round(patch.kcalTarget)))
               : s.kcalTarget,
           proteinTargetG:
             patch.proteinTargetG !== undefined
@@ -3403,24 +5232,11 @@ export const useMonarchStore = create<MonarchStore>()(
           }
 
           const todayKey = getTodayKey();
-          const minAutoSyncDateKey = shiftDateKey(todayKey, -14);
-          const recentLoggedDays = Object.keys(state.days ?? {}).filter((dt) => {
-            if (dt < EPOCH_START_DATE || dt < minAutoSyncDateKey || dt > todayKey) {
-              return false;
-            }
-            const d = state.days[dt];
-            if (!d) return false;
-            return (
-              (d.workouts?.length ?? 0) > 0 ||
-              (d.foods?.length ?? 0) > 0 ||
-              (d.movements?.length ?? 0) > 0 ||
-              (d.readingLogs?.length ?? 0) > 0 ||
-              Boolean(d.survivalFloorCleared)
-            );
-          });
-          const datesToPush = Array.from(
-            new Set([...state.pendingSyncDates, ...recentLoggedDays, todayKey])
-          ).sort();
+          const datesToPush = selectDatesToPush(state, todayKey);
+          const pushedRevisions: Record<string, number> = {};
+          for (const dt of datesToPush) {
+            pushedRevisions[dt] = state.days[dt]?.dayRevision ?? 0;
+          }
           const pushDays = datesToPush.map((dt) => {
             const day = state.days[dt] ?? createEmptyDay(dt);
             const totals = getDailyTotals(day, state.kcalTarget, state.proteinTargetG);
@@ -3616,9 +5432,12 @@ export const useMonarchStore = create<MonarchStore>()(
                 typeof cur.scaleWeightKg === "number" && cur.scaleWeightKg >= 40
                   ? cur.scaleWeightKg
                   : null;
-              const rawKg = nativeMode
-                ? localValidKg ?? validIncomingKg
-                : validIncomingKg ?? cur.scaleWeightKg ?? null;
+              const rawKg =
+                cur.manualWeightOverride && localValidKg !== null
+                  ? localValidKg
+                  : nativeMode
+                    ? localValidKg ?? validIncomingKg
+                    : validIncomingKg ?? cur.scaleWeightKg ?? null;
               const bf = m.bodyFatPct ?? cur.bodyFatPct ?? null;
               const bw = m.bodyWaterPct ?? cur.bodyWaterPct ?? null;
               const sleepHrs = m.sleepHours ?? cur.sleepHours ?? null;
@@ -3662,9 +5481,9 @@ export const useMonarchStore = create<MonarchStore>()(
                 ? Math.round(Number(json.coachOverrides?.protein_floor_g))
                 : latest.proteinTargetG;
             const kcalTarget =
-              Number(json.coachOverrides?.kcal_target) >= 1450
+              Number(json.coachOverrides?.kcal_target) >= MIN_TARGET_KCAL
                 ? Math.round(Number(json.coachOverrides?.kcal_target))
-                : latest.kcalTarget;
+                : Math.max(MIN_TARGET_KCAL, latest.kcalTarget);
 
             const nextEarnedXp = Math.max(
               latest.earnedXp + bonusXp,
@@ -3684,6 +5503,13 @@ export const useMonarchStore = create<MonarchStore>()(
               pendingSyncDates: latest.pendingSyncDates.filter(
                 (d) => !datesToPush.includes(d)
               ),
+              syncedDateKeys: Array.from(
+                new Set([...(latest.syncedDateKeys ?? []), ...datesToPush])
+              ),
+              pushedRevisionByDate: {
+                ...(latest.pushedRevisionByDate ?? {}),
+                ...pushedRevisions,
+              },
               lastSyncedAt: json.syncedAt || new Date().toISOString(),
               lastSyncError: null,
             });
@@ -3715,257 +5541,46 @@ export const useMonarchStore = create<MonarchStore>()(
 
         const latest = get();
         const todayKey = getTodayKey();
-        const mergedDays: Record<string, DayRecord> = { ...latest.days };
-        let daysUpdated = 0;
-        let sportsAdded = 0;
-        let addedXp = 0;
-        let weightAddedOrUpdated = false;
-        let nextBodyFatPct = latest.bodyFatPct;
-        let latestBfDate = "";
-
-        for (const [dt, rec] of Object.entries(mergedDays)) {
-          if (
-            rec?.bodyFatPct !== null &&
-            rec?.bodyFatPct !== undefined &&
-            dt >= latestBfDate
-          ) {
-            latestBfDate = dt;
-          }
-        }
-
-        const incomingDays = [...(payload.days ?? [])].sort((a, b) =>
-          String(a?.date ?? "").localeCompare(String(b?.date ?? ""))
-        );
-
-        for (const dayData of incomingDays) {
-          if (!dayData || !dayData.date || dayData.date < EPOCH_START_DATE) {
-            continue;
-          }
-
-          const cur = mergedDays[dayData.date];
-          const hasValidSteps =
-            typeof dayData.steps === "number" &&
-            Number.isFinite(dayData.steps) &&
-            dayData.steps >= 0;
-          const incomingSteps = hasValidSteps
-            ? Math.round(dayData.steps as number)
-            : null;
-          const validWeightKg =
-            typeof dayData.weightKg === "number" &&
-            Number.isFinite(dayData.weightKg) &&
-            dayData.weightKg >= 40 &&
-            dayData.weightKg <= 250
-              ? Math.round(dayData.weightKg * 10) / 10
-              : null;
-          const validBodyFat =
-            typeof dayData.bodyFatPct === "number" &&
-            Number.isFinite(dayData.bodyFatPct) &&
-            dayData.bodyFatPct > 0 &&
-            dayData.bodyFatPct <= 100
-              ? Math.round(dayData.bodyFatPct * 10) / 10
-              : null;
-          const validSleepHours =
-            typeof dayData.sleepHours === "number" &&
-            Number.isFinite(dayData.sleepHours) &&
-            dayData.sleepHours > 0 &&
-            dayData.sleepHours <= 24
-              ? Math.round(dayData.sleepHours * 10) / 10
-              : null;
-          const validSwimMin =
-            typeof dayData.swimSportMin === "number" &&
-            Number.isFinite(dayData.swimSportMin) &&
-            dayData.swimSportMin > 0
-              ? Math.round(dayData.swimSportMin)
-              : 0;
-          const incomingSports = Array.isArray(dayData.sports)
-            ? dayData.sports
-            : [];
-
-          const hasUsefulData =
-            (incomingSteps !== null && incomingSteps > 0) ||
-            validWeightKg !== null ||
-            validBodyFat !== null ||
-            validSleepHours !== null ||
-            validSwimMin > 0 ||
-            incomingSports.length > 0;
-
-          if (!cur && !hasUsefulData) continue;
-
-          const base = cur ?? createEmptyDay(dayData.date);
-          let changed = false;
-
-          let nextSteps = base.samsungSteps ?? 0;
-          let nextHcStepsLive = base.hcStepsLive;
-          let nextPendingStepReset = base.pendingStepReset;
-          let s10 = base.steps10kAwarded ?? false;
-          let s15 = base.steps15kAwarded ?? false;
-
-          if (incomingSteps !== null) {
-            const computedSteps = base.pendingStepReset
-              ? incomingSteps
-              : Math.max(base.samsungSteps ?? 0, incomingSteps);
-            if (computedSteps !== nextSteps) {
-              nextSteps = computedSteps;
-              changed = true;
-            }
-            if (!base.hcStepsLive && incomingSteps > 0) {
-              nextHcStepsLive = true;
-              changed = true;
-            }
-            if (base.pendingStepReset) {
-              nextPendingStepReset = false;
-              changed = true;
-            }
-
-            let stepRawXp = 0;
-            if (nextSteps >= 10000 && !s10) {
-              s10 = true;
-              stepRawXp += 30;
-            }
-            if (nextSteps >= 15000 && !s15) {
-              s15 = true;
-              stepRawXp += 15;
-            }
-            if (stepRawXp > 0) {
-              addedXp += applyMonarchXpBonus(stepRawXp, {
-                ...latest,
-                days: mergedDays,
-                earnedXp: latest.earnedXp + addedXp,
-              });
-              changed = true;
-            }
-          }
-
-          let nextWeightKg = base.scaleWeightKg;
-          if (validWeightKg !== null && base.scaleWeightKg === null) {
-            nextWeightKg = validWeightKg;
-            addedXp += 15;
-            weightAddedOrUpdated = true;
-            changed = true;
-          }
-
-          let nextBf = base.bodyFatPct;
-          if (validBodyFat !== null && base.bodyFatPct !== validBodyFat) {
-            nextBf = validBodyFat;
-            changed = true;
-          }
-          if (
-            nextBf !== null &&
-            (dayData.date === todayKey || dayData.date >= latestBfDate)
-          ) {
-            latestBfDate = dayData.date;
-            nextBodyFatPct = nextBf;
-          }
-
-          let nextSleep = base.sleepHours ?? null;
-          if (validSleepHours !== null && base.sleepHours !== validSleepHours) {
-            nextSleep = validSleepHours;
-            changed = true;
-          }
-
-          let nextSwimMin = base.swimSportMin;
-          if (validSwimMin > 0 && validSwimMin > (base.swimSportMin ?? 0)) {
-            nextSwimMin = validSwimMin;
-            changed = true;
-          }
-
-          const existingMovements = [...(base.movements ?? [])];
-          const existingIds = new Set(existingMovements.map((m) => m.id));
-          let nextFlex = base.activeFlexKcal;
-          let daySportsAdded = 0;
-
-          for (const sp of incomingSports) {
-            if (!sp || typeof sp.id !== "string" || !sp.id.trim()) continue;
-            if (existingIds.has(sp.id)) continue;
-            if (!(sp.kind in MOVEMENT_PRESETS)) continue;
-            existingIds.add(sp.id);
-
-            const spec = MOVEMENT_PRESETS[sp.kind];
-            const sportXp =
-              spec.xp > 0
-                ? applyMonarchXpBonus(spec.xp, {
-                    ...latest,
-                    days: mergedDays,
-                    earnedXp: latest.earnedXp + addedXp,
-                  })
-                : 0;
-            const entry: MovementLogEntry = {
-              id: sp.id,
-              timeIso:
-                typeof sp.startIso === "string" && sp.startIso.trim()
-                  ? sp.startIso
-                  : makeTimeIsoForDate(dayData.date),
-              kind: sp.kind,
-              label:
-                typeof sp.label === "string" && sp.label.trim()
-                  ? sp.label.trim()
-                  : spec.label,
-              grantsFlex: spec.grantsFlex,
-              xpAwarded: sportXp,
-            };
-            existingMovements.push(entry);
-            addedXp += sportXp;
-            if (spec.grantsFlex) {
-              nextFlex = Math.max(nextFlex, 220);
-            }
-            sportsAdded += 1;
-            daySportsAdded += 1;
-            changed = true;
-          }
-
-          if (changed) {
-            daysUpdated += 1;
-            mergedDays[dayData.date] = {
-              ...base,
-              samsungSteps: nextSteps,
-              hcStepsLive: nextHcStepsLive,
-              pendingStepReset: nextPendingStepReset,
-              steps10kAwarded: s10,
-              steps15kAwarded: s15,
-              scaleWeightKg: nextWeightKg,
-              bodyFatPct: nextBf,
-              sleepHours: nextSleep,
-              swimSportMin: nextSwimMin,
-              activeFlexKcal: nextFlex,
-              movements: daySportsAdded > 0 ? existingMovements : base.movements,
-            };
-          }
-        }
-
+        const merged = mergeHealthConnectPayload(latest, payload, { todayKey });
         const reconciled = reconcileWeightAndRecords({
           ...latest,
-          days: mergedDays,
+          days: merged.nextDays,
         });
         const nextEarnedXp = Math.max(
-          latest.earnedXp + addedXp,
-          computeMinimumEarnedXpFromDays(mergedDays)
+          latest.earnedXp + merged.addedXp,
+          computeMinimumEarnedXpFromDays(merged.nextDays)
         );
         const syncedAt = payload.syncedAt || new Date().toISOString();
-        const message =
-          daysUpdated > 0 || sportsAdded > 0
-            ? `Synced ${daysUpdated} day(s)${
-                sportsAdded > 0
-                  ? `, +${sportsAdded} sport${sportsAdded === 1 ? "" : "s"}`
-                  : ""
-              }.`
-            : "Health Connect up to date.";
+        const nextGoldDebt = computeSyncedGoldDebt({
+          ...latest,
+          ...reconciled,
+          days: merged.nextDays,
+          earnedXp: nextEarnedXp,
+          bodyFatPct: merged.nextBodyFatPct,
+          breathGuard: merged.nextBreathGuard,
+        });
 
         set({
-          days: mergedDays,
+          days: merged.nextDays,
           ...reconciled,
           earnedXp: nextEarnedXp,
-          bodyFatPct: nextBodyFatPct,
+          goldDebt: nextGoldDebt,
+          bodyFatPct: merged.nextBodyFatPct,
+          breathGuard: merged.nextBreathGuard,
+          pendingSyncDates: Array.from(
+            new Set([...(latest.pendingSyncDates ?? []), ...merged.updatedDates])
+          ),
           lastHcSyncAt: syncedAt,
-          lastHcSyncSummary: message,
-          lastSyncedAt: syncedAt,
+          lastHcSyncSummary: merged.message,
         });
+        flushPendingStorageWrites();
 
         const nowMs = Date.now();
         const elapsedSinceBackupMs = nowMs - lastAutoBackupMs;
-        const hasMeaningfulChange = sportsAdded > 0 || weightAddedOrUpdated;
+        const hasMeaningfulChange = merged.sportsAdded > 0 || merged.weightAddedOrUpdated;
         const shouldBackup = hasMeaningfulChange
           ? elapsedSinceBackupMs > 60_000
-          : daysUpdated > 0 && elapsedSinceBackupMs > 15 * 60 * 1000;
+          : merged.daysUpdated > 0 && elapsedSinceBackupMs > 15 * 60 * 1000;
 
         if (
           shouldBackup &&
@@ -3977,7 +5592,12 @@ export const useMonarchStore = create<MonarchStore>()(
           fireBackupIfConfigured(latest.webhookUrl, get().backupSnapshotToLedger);
         }
 
-        return { ok: true, daysUpdated, sportsAdded, message };
+        return {
+          ok: true,
+          daysUpdated: merged.daysUpdated,
+          sportsAdded: merged.sportsAdded,
+          message: merged.message,
+        };
       },
 
       backupSnapshotToLedger: async () => {
@@ -3996,7 +5616,7 @@ export const useMonarchStore = create<MonarchStore>()(
             body: JSON.stringify({
               action: "backup_snapshot",
               token: state.syncToken?.trim() || undefined,
-              snapshotJson: state.exportJson(),
+              snapshotJson: serializePersistedState(state, { includeSecrets: false }),
             }),
             redirect: "follow",
           });
@@ -4058,173 +5678,26 @@ export const useMonarchStore = create<MonarchStore>()(
             return { ok: false, message: imported.error || "Invalid cloud snapshot." };
           }
 
-          // Merge any fresher local entries since EPOCH_START_DATE (including past unsynced days like Dec 3 + today's Health Connect data)
           const restoredState = get();
-          const mergedDays: Record<string, DayRecord> = { ...restoredState.days };
-          let mergedFreshLocal = false;
-
-          for (const [dt, localDay] of Object.entries(localBefore.days ?? {})) {
-            if (!localDay || dt < EPOCH_START_DATE) continue;
-            const restoredDay = mergedDays[dt] ?? createEmptyDay(dt);
-
-            const mergeById = <T extends { id: string }>(base: T[], extra: T[]): T[] => {
-              const seen = new Set(base.map((x) => x.id));
-              const out = [...base];
-              for (const item of extra) {
-                if (item && item.id && !seen.has(item.id)) {
-                  seen.add(item.id);
-                  out.push(item);
-                }
-              }
-              return out;
-            };
-
-            const foods = mergeById(restoredDay.foods ?? [], localDay.foods ?? []);
-            const workouts = mergeById(restoredDay.workouts ?? [], localDay.workouts ?? []);
-            const movements = mergeById(
-              restoredDay.movements ?? [],
-              localDay.movements ?? []
-            );
-            const readingLogs = mergeById(
-              restoredDay.readingLogs ?? [],
-              localDay.readingLogs ?? []
-            );
-            const nextSteps = Math.max(
-              restoredDay.samsungSteps ?? 0,
-              localDay.samsungSteps ?? 0
-            );
-            const nextWeight =
-              restoredDay.scaleWeightKg ??
-              (typeof localDay.scaleWeightKg === "number" && localDay.scaleWeightKg >= 40
-                ? localDay.scaleWeightKg
-                : null);
-            const nextBf = restoredDay.bodyFatPct ?? localDay.bodyFatPct ?? null;
-            const nextSleep = restoredDay.sleepHours ?? localDay.sleepHours ?? null;
-            const nextSwim = Math.max(
-              restoredDay.swimSportMin ?? 0,
-              localDay.swimSportMin ?? 0
-            );
-            const nextFlex = Math.max(
-              restoredDay.activeFlexKcal ?? 0,
-              localDay.activeFlexKcal ?? 0
-            );
-
-            const hadDiff =
-              foods.length !== (restoredDay.foods ?? []).length ||
-              workouts.length !== (restoredDay.workouts ?? []).length ||
-              movements.length !== (restoredDay.movements ?? []).length ||
-              readingLogs.length !== (restoredDay.readingLogs ?? []).length ||
-              nextSteps !== (restoredDay.samsungSteps ?? 0) ||
-              nextWeight !== restoredDay.scaleWeightKg ||
-              nextBf !== restoredDay.bodyFatPct ||
-              nextSleep !== (restoredDay.sleepHours ?? null) ||
-              nextSwim !== (restoredDay.swimSportMin ?? 0) ||
-              (localDay.survivalFloorCleared && !restoredDay.survivalFloorCleared) ||
-              (localDay.dinnerSkipped && !restoredDay.dinnerSkipped) ||
-              (localDay.waterDone && !restoredDay.waterDone) ||
-              (localDay.electrolytesDone && !restoredDay.electrolytesDone) ||
-              (localDay.creatineDone && !restoredDay.creatineDone);
-
-            if (hadDiff) {
-              mergedFreshLocal = true;
-              mergedDays[dt] = {
-                ...restoredDay,
-                samsungSteps: nextSteps,
-                hcStepsLive: Boolean(restoredDay.hcStepsLive || localDay.hcStepsLive),
-                steps10kAwarded: Boolean(
-                  restoredDay.steps10kAwarded ||
-                    localDay.steps10kAwarded ||
-                    nextSteps >= 10000
-                ),
-                steps15kAwarded: Boolean(
-                  restoredDay.steps15kAwarded ||
-                    localDay.steps15kAwarded ||
-                    nextSteps >= 15000
-                ),
-                scaleWeightKg: nextWeight,
-                bodyFatPct: nextBf,
-                sleepHours: nextSleep,
-                swimSportMin: nextSwim,
-                activeFlexKcal: nextFlex,
-                foods,
-                workouts,
-                movements,
-                readingLogs,
-                readingFloorXpAwarded: Boolean(
-                  restoredDay.readingFloorXpAwarded || localDay.readingFloorXpAwarded
-                ),
-                survivalFloorCleared: Boolean(
-                  restoredDay.survivalFloorCleared || localDay.survivalFloorCleared
-                ),
-                dinnerSkipped: Boolean(restoredDay.dinnerSkipped || localDay.dinnerSkipped),
-                waterDone: Boolean(restoredDay.waterDone || localDay.waterDone),
-                electrolytesDone: Boolean(
-                  restoredDay.electrolytesDone || localDay.electrolytesDone
-                ),
-                creatineDone: Boolean(restoredDay.creatineDone || localDay.creatineDone),
-                waterLiters: Math.max(
-                  restoredDay.waterLiters ?? 0,
-                  localDay.waterLiters ?? 0
-                ),
-              };
-            }
-          }
-
-          const mergedExerciseLogs: Record<string, ExerciseProgress> = {
-            ...(restoredState.exerciseLogs ?? {}),
-          };
-          let mergedExerciseLogDiff = false;
-          for (const [exId, localEx] of Object.entries(localBefore.exerciseLogs ?? {})) {
-            if (!localEx) continue;
-            const restoredEx = mergedExerciseLogs[exId];
-            if (
-              !restoredEx ||
-              localEx.lastDate > restoredEx.lastDate ||
-              localEx.bestE1rm > restoredEx.bestE1rm
-            ) {
-              mergedExerciseLogs[exId] = {
-                ...localEx,
-                bestWeightKg: Math.max(localEx.bestWeightKg ?? 0, restoredEx?.bestWeightKg ?? 0),
-                bestReps:
-                  (localEx.bestE1rm ?? 0) >= (restoredEx?.bestE1rm ?? 0)
-                    ? localEx.bestReps
-                    : restoredEx?.bestReps ?? localEx.bestReps,
-                bestE1rm: Math.max(localEx.bestE1rm ?? 0, restoredEx?.bestE1rm ?? 0),
-                sessionsCount: Math.max(
-                  localEx.sessionsCount ?? 0,
-                  restoredEx?.sessionsCount ?? 0
-                ),
-              };
-              mergedExerciseLogDiff = true;
-            }
-          }
-
-          const mergedBenchBest =
-            localBefore.benchBest &&
-            localBefore.benchBest.e1rm > (restoredState.benchBest?.e1rm ?? 0)
-              ? localBefore.benchBest
-              : restoredState.benchBest;
-
-          if (
-            mergedFreshLocal ||
-            mergedExerciseLogDiff ||
-            (localBefore.lastHcSyncAt && !restoredState.lastHcSyncAt)
-          ) {
-            const reconciled = reconcileWeightAndRecords({
+          const merged = mergeRestoredSnapshotWithLocal(restoredState, localBefore);
+          if (merged.changed || (localBefore.lastHcSyncAt && !restoredState.lastHcSyncAt)) {
+            const withMigration = migrateV364ToV40({
               ...restoredState,
-              days: mergedDays,
+              days: merged.mergedDays,
+              exerciseLogs: merged.mergedExerciseLogs,
+              benchBest: merged.mergedBenchBest,
             });
-            const minXp = computeMinimumEarnedXpFromDays(mergedDays);
+            const reconciled = reconcileWeightAndRecords(withMigration);
+            const minXp = computeMinimumEarnedXpFromDays(withMigration.days);
             set({
-              days: mergedDays,
+              ...withMigration,
               ...reconciled,
-              exerciseLogs: mergedExerciseLogs,
-              benchBest: mergedBenchBest,
-              earnedXp: Math.max(restoredState.earnedXp, minXp),
+              earnedXp: Math.max(withMigration.earnedXp, minXp),
               lastHcSyncAt: restoredState.lastHcSyncAt ?? localBefore.lastHcSyncAt,
               lastHcSyncSummary:
                 restoredState.lastHcSyncSummary ?? localBefore.lastHcSyncSummary,
             });
+            flushPendingStorageWrites();
           }
 
           return {
@@ -4239,78 +5712,7 @@ export const useMonarchStore = create<MonarchStore>()(
         }
       },
 
-      exportJson: () => {
-        const s = get();
-        const snapshot: MonarchPersistedState = {
-          epochResetVersion: s.epochResetVersion ?? EPOCH_RESET_VERSION,
-          backfilledDec1BbqNation: Boolean(s.backfilledDec1BbqNation),
-          backfilledDec2Badminton: Boolean(s.backfilledDec2Badminton),
-          backfilledNov30Dec2History: Boolean(s.backfilledNov30Dec2History),
-          shadowStateResetV1: Boolean(s.shadowStateResetV1),
-          context: s.context,
-          split: s.split,
-          arena: s.arena,
-          gateRank: s.gateRank,
-          mesocycleBlock: s.mesocycleBlock ?? "block_1",
-          lowMana: s.lowMana,
-          debloatMode: s.debloatMode,
-          legacyXp: s.legacyXp,
-          legacyWorkouts: s.legacyWorkouts,
-          earnedXp: s.earnedXp,
-          totalPrs: s.totalPrs,
-          weightEma: s.weightEma,
-          rawWeight: s.rawWeight,
-          bestWeightEma: s.bestWeightEma,
-          slainBossIds: s.slainBossIds,
-          bodyFatPct: s.bodyFatPct,
-          bodyWaterPct: s.bodyWaterPct,
-          latestWaistCm: s.latestWaistCm ?? null,
-          kcalTarget: s.kcalTarget,
-          proteinTargetG: s.proteinTargetG,
-          stepTarget: s.stepTarget,
-          coachBanner: s.coachBanner,
-          dismissedBannerText: s.dismissedBannerText ?? "",
-          ledgerSheetId: s.ledgerSheetId,
-          syncToken: s.syncToken,
-          lastSyncedAt: s.lastSyncedAt,
-          lastHcSyncAt: s.lastHcSyncAt ?? null,
-          lastHcSyncSummary: s.lastHcSyncSummary ?? null,
-          lastCloudBackupAt: s.lastCloudBackupAt ?? null,
-          lastAutoContextDate: s.lastAutoContextDate,
-          pendingSyncDates: s.pendingSyncDates,
-          benchBest: s.benchBest,
-          exerciseLogs: s.exerciseLogs,
-          exerciseNotes: s.exerciseNotes ?? {},
-          lastDeloadDate: s.lastDeloadDate ?? null,
-          lateNightsSaved: s.lateNightsSaved,
-          bestActiveStreak: s.bestActiveStreak,
-          bestFastingStreak: s.bestFastingStreak,
-          bestCombo: s.bestCombo,
-          webhookUrl: s.webhookUrl,
-          swappedExercises: s.swappedExercises,
-          activeSession: s.activeSession,
-          savedFoods: s.savedFoods ?? [],
-          weeklyMealPlan: s.weeklyMealPlan ?? DEFAULT_WEEKLY_MEAL_PLAN,
-          weeklyMealPlanCustomized: Boolean(s.weeklyMealPlanCustomized),
-          mealPlanVersion: s.mealPlanVersion ?? 4,
-          books: s.books ?? [],
-          activeBookId: s.activeBookId ?? null,
-          readingMinPages: s.readingMinPages || 5,
-          statAllocations: s.statAllocations ?? {},
-          extractedShadowIds: s.extractedShadowIds ?? ["igris"],
-          lastDebriefWeekKey: s.lastDebriefWeekKey,
-          equippedTitleId: s.equippedTitleId ?? "awakened_hunter",
-          activeThemeId: s.activeThemeId ?? "monarch_cyan",
-          unlockedThemeIds:
-            Array.isArray(s.unlockedThemeIds) && s.unlockedThemeIds.length > 0
-              ? Array.from(new Set<SystemThemeId>(["monarch_cyan", ...s.unlockedThemeIds]))
-              : ["monarch_cyan"],
-          goldSpent: Math.max(0, Math.round(s.goldSpent ?? 0)),
-          storePurchases: Array.isArray(s.storePurchases) ? s.storePurchases : [],
-          days: s.days,
-        };
-        return JSON.stringify(snapshot, null, 2);
-      },
+      exportJson: () => serializePersistedState(get(), { includeSecrets: true, pretty: true }),
 
       importJson: (raw) => {
         try {
@@ -4409,17 +5811,20 @@ export const useMonarchStore = create<MonarchStore>()(
               ? parsed.storePurchases
               : [],
             kcalTarget:
-              typeof parsed.kcalTarget === "number" && parsed.kcalTarget >= 1450
+              typeof parsed.kcalTarget === "number" && parsed.kcalTarget >= MIN_TARGET_KCAL
                 ? parsed.kcalTarget
-                : 1800,
+                : Math.max(MIN_TARGET_KCAL, parsed.kcalTarget ?? 1800),
             proteinTargetG:
               typeof parsed.proteinTargetG === "number" && parsed.proteinTargetG >= 100
                 ? parsed.proteinTargetG
                 : 165,
+            xpCurveMigratedV4: parsed.xpCurveMigratedV4 === true,
           };
-          const cleaned = applyShadowStateReset(
-            applyNov30Dec2HistoryBackfill(
-              applyDec2BadmintonBackfill(applyDec1BbqBackfill(applyNov30CleanStart(combined)))
+          const cleaned = migrateV364ToV40(
+            applyShadowStateReset(
+              applyNov30Dec2HistoryBackfill(
+                applyDec2BadmintonBackfill(applyDec1BbqBackfill(applyNov30CleanStart(combined)))
+              )
             )
           );
           const minXp = computeMinimumEarnedXpFromDays(cleaned.days);
@@ -4430,6 +5835,7 @@ export const useMonarchStore = create<MonarchStore>()(
             ...safeCleaned,
             ...reconciled,
           });
+          flushPendingStorageWrites();
           return { ok: true };
         } catch (err) {
           return {
@@ -4442,9 +5848,21 @@ export const useMonarchStore = create<MonarchStore>()(
     {
       name: "monarch-v2-state",
       storage: createJSONStorage(() => monarchIdbStorage),
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState as Partial<MonarchPersistedState> | undefined) ?? {};
+        return {
+          ...currentState,
+          ...persisted,
+          v4LedgerMigrated: persisted.v4LedgerMigrated === true,
+          xpCurveMigratedV4: persisted.xpCurveMigratedV4 === true,
+        };
+      },
       onRehydrateStorage: () => (state) => {
         if (state) {
           state.applyMigrationsIfNeeded();
+          setAudioMuted(Boolean(state.audioMuted));
+          setHapticMode(state.hapticMode ?? "full");
+          setMasterVolume(state.masterVolume ?? 0.85);
           // Never wipe an existing user-configured webhookUrl, sheetId, or syncToken
           if (!state.webhookUrl?.trim() && DEFAULT_WEBHOOK_URL.trim()) {
             state.setWebhookUrl(DEFAULT_WEBHOOK_URL.trim());
@@ -4490,6 +5908,8 @@ export const useMonarchStore = create<MonarchStore>()(
         backfilledDec2Badminton: Boolean(state.backfilledDec2Badminton),
         backfilledNov30Dec2History: Boolean(state.backfilledNov30Dec2History),
         shadowStateResetV1: Boolean(state.shadowStateResetV1),
+        v4LedgerMigrated: Boolean(state.v4LedgerMigrated),
+        xpCurveMigratedV4: Boolean(state.xpCurveMigratedV4),
         context: state.context,
         split: state.split,
         arena: state.arena,
@@ -4508,7 +5928,7 @@ export const useMonarchStore = create<MonarchStore>()(
         bodyFatPct: state.bodyFatPct,
         bodyWaterPct: state.bodyWaterPct,
         latestWaistCm: state.latestWaistCm ?? null,
-        kcalTarget: state.kcalTarget || 1800,
+        kcalTarget: Math.max(MIN_TARGET_KCAL, state.kcalTarget || 1800),
         proteinTargetG: state.proteinTargetG || 165,
         stepTarget: state.stepTarget || 12000,
         coachBanner: state.coachBanner,
@@ -4521,6 +5941,8 @@ export const useMonarchStore = create<MonarchStore>()(
         lastCloudBackupAt: state.lastCloudBackupAt ?? null,
         lastAutoContextDate: state.lastAutoContextDate ?? null,
         pendingSyncDates: state.pendingSyncDates,
+        syncedDateKeys: state.syncedDateKeys ?? [],
+        pushedRevisionByDate: state.pushedRevisionByDate ?? {},
         benchBest: state.benchBest,
         exerciseLogs: state.exerciseLogs,
         exerciseNotes: state.exerciseNotes ?? {},
@@ -4541,6 +5963,7 @@ export const useMonarchStore = create<MonarchStore>()(
         readingMinPages: state.readingMinPages || 5,
         statAllocations: state.statAllocations ?? {},
         extractedShadowIds: state.extractedShadowIds ?? ["igris"],
+        shadowGrades: state.shadowGrades ?? { igris: 1 },
         lastDebriefWeekKey: state.lastDebriefWeekKey,
         equippedTitleId: state.equippedTitleId ?? "awakened_hunter",
         activeThemeId: state.activeThemeId ?? "monarch_cyan",
@@ -4549,9 +5972,33 @@ export const useMonarchStore = create<MonarchStore>()(
             ? Array.from(new Set<SystemThemeId>(["monarch_cyan", ...state.unlockedThemeIds]))
             : ["monarch_cyan"],
         goldSpent: Math.max(0, Math.round(state.goldSpent ?? 0)),
+        goldDebt: Math.max(0, Math.round(state.goldDebt ?? 0)),
         storePurchases: Array.isArray(state.storePurchases) ? state.storePurchases : [],
+        lastTdeeCheckinDate: state.lastTdeeCheckinDate ?? null,
+        redGateByWeek: state.redGateByWeek ?? {},
+        amnestyBlocks: state.amnestyBlocks ?? 2,
+        lastAmnestyDate: state.lastAmnestyDate ?? null,
+        lastAcknowledgedLevel: state.lastAcknowledgedLevel,
+        lastAcknowledgedJob: state.lastAcknowledgedJob,
+        hasUnseenStatusUnlock: Boolean(state.hasUnseenStatusUnlock),
+        breathGuard: state.breathGuard ?? { active: false },
+        audioMuted: Boolean(state.audioMuted),
+        hapticMode: state.hapticMode ?? "full",
+        masterVolume: state.masterVolume ?? 0.85,
+        consumableWhetstoneCount: Math.max(0, state.consumableWhetstoneCount ?? 0),
+        consumableShadowBannerCount: Math.max(0, state.consumableShadowBannerCount ?? 0),
+        consumableRedGateKeyCount: Math.max(0, state.consumableRedGateKeyCount ?? 0),
+        activeRedGateKeyChallenge: state.activeRedGateKeyChallenge ?? null,
+        abyssalCycle: Math.max(0, state.abyssalCycle ?? 0),
+        lastStorageError: state.lastStorageError ?? null,
         days: state.days,
       }),
     }
   )
 );
+
+if (typeof window !== "undefined") {
+  setStorageErrorCallback((err) => {
+    useMonarchStore.setState({ lastStorageError: err });
+  });
+}

@@ -1,12 +1,14 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
+import { MonarchMotionShell, ThemeController } from "@/components/ThemeController";
 import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistration";
 import { NativeRuntimeBridge } from "@/components/NativeRuntimeBridge";
-import { ThemeController } from "@/components/ThemeController";
 import { BottomNav } from "@/components/BottomNav";
 import { SystemFxOverlay } from "@/components/ui/system-fx";
 import { SystemToastContainer } from "@/components/ui/system-toast";
 import "./globals.css";
+
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem("monarch-theme-cache");var map={monarch_cyan:"#04070f",blood_igris:"#0a0408",shadow_violet:"#070411",white_flame:"#090805"};if(t&&map[t]){document.documentElement.dataset.monarchTheme=t;var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",map[t]);}}catch(e){}})();`;
 
 const inter = localFont({
   src: "./fonts/inter-latin.woff2",
@@ -80,16 +82,22 @@ export default function RootLayout({
     <html
       lang="en"
       data-monarch-theme="monarch_cyan"
+      suppressHydrationWarning
       className={`dark h-full antialiased ${inter.variable} ${jetbrainsMono.variable} ${rajdhani.variable}`}
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body className="min-h-full flex flex-col bg-background text-foreground">
-        <ThemeController />
-        <ServiceWorkerRegistration />
-        <NativeRuntimeBridge />
-        <SystemFxOverlay />
-        <SystemToastContainer />
-        <main className="flex-1 w-full overflow-x-hidden pb-20">{children}</main>
-        <BottomNav />
+        <MonarchMotionShell>
+          <ThemeController />
+          <ServiceWorkerRegistration />
+          <NativeRuntimeBridge />
+          <SystemFxOverlay />
+          <SystemToastContainer />
+          <main className="flex-1 w-full overflow-x-hidden">{children}</main>
+          <BottomNav />
+        </MonarchMotionShell>
       </body>
     </html>
   );

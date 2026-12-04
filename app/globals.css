@@ -33,7 +33,7 @@
   --radius-3xl: calc(var(--radius) * 2.2);
 }
 
-/* ── Solo Leveling Holographic System Theme System ───── */
+/* --- Solo Leveling Holographic System 4-Theme AA Tokens --- */
 :root,
 html[data-monarch-theme="monarch_cyan"] {
   /* Surface levels */
@@ -41,41 +41,64 @@ html[data-monarch-theme="monarch_cyan"] {
   --surface-1: #091122;
   --surface-2: #0f1b33;
   --surface-3: #172747;
+  --sys-surface-0-rgb: 4, 7, 15;
   --sys-surface-rgb: 9, 17, 34;
 
-  /* System theme accents */
+  /* System theme accents (Store Swatch: #00d4ff) */
   --sys-accent: #00d4ff;
   --sys-accent-2: #2b7fff;
+  --sys-accent-text: #00d4ff;
   --sys-rgb: 0, 212, 255;
   --sys-accent-2-rgb: 43, 127, 255;
-  --sys-cta-fg: #ffffff;
+  --accent-dim: #1d4ed8;
 
-  /* Text hierarchy */
+  /* CTA & Badge AA Contracts (>= 5.36:1) */
+  --sys-cta-fg: #04070f;
+  --sys-cta-bg: linear-gradient(135deg, #2b7fff 0%, #00d4ff 100%);
+  --sys-badge-bg: #00d4ff;
+  --sys-pr-border: #fbbf24;
+
+  /* Text hierarchy (>= 5.46:1 across surface-0..3) + short aliases */
   --text-primary: #f3f6fc;
   --text-secondary: #9cb0cc;
-  --text-muted: #6f84a6;
+  --text-muted: #899ec2;
+  --text-1: var(--text-primary);
+  --text-2: var(--text-secondary);
+  --text-3: var(--text-muted);
+
+  /* Theme Energy Physics */
+  --sys-scan-rgb: var(--sys-rgb);
+  --sys-scan-alpha: 0.020;
+  --sys-glow-blur: 32px;
+  --hud-corner-color: rgba(var(--sys-rgb), 0.78);
 
   /* Accent (derived from active theme) */
   --accent-blue: var(--sys-accent-2);
-  --accent-dim: #1d4ed8;
   --accent-glow: rgba(var(--sys-rgb), 0.14);
 
-  /* Semantic colors */
+  /* Semantic colors (AA >= 5.36:1 across surface-0..3) */
   --success: #22c55e;
   --danger: #ef4444;
-  --warning: #f59e0b;
-  --purple: #8b5cf6;
+  --danger-text: #f87171;
+  --warning: #fbbf24;
+  --purple: #a78bfa;
+  --omad-accent: #a78bfa;
+  --recovery-accent: #fbbf24;
+  --recovery-accent-2: #a78bfa;
+
+  /* Boss HP Fill (Default Crimson-Amber) & Ghost Trail */
+  --boss-hp-gradient: linear-gradient(90deg, #dc2626 0%, #ef4444 45%, #f59e0b 100%);
+  --boss-hp-ghost: rgba(254, 240, 138, 0.78);
 
   /* Borders */
   --border-subtle: rgba(var(--sys-rgb), 0.16);
   --border-accent: rgba(var(--sys-rgb), 0.42);
-  --hud-corner-color: rgba(var(--sys-rgb), 0.78);
 
   /* Legacy System palette */
   --system-blue: var(--sys-accent-2);
   --deep-navy: #07122a;
-  --shadow-purple: #8b5cf6;
-  --gold: #f59e0b;
+  --shadow-purple: var(--purple);
+  --gold: #fbbf24;
   --danger-red: #ef4444;
   --success-green: #22c55e;
 
@@ -86,14 +109,14 @@ html[data-monarch-theme="monarch_cyan"] {
   --card-foreground: var(--text-primary);
   --popover: var(--surface-1);
   --popover-foreground: var(--text-primary);
-  --primary: var(--sys-accent-2);
-  --primary-foreground: #f8fafc;
+  --primary: var(--sys-badge-bg);
+  --primary-foreground: var(--sys-cta-fg);
   --secondary: var(--surface-2);
   --secondary-foreground: var(--text-primary);
   --muted: var(--surface-1);
   --muted-foreground: var(--text-muted);
   --accent: var(--purple);
-  --accent-foreground: #f8fafc;
+  --accent-foreground: var(--text-primary);
   --destructive: #ef4444;
   --border: rgba(var(--sys-rgb), 0.14);
   --input: rgba(var(--sys-rgb), 0.12);
@@ -102,53 +125,106 @@ html[data-monarch-theme="monarch_cyan"] {
   --surface: var(--surface-1);
 }
 
+/* Blood Igris (Job Change Chamber - Crimson Knight & Molten-Amber HP) */
 html[data-monarch-theme="blood_igris"] {
   --surface-0: #0a0408;
   --surface-1: #160910;
   --surface-2: #220e18;
   --surface-3: #301423;
+  --sys-surface-0-rgb: 10, 4, 8;
   --sys-surface-rgb: 22, 9, 16;
 
   --sys-accent: #ff2e4c;
-  --sys-accent-2: #e11d48;
+  --sys-accent-2: #be123c;
+  --sys-accent-text: #ff5c77;
   --sys-rgb: 255, 46, 76;
-  --sys-accent-2-rgb: 225, 29, 72;
-  --sys-cta-fg: #ffffff;
+  --sys-accent-2-rgb: 190, 18, 60;
   --accent-dim: #9f1239;
-  --text-secondary: #d4d4d8;
-  --text-muted: #a1a1aa;
+
+  --sys-cta-fg: #f8fafc;
+  --sys-cta-bg: linear-gradient(135deg, #be123c 0%, #d41945 100%);
+  --sys-badge-bg: #be123c;
+  --sys-pr-border: #fef3c7;
+
+  --text-primary: #f5eff1;
+  --text-secondary: #d8c8ce;
+  --text-muted: #ab979f;
+  --omad-accent: #fda4af;
+
+  --sys-scan-alpha: 0.032;
+  --sys-glow-blur: 24px;
+  --hud-corner-color: rgba(255, 92, 119, 0.84);
+
+  /* Molten Amber-White HP Fill separates cleanly from Crimson borders */
+  --boss-hp-gradient: linear-gradient(90deg, #f97316 0%, #fbbf24 55%, #fef3c7 100%);
+  --boss-hp-ghost: rgba(251, 113, 133, 0.75);
 }
 
+/* Shadow Violet (Shadow Domain - Warm Violet Hierarchy & Indigo OMAD) */
 html[data-monarch-theme="shadow_violet"] {
   --surface-0: #070411;
   --surface-1: #110b22;
   --surface-2: #1b1234;
   --surface-3: #271a4a;
+  --sys-surface-0-rgb: 7, 4, 17;
   --sys-surface-rgb: 17, 11, 34;
 
   --sys-accent: #a855f7;
   --sys-accent-2: #7c3aed;
+  --sys-accent-text: #c084fc;
   --sys-rgb: 168, 85, 247;
   --sys-accent-2-rgb: 124, 58, 237;
-  --sys-cta-fg: #ffffff;
   --accent-dim: #5b21b6;
+
+  --sys-cta-fg: #f8fafc;
+  --sys-cta-bg: linear-gradient(135deg, #6d28d9 0%, #7c3aed 100%);
+  --sys-badge-bg: #6d28d9;
+  --sys-pr-border: #ddd6fe;
+
+  /* Warm-violet text tokens replace cold cyan-slate on deep purple */
+  --text-primary: #f3efff;
+  --text-secondary: #d8cef0;
+  --text-muted: #9f91c5;
+
+  --omad-accent: #8d98fb;
+  --sys-scan-alpha: 0.024;
+  --sys-glow-blur: 44px;
+  --hud-corner-color: rgba(192, 132, 252, 0.80);
 }
 
+/* White Flame (Baran 100F - Platinum/Gold Arc & Crimson HP Separation) */
 html[data-monarch-theme="white_flame"] {
   --surface-0: #090805;
   --surface-1: #14110b;
   --surface-2: #201a11;
   --surface-3: #2e2619;
+  --sys-surface-0-rgb: 9, 8, 5;
   --sys-surface-rgb: 20, 17, 11;
 
   --sys-accent: #f59e0b;
   --sys-accent-2: #e2e8f0;
+  --sys-accent-text: #f59e0b;
   --sys-rgb: 245, 158, 11;
   --sys-accent-2-rgb: 226, 232, 240;
-  --sys-cta-fg: #090805;
   --accent-dim: #b45309;
+
+  /* Dark obsidian ink on amber/platinum prevents 1.18:1 primary inversion */
+  --sys-cta-fg: #090805;
+  --sys-cta-bg: linear-gradient(135deg, #f59e0b 0%, #fbbf24 100%);
+  --sys-badge-bg: #f59e0b;
+  --sys-pr-border: #e2e8f0;
+
+  --text-primary: #f8f6f0;
   --text-secondary: #d6d3d1;
   --text-muted: #a8a29e;
+  --omad-accent: #e2e8f0;
+
+  --sys-scan-alpha: 0.022;
+  --sys-glow-blur: 32px;
+  --hud-corner-color: rgba(226, 232, 240, 0.85);
+
+  /* Pure crimson-coral HP fill avoids colliding with amber white_flame borders */
+  --boss-hp-gradient: linear-gradient(90deg, #dc2626 0%, #ef4444 60%, #fca5a5 100%);
 }
 
 .dark {
@@ -158,14 +234,14 @@ html[data-monarch-theme="white_flame"] {
   --card-foreground: var(--text-primary);
   --popover: var(--surface-1);
   --popover-foreground: var(--text-primary);
-  --primary: var(--sys-accent-2);
-  --primary-foreground: #f8fafc;
+  --primary: var(--sys-badge-bg);
+  --primary-foreground: var(--sys-cta-fg);
   --secondary: var(--surface-2);
   --secondary-foreground: var(--text-primary);
   --muted: var(--surface-1);
   --muted-foreground: var(--text-muted);
   --accent: var(--purple);
-  --accent-foreground: #f8fafc;
+  --accent-foreground: var(--text-primary);
   --destructive: #ef4444;
   --border: rgba(var(--sys-rgb), 0.14);
   --input: rgba(var(--sys-rgb), 0.12);
@@ -180,25 +256,64 @@ html[data-monarch-theme="white_flame"] {
     @apply bg-background text-foreground;
     overflow-x: hidden;
     padding-top: var(--native-safe-top, 0px);
-    background-image: radial-gradient(
-      ellipse 90% 45% at 50% -10%,
-      rgba(var(--sys-rgb), 0.11) 0%,
-      transparent 72%
-    );
-    background-attachment: fixed;
+    font-variant-ligatures: none;
+    font-feature-settings: "liga" 0, "calt" 0;
   }
   html {
     @apply font-sans;
     overflow-x: hidden;
+    font-variant-ligatures: none;
+    font-feature-settings: "liga" 0, "calt" 0;
   }
 }
 
-.sys-panel {
+/* Disable JetBrains Mono contextual ligatures so ASCII -> <- <-> stay literal */
+.font-mono,
+[class*="font-geist-mono"],
+.num-tabular,
+code,
+pre {
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+}
+
+.num-tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "liga" 0, "calt" 0;
+}
+
+/* Tier 2: Scroll-safe opaque-tinted system panel (0px backdrop-filter) */
+.sys-panel,
+.system-window {
   background:
     repeating-linear-gradient(
       0deg,
-      rgba(255, 255, 255, 0.016) 0px,
-      rgba(255, 255, 255, 0.016) 1px,
+      rgba(var(--sys-scan-rgb, var(--sys-rgb)), var(--sys-scan-alpha, 0.020)) 0px,
+      rgba(var(--sys-scan-rgb, var(--sys-rgb)), var(--sys-scan-alpha, 0.020)) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(
+      180deg,
+      rgba(var(--sys-surface-rgb), 0.96) 0%,
+      var(--surface-0) 100%
+    );
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid rgba(var(--sys-rgb), 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(var(--sys-rgb), 0.22),
+    0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+/* Tier 3: Fixed overlay modal surface (8px blur ONLY on fixed overlays) */
+.sys-panel-modal,
+.system-window-modal {
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(var(--sys-scan-rgb, var(--sys-rgb)), calc(var(--sys-scan-alpha, 0.020) * 1.25)) 0px,
+      rgba(var(--sys-scan-rgb, var(--sys-rgb)), calc(var(--sys-scan-alpha, 0.020) * 1.25)) 1px,
       transparent 1px,
       transparent 3px
     ),
@@ -207,10 +322,20 @@ html[data-monarch-theme="white_flame"] {
       rgba(var(--sys-surface-rgb), 0.94) 0%,
       var(--surface-0) 100%
     );
-  border: 1px solid rgba(var(--sys-rgb), 0.32);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(var(--sys-rgb), 0.48);
   box-shadow:
-    inset 0 1px 0 rgba(var(--sys-rgb), 0.22),
-    0 10px 28px rgba(0, 0, 0, 0.45);
+    inset 0 1px 0 rgba(var(--sys-rgb), 0.26),
+    0 0 var(--sys-glow-blur, 32px) rgba(var(--sys-rgb), 0.18),
+    0 20px 50px rgba(0, 0, 0, 0.65);
+}
+
+/* Shared modal scrim (0px blur, 0.78 opacity to prevent double blur passes) */
+.sys-modal-scrim {
+  background-color: rgba(var(--sys-surface-0-rgb), 0.78);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .sys-eyebrow {
@@ -219,13 +344,25 @@ html[data-monarch-theme="white_flame"] {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.16em;
-  color: var(--sys-accent);
+  color: var(--sys-accent-text, var(--sys-accent));
 }
 
 .monarch-card {
   background: rgba(var(--sys-surface-rgb), 0.92);
   border: 1px solid rgba(var(--sys-rgb), 0.24);
   box-shadow: inset 0 1px 0 rgba(var(--sys-rgb), 0.14);
+}
+
+.sys-btn {
+  background-color: var(--surface-2);
+  border: 1px solid rgba(var(--sys-rgb), 0.34);
+  color: var(--text-primary);
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.sys-btn:hover {
+  background-color: var(--surface-3);
+  border-color: rgba(var(--sys-rgb), 0.52);
 }
 
 /* Progress fills */
@@ -249,37 +386,15 @@ html[data-monarch-theme="white_flame"] {
   background: linear-gradient(90deg, rgba(239, 68, 68, 0.85), #ef4444);
 }
 
-/* ── Solo Leveling System HUD Layer ───────────────────── */
+/* --- Solo Leveling System HUD Layer --- */
 .rank-aura-bg {
+  transform: translateZ(0);
   background: radial-gradient(
     ellipse 85% 65% at 50% -10%,
     rgba(var(--sys-rgb), 0.18) 0%,
     rgba(var(--rank-aura-rgb, 96, 165, 250), 0.07) 48%,
     transparent 78%
   );
-}
-
-.system-window {
-  background:
-    repeating-linear-gradient(
-      0deg,
-      rgba(var(--sys-rgb), 0.025) 0px,
-      rgba(var(--sys-rgb), 0.025) 1px,
-      transparent 1px,
-      transparent 3px
-    ),
-    linear-gradient(
-      180deg,
-      rgba(var(--sys-surface-rgb), 0.92) 0%,
-      var(--surface-0) 100%
-    );
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(var(--sys-rgb), 0.42);
-  box-shadow:
-    inset 0 1px 0 rgba(var(--sys-rgb), 0.24),
-    0 0 36px rgba(var(--sys-rgb), 0.16),
-    0 20px 50px rgba(0, 0, 0, 0.65);
 }
 
 .hud-corners {
@@ -289,9 +404,9 @@ html[data-monarch-theme="white_flame"] {
 .hud-corners::after {
   content: "";
   position: absolute;
-  inset: -1px;
+  inset: 4px;
   pointer-events: none;
-  border-radius: inherit;
+  border-radius: 0;
   --c: var(--hud-corner-color, rgba(var(--sys-rgb), 0.78));
   background-image:
     linear-gradient(var(--c), var(--c)),
@@ -315,31 +430,48 @@ html[data-monarch-theme="white_flame"] {
     bottom right, bottom right;
 }
 
+/* GPU-composited bar fill + decoupled tip spark (zero scaleX squash) */
 .mana-bar-fill {
   position: relative;
+  transform-origin: left center;
+  will-change: transform;
 }
 
-.mana-bar-fill::after {
-  content: "";
+.mana-bar-tip-track {
   position: absolute;
-  right: -1px;
+  inset: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.mana-bar-tip {
+  position: absolute;
   top: 50%;
-  transform: translateY(-50%);
+  right: -2.5px;
   width: 5px;
   height: 150%;
   border-radius: 9999px;
+  pointer-events: none;
+  transform: translate3d(0, -50%, 0);
   background: radial-gradient(
     circle,
-    rgba(255, 255, 255, 0.95) 0%,
-    rgba(var(--sys-rgb), 0.7) 60%,
+    rgba(248, 250, 252, 0.95) 0%,
+    rgba(var(--sys-rgb), 0.75) 60%,
     transparent 100%
   );
   box-shadow: 0 0 8px rgba(var(--sys-rgb), 0.8);
-  pointer-events: none;
 }
 
 .boss-hp-fill {
-  background: linear-gradient(90deg, #dc2626 0%, #ef4444 45%, #f59e0b 100%);
+  background: var(--boss-hp-gradient);
+  transform-origin: left center;
+  will-change: transform;
+}
+
+.boss-hp-ghost {
+  background: var(--boss-hp-ghost, rgba(254, 240, 138, 0.72));
+  transform-origin: left center;
+  will-change: transform;
 }
 
 .boss-hp-segments {
@@ -347,8 +479,8 @@ html[data-monarch-theme="white_flame"] {
     90deg,
     transparent 0%,
     transparent calc(10% - 1.5px),
-    rgba(4, 7, 15, 0.78) calc(10% - 1.5px),
-    rgba(4, 7, 15, 0.78) 10%
+    rgba(var(--sys-surface-0-rgb), 0.82) calc(10% - 1.5px),
+    rgba(var(--sys-surface-0-rgb), 0.82) 10%
   );
 }
 
@@ -359,38 +491,99 @@ html[data-monarch-theme="white_flame"] {
     0 0 16px rgba(34, 197, 94, 0.08);
 }
 
-@keyframes ready-pulse {
+/* Compositor-only ready-pulse (opacity only on ::after, zero box-shadow keyframes) */
+@keyframes ready-pulse-opacity {
   0%,
   100% {
-    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.32);
-    border-color: rgba(34, 197, 94, 0.55);
+    opacity: 0.35;
   }
   50% {
-    box-shadow: 0 0 18px 2px rgba(34, 197, 94, 0.25);
-    border-color: rgba(74, 222, 128, 0.95);
+    opacity: 1;
   }
 }
 
 .ready-pulse {
-  animation: ready-pulse 1.8s ease-in-out infinite;
+  position: relative;
 }
 
-@keyframes set-sweep {
+.ready-pulse::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  will-change: opacity;
+  border: 1px solid rgba(74, 222, 128, 0.85);
+  box-shadow: 0 0 18px 2px rgba(34, 197, 94, 0.30);
+  animation: ready-pulse-opacity 1.8s ease-in-out infinite;
+}
+
+/* Compositor-only set-sweep (translate3d on ::after, zero background-position) */
+@keyframes set-sweep-gpu {
   0% {
-    background-position: -140% 0;
+    transform: translate3d(-120%, 0, 0);
   }
   100% {
-    background-position: 140% 0;
+    transform: translate3d(120%, 0, 0);
   }
 }
 
 .set-sweep {
-  background-image: linear-gradient(
+  position: relative;
+  overflow: hidden;
+}
+
+.set-sweep::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  will-change: transform;
+  background: linear-gradient(
     110deg,
-    transparent 30%,
-    rgba(74, 222, 128, 0.18) 50%,
-    transparent 70%
+    transparent 25%,
+    rgba(74, 222, 128, 0.22) 50%,
+    transparent 75%
   );
-  background-size: 200% 100%;
-  animation: set-sweep 0.55s ease-out 1;
+  animation: set-sweep-gpu 0.55s ease-out 1 both;
+}
+
+/* One-shot BossAura burst ring (GPU scale + opacity only, 0% idle loop) */
+@keyframes boss-aura-burst {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.76);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.24);
+  }
+}
+
+.boss-aura-burst-ring {
+  animation: boss-aura-burst 0.52s cubic-bezier(0.16, 1, 0.3, 1) 1 both;
+  will-change: transform, opacity;
+}
+
+/* Strict 3-layer prefers-reduced-motion: reduce (CSS layer) */
+@media (prefers-reduced-motion: reduce) {
+  .ready-pulse::after,
+  .set-sweep::after,
+  .boss-aura-burst-ring,
+  .boss-sigil-orbit {
+    animation: none !important;
+  }
+  .mana-bar-fill,
+  .mana-bar-tip-track,
+  .boss-hp-fill,
+  .boss-hp-ghost {
+    transition-property: opacity, background-color, border-color, transform !important;
+    transition-duration: 140ms !important;
+    transition-delay: 0ms !important;
+  }
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
 }

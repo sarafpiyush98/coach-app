@@ -1,390 +1,436 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertTriangle, Check, ChevronRight, Droplets, Pill, Shield, Sparkles, X, Zap } from "lucide-react";
+import {
+  X,
+  ShieldCheck,
+  Sparkles,
+  Check,
+  Clock,
+  Footprints,
+  Wind,
+  BookOpen,
+  Droplets,
+  PauseCircle,
+} from "lucide-react";
+import { useModalBackDismiss } from "@/lib/use-modal-back";
 import type {
   DailyQuestId,
   DailyQuestStatus,
   PenaltyQuestChoice,
-  PenaltyQuestStatus,
-} from "@/lib/monarch-store";
+} from "@/lib/store/types";
 import { haptic } from "@/lib/sounds";
-import { useModalBackDismiss } from "@/lib/use-modal-back";
 
-const PENALTY_COMEBACK_OPTIONS: Array<{
-  choice: PenaltyQuestChoice;
-  label: string;
-}> = [
-  { choice: "walk_10m", label: "10m Brisk Walk" },
-  { choice: "pushups_20", label: "20 Push-Ups" },
-  { choice: "hydration_4l", label: "4L Hydration" },
-];
-
-export function PenaltyQuestCard({
-  missedDateKey,
-  onClear,
-}: {
+export interface RecoveryGateCardProps {
   missedDateKey?: string | null;
-  onClear: (
-    choice: PenaltyQuestChoice,
-    label: string,
-    coords?: { x?: number; y?: number }
-  ) => void;
-}) {
+  lowMana?: boolean;
+  amnestyBlocks?: number;
+  amnestyPaused?: boolean;
+  consistency30dPct?: number;
+  currentHour?: number;
+  onClear: (choice: PenaltyQuestChoice) => void;
+  onActivateAmnesty?: () => void;
+}
+
+export function RecoveryGateCard({
+  missedDateKey,
+  lowMana = false,
+  amnestyBlocks = 2,
+  amnestyPaused = false,
+  consistency30dPct = 100,
+  currentHour = new Date().getHours(),
+  onClear,
+  onActivateAmnesty,
+}: RecoveryGateCardProps) {
+  const isLateNight = currentHour >= 22 || currentHour < 4;
+  const allowHydrationSlot = currentHour < 19 && !lowMana;
+
   return (
     <div
-      style={{ "--hud-corner-color": "rgba(239, 68, 68, 0.85)" } as React.CSSProperties}
-      className="rounded-2xl p-3.5 bg-[#ef4444]/12 border border-[#ef4444]/50 shadow-[0_0_24px_rgba(239,68,68,0.18)] hud-corners space-y-2.5"
+      data-testid="recovery-gate-card"
+      className="rounded-2xl border p-3.5 space-y-2.5"
+      style={{
+        borderColor: "rgba(251, 191, 36, 0.45)",
+        background:
+          "linear-gradient(135deg, rgba(251, 191, 36, 0.12), rgba(167, 139, 250, 0.12))",
+      }}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 space-y-0.5">
-          <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider text-[#fca5a5] flex items-center gap-1.5">
-            <AlertTriangle size={13} className="text-[#f87171] shrink-0" />
-            <span className="truncate">[ ! PENALTY QUEST: SURVIVE THE DESERT ]</span>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div
+            className="font-mono text-[10px] font-bold tracking-[0.14em] uppercase"
+            style={{ color: "var(--recovery-accent, #fbbf24)" }}
+          >
+            [ RECOVERY GATE: REIGNITE VANGUARD ]
+          </div>
+          <p className="mt-1 text-[12px] text-[var(--text-1)]">
+            Yesterday ({missedDateKey ?? "prior day"}) closed below Tier 1
+            Floor. Complete one gentle primer below to clear - zero XP or level
+            penalty.
           </p>
-          <p className="text-[11px] text-[#fecaca]/85 leading-snug">
-            Missed {missedDateKey ?? "yesterday"} after Igris Shield burned. Clear 1 comeback task (+40 XP) to restore your streak.
-          </p>
+        </div>
+
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <span className="pointer-events-none rounded-md border border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.14)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--text-1)]">
+            No Level Loss
+          </span>
+          <span className="pointer-events-none font-mono text-[10px] text-[var(--text-3)]">
+            30d Consistency: {Math.round(consistency30dPct)}%
+          </span>
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-1.5">
-        {PENALTY_COMEBACK_OPTIONS.map((opt) => (
-          <motion.button
-            key={opt.choice}
-            type="button"
-            whileTap={{ scale: 0.96 }}
-            onClick={(e) => {
-              haptic("quest");
-              onClear(opt.choice, opt.label, { x: e.clientX, y: e.clientY });
-            }}
-            className="min-w-0 px-1.5 py-2 rounded-xl bg-[#ef4444]/20 hover:bg-[#ef4444]/30 border border-[#ef4444]/50 text-[#fee2e2] text-[11px] font-semibold leading-tight text-center transition-colors"
-          >
-            {opt.label}
-          </motion.button>
-        ))}
+      {/* 3 Calm Time-Aware 44px Recovery Directives (Zero Push-Ups / Zero Late 4L) */}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <button
+          type="button"
+          onClick={() => {
+            haptic("tap");
+            onClear("mobility_5m");
+          }}
+          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/14 px-2.5 font-mono text-[11px] font-bold text-amber-100"
+        >
+          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+          5m Gear-1 Flow
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            haptic("tap");
+            onClear(isLateNight ? "zone1_squats_5m" : "walk_10m");
+          }}
+          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border-accent)] bg-[var(--surface-2)] px-2.5 font-mono text-[11px] font-bold text-[var(--text-1)]"
+        >
+          {isLateNight ? (
+            <>
+              <Wind className="h-3.5 w-3.5 shrink-0" />
+              60s Nasal Primer
+            </>
+          ) : (
+            <>
+              <Footprints className="h-3.5 w-3.5 shrink-0" />
+              10m Brisk Walk
+            </>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            haptic("tap");
+            onClear(allowHydrationSlot ? "hydration_4l" : "mobility_5m");
+          }}
+          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.14)] px-2.5 font-mono text-[11px] font-bold text-[var(--text-1)]"
+        >
+          {allowHydrationSlot ? (
+            <>
+              <Droplets className="h-3.5 w-3.5 shrink-0" />
+              2L Water + ORS
+            </>
+          ) : (
+            <>
+              <BookOpen className="h-3.5 w-3.5 shrink-0" />
+              Read 5p Tome
+            </>
+          )}
+        </button>
       </div>
+
+      {onActivateAmnesty && (
+        <button
+          type="button"
+          disabled={amnestyPaused || amnestyBlocks <= 0}
+          onClick={() => {
+            haptic("tap");
+            onActivateAmnesty();
+          }}
+          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-3 font-mono text-[11px] font-bold text-[var(--text-2)] disabled:opacity-45"
+        >
+          <PauseCircle className="h-3.5 w-3.5 shrink-0 text-[var(--omad-accent,var(--sys-accent-text))]" />
+          {amnestyPaused
+            ? "Illness / Travel Amnesty Active"
+            : `Use 2-Day Illness/Travel Amnesty (${amnestyBlocks} left)`}
+        </button>
+      )}
     </div>
   );
 }
 
-interface DailyQuestModalProps {
+// Backwards-compatible export alias preserved for external imports
+export const PenaltyQuestCard = RecoveryGateCard;
+
+export interface DailyQuestModalProps {
   open: boolean;
-  mode: "briefing" | "complete";
+  mode?: "system" | "debrief";
   onClose: () => void;
   status: DailyQuestStatus;
-  igrisShieldedThisWeek: boolean;
+  vanguardGuardArmed?: boolean;
+  /** @deprecated Alias kept for callers migrating from igrisShieldedThisWeek */
+  igrisShieldedThisWeek?: boolean;
   waterDone: boolean;
+  waterLiters?: number;
   electrolytesDone: boolean;
   creatineDone: boolean;
-  onActionQuest: (id: DailyQuestId) => void;
-  onToggleRitual: (
-    kind: "water" | "electrolytes" | "creatine",
-    label: string,
-    coords?: { x?: number; y?: number }
-  ) => void;
-  penaltyStatus?: PenaltyQuestStatus;
-  onClearPenaltyQuest?: (
-    choice: PenaltyQuestChoice,
-    label: string,
-    coords?: { x?: number; y?: number }
-  ) => void;
+  currentHour?: number;
+  missedDateKey?: string | null;
+  penaltyActive?: boolean;
+  lowMana?: boolean;
+  amnestyBlocks?: number;
+  consistency30dPct?: number;
+  onClearRecoveryGate?: (choice: PenaltyQuestChoice) => void;
+  onActivateAmnesty?: () => void;
+  onActionQuest: (questId: DailyQuestId) => void;
+  onToggleRitual: (kind: "water" | "electrolytes" | "creatine") => void;
+  onClaimSweep?: () => void;
+  sweepClaimed?: boolean;
 }
 
 export function DailyQuestModal({
   open,
-  mode,
   onClose,
   status,
+  vanguardGuardArmed,
   igrisShieldedThisWeek,
   waterDone,
+  waterLiters = 0,
   electrolytesDone,
   creatineDone,
+  currentHour = new Date().getHours(),
+  missedDateKey,
+  penaltyActive = false,
+  lowMana = false,
+  amnestyBlocks = 2,
+  consistency30dPct = 100,
+  onClearRecoveryGate,
+  onActivateAmnesty,
   onActionQuest,
   onToggleRitual,
-  penaltyStatus,
-  onClearPenaltyQuest,
+  onClaimSweep,
+  sweepClaimed = false,
 }: DailyQuestModalProps) {
   useModalBackDismiss(open, onClose);
 
-  const isComplete = mode === "complete" || status.allDone;
+  const guardArmed = vanguardGuardArmed ?? !igrisShieldedThisWeek;
+  const isLateNight = currentHour >= 22 || currentHour < 4;
+
+  const tier1FloorMet = status.items.some(
+    (it) =>
+      (it.id === "gate" || it.id === "reading" || it.id === "protein" || it.id === "steps") &&
+      it.done
+  );
 
   return (
     <AnimatePresence>
       {open && (
         <motion.div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Daily Quest System Notification"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
+          className="sys-modal-scrim fixed inset-0 z-50 flex items-end justify-center bg-[rgba(4,7,15,0.82)] p-3 sm:items-center"
           onClick={onClose}
-          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.92, y: 16 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 12 }}
-            transition={{ type: "spring", stiffness: 360, damping: 28 }}
+            initial={{ y: 24, opacity: 0, scale: 0.98 }}
+            animate={{ y: 0, opacity: 1, scale: 1 }}
+            exit={{ y: 24, opacity: 0, scale: 0.98 }}
+            transition={{ duration: 0.18 }}
             onClick={(e) => e.stopPropagation()}
-            style={
-              {
-                "--hud-corner-color": isComplete
-                  ? "rgba(74, 222, 128, 0.85)"
-                  : "rgba(var(--sys-rgb), 0.8)",
-              } as React.CSSProperties
-            }
-            className="w-full max-w-md rounded-2xl system-window hud-corners p-5 space-y-4 max-h-[88vh] overflow-y-auto"
+            className="sys-panel-modal sys-panel max-h-[88vh] w-full max-w-md overflow-y-auto rounded-2xl border border-white/15 bg-[var(--surface-1,#0d1323)] p-4 space-y-3 shadow-2xl"
           >
-            {/* Header */}
-            <div className="flex items-start justify-between gap-2">
-              <div className="space-y-1">
-                <div
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-[0.2em] ${
-                    isComplete
-                      ? "bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80]"
-                      : ""
-                  }`}
-                  style={
-                    isComplete
-                      ? undefined
-                      : {
-                          backgroundColor: "rgba(var(--sys-rgb), 0.14)",
-                          borderColor: "rgba(var(--sys-rgb), 0.45)",
-                          color: "var(--sys-accent)",
-                        }
-                  }
-                >
-                  <Sparkles size={11} />
-                  <span>{isComplete ? "[ ! DAILY QUEST COMPLETE ]" : "[ ! QUEST INFO ]"}</span>
+            {/* Header + 44x44 Close */}
+            <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-2.5">
+              <div className="min-w-0">
+                <div className="font-mono text-[10px] font-bold tracking-[0.14em] uppercase text-[var(--sys-accent-text,var(--sys-accent))]">
+                  [ SYSTEM DIRECTIVE - DAILY QUEST ]
                 </div>
-                <h2 className="font-[family-name:var(--font-rajdhani)] text-xl font-bold uppercase tracking-wider text-[var(--text-primary)]">
-                  Daily Quest - Strength Prep
+                <h2 className="mt-0.5 text-[16px] font-extrabold text-[var(--text-1)]">
+                  Daily Conditioning Quests ({status.completedCount}/
+                  {status.totalCount})
                 </h2>
               </div>
               <button
                 type="button"
-                onClick={onClose}
-                className="w-8 h-8 rounded-full bg-[var(--surface-2)]/80 flex items-center justify-center text-[var(--text-secondary)] hover:text-white shrink-0"
-                aria-label="Close Daily Quest"
+                onClick={() => {
+                  haptic("tap");
+                  onClose();
+                }}
+                aria-label="Close Daily Quest Modal"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-white/[0.04] text-[var(--text-2)]"
               >
-                <X size={15} />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
-            {/* 5 Daily Quests */}
-            <div className="space-y-2">
-              <div
-                className="flex items-center justify-between text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-widest"
-                style={{ color: "var(--sys-accent)" }}
-              >
-                <span>GOAL</span>
-                <span>
-                  {status.completedCount} / {status.totalCount} CLEARED
+            {/* Two-Tier Floor vs 5/5 Sweep Banner */}
+            <div className="rounded-xl border border-white/10 bg-black/25 p-3 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span
+                  className={`pointer-events-none inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                    tier1FloorMet
+                      ? "bg-emerald-500/20 text-emerald-200"
+                      : "bg-amber-500/18 text-amber-200"
+                  }`}
+                >
+                  {tier1FloorMet
+                    ? "Tier 1 Daily Floor: SECURED"
+                    : "Tier 1 Daily Floor: IN PROGRESS"}
+                </span>
+                <span className="pointer-events-none inline-flex items-center gap-1 rounded border border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.14)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--text-1)]">
+                  <ShieldCheck className="h-3 w-3" />
+                  Vanguard Guard: {guardArmed ? "ARMED" : "SPENT"}
                 </span>
               </div>
-
-              <div className="space-y-1.5">
-                {status.items.map((item) => (
-                  <motion.button
-                    key={item.id}
-                    type="button"
-                    whileTap={{ scale: 0.98 }}
-                    onClick={() => {
-                      haptic("tick");
-                      onClose();
-                      onActionQuest(item.id);
-                    }}
-                    className={`w-full px-3 py-2.5 rounded-xl border flex items-center justify-between gap-3 text-left transition-colors ${
-                      item.done
-                        ? "bg-[#22c55e]/10 border-[#22c55e]/35"
-                        : "bg-[var(--surface-0)]/80 border-[var(--border-subtle)] hover:border-[var(--border-accent)]"
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className={`w-4 h-4 rounded-[4px] border flex items-center justify-center shrink-0 transition-colors ${
-                          item.done
-                            ? "bg-[#22c55e] border-[#22c55e] text-[#051b0e] shadow-[0_0_8px_rgba(34,197,94,0.6)]"
-                            : "bg-[var(--surface-1)]"
-                        }`}
-                        style={
-                          item.done
-                            ? undefined
-                            : { borderColor: "rgba(var(--sys-rgb), 0.55)" }
-                        }
-                      >
-                        {item.done && <Check size={11} strokeWidth={3} />}
-                      </span>
-                      <span
-                        className={`text-xs font-medium truncate ${
-                          item.done
-                            ? "text-[#dcfce7] line-through decoration-[#22c55e]/60"
-                            : "text-[var(--text-primary)]"
-                        }`}
-                      >
-                        {item.label}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0 font-mono text-[11px]">
-                      <span
-                        className={item.done ? "text-[#4ade80] font-semibold" : undefined}
-                        style={item.done ? undefined : { color: "var(--sys-accent)" }}
-                      >
-                        [{item.progress}]
-                      </span>
-                      {!item.done && (
-                        <ChevronRight size={13} className="text-[var(--text-muted)]" />
-                      )}
-                    </div>
-                  </motion.button>
-                ))}
-              </div>
-            </div>
-
-            {/* 3-Pill Daily Rituals Quick-Check */}
-            <div className="space-y-1.5 pt-1">
-              <p className="text-[10px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-widest text-[var(--text-muted)]">
-                SUB-QUESTS · HYDRATION &amp; CREATINE
+              <p className="text-[11px] text-[var(--text-3)]">
+                Complete any Tier 1 Floor (Training Gate, 5p Tome, Steps, or
+                Protein Floor) to keep your streak safe. Full 5/5 is an
+                optional +40 XP / +25 G Sweep bonus.
               </p>
-              <div className="grid grid-cols-3 gap-1.5">
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.95 }}
-                  onClick={(e) =>
-                    onToggleRitual("water", "4L Water", { x: e.clientX, y: e.clientY })
-                  }
-                  className={`h-8 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
-                    waterDone
-                      ? "bg-[#22c55e]/15 border-[#22c55e]/40 text-[#4ade80]"
-                      : "bg-[var(--surface-0)]/80 border-[var(--border-subtle)] text-[var(--text-secondary)]"
-                  }`}
-                >
-                  <Droplets size={11} />
-                  <span>4L Water</span>
-                </motion.button>
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.95 }}
-                  onClick={(e) =>
-                    onToggleRitual("electrolytes", "Electrolytes", {
-                      x: e.clientX,
-                      y: e.clientY,
-                    })
-                  }
-                  className={`h-8 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
-                    electrolytesDone
-                      ? ""
-                      : "bg-[var(--surface-0)]/80 border-[var(--border-subtle)] text-[var(--text-secondary)]"
-                  }`}
-                  style={
-                    electrolytesDone
-                      ? {
-                          backgroundColor: "rgba(var(--sys-rgb), 0.15)",
-                          borderColor: "rgba(var(--sys-rgb), 0.42)",
-                          color: "var(--sys-accent)",
-                        }
-                      : undefined
-                  }
-                >
-                  <Zap size={11} />
-                  <span>Salt/ORS</span>
-                </motion.button>
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.95 }}
-                  onClick={(e) =>
-                    onToggleRitual("creatine", "Creatine 5g", {
-                      x: e.clientX,
-                      y: e.clientY,
-                    })
-                  }
-                  className={`h-8 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
-                    creatineDone
-                      ? "bg-[#8b5cf6]/15 border-[#8b5cf6]/40 text-[#c4b5fd]"
-                      : "bg-[var(--surface-0)]/80 border-[var(--border-subtle)] text-[var(--text-secondary)]"
-                  }`}
-                >
-                  <Pill size={11} />
-                  <span>Creatine</span>
-                </motion.button>
-              </div>
             </div>
 
-            {/* Footer Penalty Zone, Cleared Badge, Warning, or Sweep Reward */}
-            {penaltyStatus?.active && !penaltyStatus.clearedToday && onClearPenaltyQuest ? (
-              <PenaltyQuestCard
-                missedDateKey={penaltyStatus.missedDateKey}
-                onClear={onClearPenaltyQuest}
+            {/* Optional Active Recovery Gate Inside Quest Sheet */}
+            {penaltyActive && onClearRecoveryGate && (
+              <RecoveryGateCard
+                missedDateKey={missedDateKey}
+                lowMana={lowMana}
+                amnestyBlocks={amnestyBlocks}
+                consistency30dPct={consistency30dPct}
+                currentHour={currentHour}
+                onClear={onClearRecoveryGate}
+                onActivateAmnesty={onActivateAmnesty}
               />
-            ) : (
-              <>
-                {penaltyStatus?.clearedToday && (
-                  <div className="px-3 py-2 rounded-xl bg-[#22c55e]/12 border border-[#22c55e]/40 flex items-center justify-center gap-1.5 text-[11px] font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-wider text-[#4ade80]">
-                    <Check size={12} strokeWidth={3} />
-                    <span>PENALTY CLEARED · STREAK RESTORED</span>
-                  </div>
-                )}
-
-                {isComplete ? (
-                  <div className="p-3 rounded-xl bg-[#22c55e]/12 border border-[#22c55e]/40 text-center space-y-0.5">
-                    <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider text-[#4ade80]">
-                      ALL 5 QUESTS CLEARED · +50 XP DAILY SWEEP BONUS
-                    </p>
-                    <p className="text-[11px] text-[var(--text-secondary)]">
-                      The System acknowledges your discipline, Hunter.
-                    </p>
-                  </div>
-                ) : !penaltyStatus?.clearedToday ? (
-                  <div className="p-3 rounded-xl bg-[#ef4444]/8 border border-[#ef4444]/30 flex items-center justify-between gap-2.5">
-                    <p className="text-[11px] text-[#fca5a5] leading-snug">
-                      <span className="font-[family-name:var(--font-rajdhani)] font-bold uppercase tracking-wider text-[#f87171] mr-1">
-                        WARNING:
-                      </span>
-                      Failing the daily quest invokes the Penalty Zone.
-                    </p>
-                    <span
-                      className={`shrink-0 px-2 py-1 rounded-lg border font-mono text-[10px] inline-flex items-center gap-1 ${
-                        igrisShieldedThisWeek
-                          ? "bg-[#f59e0b]/15 border-[#f59e0b]/35 text-[#fbbf24]"
-                          : "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
-                      }`}
-                    >
-                      <Shield size={10} />
-                      <span>{igrisShieldedThisWeek ? "USED" : "ARMED"}</span>
-                    </span>
-                  </div>
-                ) : null}
-              </>
             )}
 
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.97 }}
-              onClick={() => {
-                haptic("tick");
-                onClose();
-              }}
-              className={`w-full h-11 rounded-xl font-[family-name:var(--font-rajdhani)] text-sm font-bold uppercase tracking-widest transition-colors border ${
-                isComplete
-                  ? "bg-[#22c55e] hover:bg-[#16a34a] border-[#22c55e]/60 text-[#051b0e] shadow-[0_0_20px_rgba(34,197,94,0.35)]"
-                  : "hover:opacity-90"
-              }`}
-              style={
-                isComplete
-                  ? undefined
-                  : {
-                      backgroundColor: "var(--sys-accent-2)",
-                      borderColor: "rgba(var(--sys-rgb), 0.55)",
-                      color: "var(--sys-cta-fg, #ffffff)",
-                      boxShadow: "0 0 20px rgba(var(--sys-rgb), 0.3)",
-                    }
-              }
-            >
-              {isComplete ? "ENTER SYSTEM" : "ACCEPT QUEST"}
-            </motion.button>
+            {/* 5 Quest Items */}
+            <div className="space-y-2">
+              {status.items.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    haptic("tap");
+                    onActionQuest(item.id);
+                  }}
+                  className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition ${
+                    item.done
+                      ? "border-emerald-400/35 bg-emerald-500/12"
+                      : "border-white/12 bg-white/[0.03] hover:border-white/25"
+                  }`}
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <span
+                      className={`pointer-events-none flex h-6 w-6 shrink-0 items-center justify-center rounded-md border ${
+                        item.done
+                          ? "border-emerald-400 bg-emerald-500 text-black"
+                          : "border-white/25 bg-black/30 text-transparent"
+                      }`}
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="truncate text-[13px] font-bold text-[var(--text-1)]">
+                      {item.label}
+                    </span>
+                  </div>
+                  <span className="pointer-events-none shrink-0 font-mono text-[11px] font-semibold text-[var(--text-2)]">
+                    {item.progress}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* Time-Gated Ritual Checks */}
+            <div className="space-y-1.5 border-t border-white/10 pt-2.5">
+              <div className="flex items-center justify-between font-mono text-[10px] font-bold uppercase text-[var(--text-3)]">
+                <span>BIOLOGICAL RITUALS</span>
+                {isLateNight && (
+                  <span className="flex items-center gap-1 text-[var(--sys-accent-text,var(--sys-accent))]">
+                    <Clock className="h-3 w-3" /> Sleep Window Mode
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic("tap");
+                    onToggleRitual("water");
+                  }}
+                  className={`min-h-[44px] rounded-xl border px-2 font-mono text-[11px] font-bold ${
+                    waterDone
+                      ? "border-[var(--border-accent)] bg-[var(--surface-2)] text-[var(--sys-accent-text,var(--sys-accent))]"
+                      : "border-white/12 bg-white/[0.03] text-[var(--text-2)]"
+                  }`}
+                >
+                  H2O ({waterLiters}/4L)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic("tap");
+                    onToggleRitual("electrolytes");
+                  }}
+                  className={`min-h-[44px] rounded-xl border px-2 font-mono text-[11px] font-bold ${
+                    electrolytesDone
+                      ? "border-emerald-400/45 bg-emerald-500/18 text-emerald-100"
+                      : "border-white/12 bg-white/[0.03] text-[var(--text-2)]"
+                  }`}
+                >
+                  Salt / ORS
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic("tap");
+                    onToggleRitual("creatine");
+                  }}
+                  className={`min-h-[44px] rounded-xl border px-2 font-mono text-[11px] font-bold ${
+                    creatineDone
+                      ? "border-emerald-400/45 bg-emerald-500/18 text-emerald-100"
+                      : "border-white/12 bg-white/[0.03] text-[var(--text-2)]"
+                  }`}
+                >
+                  Creatine
+                </button>
+              </div>
+            </div>
+
+            {/* Optional 5/5 Sweep Claim + Primary Acknowledge CTA */}
+            {status.allDone && onClaimSweep && !sweepClaimed ? (
+              <button
+                type="button"
+                onClick={() => {
+                  haptic("victory");
+                  onClaimSweep();
+                  onClose();
+                }}
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl font-mono text-[12px] font-extrabold tracking-wider uppercase"
+                style={{
+                  background:
+                    "var(--sys-cta-bg, linear-gradient(90deg, rgba(var(--sys-accent-2-rgb), 0.94), rgba(var(--sys-rgb), 0.88)))",
+                  color: "var(--sys-cta-fg, #ffffff)",
+                }}
+              >
+                <Sparkles className="h-4 w-4" />
+                CLAIM 5/5 SWEEP BONUS (+40 XP · +25 G)
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  haptic("tap");
+                  onClose();
+                }}
+                className="flex min-h-[48px] w-full items-center justify-center rounded-xl font-mono text-[12px] font-extrabold tracking-wider uppercase"
+                style={{
+                  background:
+                    "var(--sys-cta-bg, linear-gradient(90deg, rgba(var(--sys-accent-2-rgb), 0.94), rgba(var(--sys-rgb), 0.88)))",
+                  color: "var(--sys-cta-fg, #ffffff)",
+                }}
+              >
+                RETURN TO COMMAND DECK
+              </button>
+            )}
           </motion.div>
         </motion.div>
       )}

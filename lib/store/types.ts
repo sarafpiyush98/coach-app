@@ -10,13 +10,127 @@ import type {
   WeekdayKey,
 } from "../monarch-catalog";
 import type { NativeHealthConnectPayload } from "../native-bridge";
-import type { PlayerStats } from "../stats";
+
+export interface PlayerStats {
+  STR: number;
+  AGI: number;
+  VIT: number;
+  INT: number;
+  DSC: number;
+}
+
+export type FatigueBand = "FRESH" | "STEADY" | "STRAINED" | "CRITICAL";
+
+export type ReadinessTier =
+  | "PRIMED"
+  | "READY"
+  | "MODERATE_FATIGUE"
+  | "HIGH_FATIGUE"
+  | "CRITICAL_SYSTEM_WARNING";
+
+export type ShadowId = "igris" | "iron" | "greed" | "kaisel" | "vulcan" | "bellion";
+export type ShadowGrade = 1 | 2 | 3 | 4;
+export type HapticMode = "full" | "subtle" | "off";
+export type TechniqueId = "standard" | "tempo_3s" | "pause_2s" | "rep_1_5";
+export type JointFlagId =
+  | "shoulder_pinch"
+  | "elbow_ache"
+  | "lower_back_tight"
+  | "knee_ache";
+export type BossPhase = "ARMORED" | "ENRAGED" | "EXECUTION_WINDOW";
+export type ArmorBreakTier = "INTACT" | "CRACKED" | "SHATTERED";
+export type ConsumableId = "whetstone" | "shadow_banner" | "red_gate_key";
+
+export interface ArisePayload {
+  id: string;
+  name: string;
+  title: string;
+  subtitle?: string;
+}
+
+export interface DayXpLedger {
+  ritualWaterXp?: number;
+  ritualElectrolytesXp?: number;
+  ritualCreatineXp?: number;
+  scaleWeightXp?: number;
+  urgeSurfXp?: number;
+  readingFloorXp?: number;
+  dailyQuestSweepXp?: number;
+  steps10kXp?: number;
+  steps15kXp?: number;
+  bestCardioXp?: number;
+  gluttonyRaidXp?: number;
+  survivalFloorXp?: number;
+  penaltyQuestXp?: number;
+  omadEarlySealXp?: number;
+  nightBridgeXp?: number;
+  ironTrialXp?: number;
+  foodSlotXp?: number;
+}
+
+export interface CaffeineLogEntry {
+  id: string;
+  timeIso: string;
+  mg: number;
+  source?: string;
+}
+
+export interface WorkoutCombatMeta {
+  tonnageKg: number;
+  normalizedTonnageKg?: number;
+  bossWeaknessCount?: number;
+  weaknessIds?: string[];
+  armorState?: ArmorBreakTier;
+  comboMult?: number;
+  prFlat?: number;
+  shadowFlat?: number;
+  shadowPct?: number;
+  titleFlat?: number;
+  consumableMult?: number;
+  consumableFlat?: number;
+  phaseMult?: number;
+  overloadMult?: number;
+  readinessBand?: FatigueBand;
+  fatigueMult?: number;
+  cappedDamage?: number;
+  goldEarned?: number;
+  whetstoneConsumed?: boolean;
+  shadowBannerConsumed?: boolean;
+}
+
+export interface WeeklyGateContract {
+  weekKey: string;
+  kind: "red_gate" | "blue_gate";
+  committedWorkouts: number;
+  committedZone2Min: number;
+  settled?: boolean;
+  cleared?: boolean;
+  bonusAwarded?: boolean;
+}
+
+export interface RedGateKeyState {
+  id: string;
+  startedAtIso: string;
+  targetWeekKey: string;
+  setsRequired: number;
+  completedWorkouts: number;
+  expired?: boolean;
+  cleared?: boolean;
+}
+
+export interface BreathGuardState {
+  active: boolean;
+  reason?: string;
+  armedDate?: string;
+  calmDays?: number;
+  source?: "auto" | "manual";
+}
 
 export interface StorePurchaseEntry {
   id: string;
   itemId: string;
   name: string;
-  category: "theme" | "pass";
+  category: "theme" | "pass" | "consumable";
   costGold: number;
   purchasedAtIso: string;
 }
@@ -30,11 +144,14 @@ export interface FoodLogEntry {
   proteinG: number;
   carbsG?: number;
   fatG?: number;
+  fiberG?: number;
   multiplier: number;
   slot?: MealSlot;
   isAbsRaid?: boolean;
   isSeal?: boolean;
   spot?: string;
+  xpAwarded?: number;
+  batchId?: string;
 }
 
 export interface SavedFoodItem {
@@ -45,6 +162,7 @@ export interface SavedFoodItem {
   proteinG: number;
   carbsG?: number;
   fatG?: number;
+  fiberG?: number;
   defaultSlot?: MealSlot;
   createdAtIso: string;
 }
@@ -90,9 +208,20 @@ export interface WorkoutLogSummary {
   prsHit?: number;
   effort?: SessionEffort;
   notes?: string;
+  combatMeta?: WorkoutCombatMeta;
+  spotterConfirmed?: boolean;
+  orderOverridden?: boolean;
+  jointFlags?: JointFlagId[];
+  techniqueUsed?: TechniqueId;
 }
 
-export type PenaltyQuestChoice = "walk_10m" | "pushups_20" | "hydration_4l";
+export type PenaltyQuestChoice =
+  | "walk_10m"
+  | "recovery_walk_20m"
+  | "zone1_squats_5m"
+  | "mobility_5m"
+  | "pushups_20"
+  | "hydration_4l";
 
 export type MovementKind =
   | "steps_10k"
@@ -114,6 +243,10 @@ export interface MovementLogEntry {
   verticalGainM?: number;
   grantsFlex: boolean;
   xpAwarded: number;
+  durationMin?: number;
+  dataOrigin?: string;
+  isSamsungOrigin?: boolean;
+  swimBeforeLiftViolation?: boolean;
 }
 
 export type BookStatus = "reading" | "finished" | "paused";
@@ -137,6 +270,7 @@ export interface ReadingLogEntry {
   fromPage: number;
   toPage: number;
   pagesDelta: number;
+  preserveCurrentPage?: boolean;
 }
 
 export interface DayRecord {
@@ -177,6 +311,25 @@ export interface DayRecord {
   steps15kAwarded: boolean;
   penaltyQuestCleared?: boolean;
   penaltyQuestChoice?: PenaltyQuestChoice;
+  xpLedger?: DayXpLedger;
+  hcBaseSteps?: number;
+  dayRevision?: number;
+  restingHrBpm?: number | null;
+  sleepUnionHours?: number | null;
+  napMinutes?: number;
+  caffeineLogs?: CaffeineLogEntry[];
+  highSodiumRaidDate?: string;
+  manualWeightOverride?: number | null;
+  scaleWeightXpAwarded?: boolean;
+  swimBeforeLiftViolation?: boolean;
+  independentSurvivalFloor?: boolean;
+  readingFocusPrimed?: boolean;
+  ironTrialSurgesClaimed?: string[];
+  nightBridgeUsed?: boolean;
+  urgeSurfsCompleted?: number;
+  amnestyTagged?: boolean;
+  impedanceOhm?: number | null;
+  dailyQuestSweepGold?: number;
 }
 
 export interface BenchBest {
@@ -184,6 +337,7 @@ export interface BenchBest {
   reps: number;
   e1rm: number;
   updatedAt?: string;
+  spotterConfirmed?: boolean;
 }
 
 export interface ExerciseProgress {
@@ -193,7 +347,10 @@ export interface ExerciseProgress {
   allSetsAtCap?: boolean;
   bestWeightKg: number;
   bestReps: number;
+  bestRepsAtZeroKg?: number;
   bestE1rm: number;
+  bestTechnique?: TechniqueId;
+  spotterConfirmed?: boolean;
   lastDate: string;
   sessionsCount: number;
 }
@@ -303,7 +460,32 @@ export interface MonarchPersistedState {
   activeThemeId?: SystemThemeId;
   unlockedThemeIds?: SystemThemeId[];
   goldSpent?: number;
+  goldDebt?: number;
   storePurchases?: StorePurchaseEntry[];
+  v4LedgerMigrated?: boolean;
+  xpCurveMigratedV4?: boolean;
+  shadowGrades?: Partial<Record<ShadowId, ShadowGrade>>;
+  lastTdeeCheckinDate?: string | null;
+  redGateByWeek?: Record<string, WeeklyGateContract>;
+  amnestyBlocks?: number;
+  lastAmnestyDate?: string | null;
+  lastAcknowledgedLevel?: number;
+  lastAcknowledgedJob?: string;
+  hasUnseenStatusUnlock?: boolean;
+  breathGuard?: BreathGuardState;
+  audioMuted?: boolean;
+  hapticMode?: HapticMode;
+  masterVolume?: number;
+  consumableWhetstoneCount?: number;
+  consumableShadowBannerCount?: number;
+  consumableRedGateKeyCount?: number;
+  activeRedGateKeyChallenge?: RedGateKeyState | null;
+  abyssalCycle?: number;
+  abyssalBossHpRemaining?: number;
+  syncedDateKeys?: string[];
+  pushedRevisionByDate?: Record<string, number>;
+  lastStorageError?: string | null;
+  ariseQueue?: ArisePayload[];
   days: Record<string, DayRecord>;
 }
 
@@ -403,6 +585,39 @@ export interface MonarchActions {
   };
   resetStatAllocations: () => void;
   claimShadowExtractions: () => ShadowExtractionItem[];
+  upgradeShadowGrade: (shadowId: ShadowId) => {
+    ok: boolean;
+    grade: ShadowGrade;
+    costGold: number;
+    reason?: string;
+  };
+  toggleBreathGuard: (active?: boolean, reason?: string) => void;
+  setAudioPrefs: (patch: {
+    audioMuted?: boolean;
+    hapticMode?: HapticMode;
+    masterVolume?: number;
+  }) => void;
+  completeUrgeSurf: (targetDateKey?: string) => { xpAwarded: number };
+  logNightBridge: (targetDateKey?: string) => { xpAwarded: number; goldEarned: number };
+  activateAmnestyPause: (targetDateKey?: string) => {
+    ok: boolean;
+    reason?: string;
+    remaining: number;
+  };
+  startRedGateKeyChallenge: (weekKey?: string) => { ok: boolean; reason?: string };
+  setWeeklyGateContract: (input: {
+    weekKey?: string;
+    kind: "red_gate" | "blue_gate";
+    committedWorkouts?: number;
+    committedZone2Min?: number;
+  }) => void;
+  claimIronTrialSurges: (trialIds: string[]) => { xpAwarded: number; newlyClaimed: string[] };
+  clearStorageError: () => void;
+  enqueueArise: (payload: ArisePayload) => void;
+  shiftArise: () => ArisePayload | null;
+  markStatusViewed: () => void;
+  acknowledgeRankAndJob: (level: number, job: string) => void;
+  logCaffeine: (mg: number, source?: string, targetDateKey?: string) => void;
   dismissWeeklyDebrief: (weekKey: string) => void;
   completeGateWorkout: (input: {
     split: SplitId;
@@ -411,6 +626,13 @@ export interface MonarchActions {
     setsCompleted: number;
     benchWeightKg?: number;
     benchReps?: number;
+    spotterConfirmed?: boolean;
+    orderOverridden?: boolean;
+    jointFlags?: JointFlagId[];
+    techniqueUsed?: TechniqueId;
+    useWhetstone?: boolean;
+    useShadowBanner?: boolean;
+    effort?: SessionEffort;
     loggedExercises?: Array<{
       key: string;
       weightKg: number;
@@ -467,7 +689,8 @@ export interface MonarchActions {
     kcal: number,
     proteinG: number,
     slot?: MealSlot,
-    targetDateKey?: string
+    targetDateKey?: string,
+    macros?: { carbsG?: number; fatG?: number; fiberG?: number }
   ) => { xpAwarded: number };
   logFoodBatch: (
     items: Array<{
@@ -478,6 +701,7 @@ export interface MonarchActions {
       proteinG: number;
       carbsG?: number;
       fatG?: number;
+      fiberG?: number;
       multiplier: number;
       slot?: MealSlot;
       spot?: string;
@@ -493,7 +717,7 @@ export interface MonarchActions {
     totalProteinG: number;
     hasAbsRaid: boolean;
   };
-  repeatYesterdayMeals: () => {
+  repeatYesterdayMeals: (targetDateKey?: string) => {
     xpAwarded: number;
     count: number;
     totalKcal: number;
@@ -509,6 +733,9 @@ export interface MonarchActions {
     spot?: string;
     kcal: number;
     proteinG: number;
+    carbsG?: number;
+    fatG?: number;
+    fiberG?: number;
     defaultSlot?: MealSlot;
   }) => SavedFoodItem;
   deleteSavedFood: (id: string) => void;
@@ -529,7 +756,9 @@ export interface MonarchActions {
   deleteBook: (bookId: string) => void;
   logBookPage: (
     bookId: string,
-    newPage: number
+    newPage: number,
+    targetDateKey?: string,
+    opts?: { preserveCurrentPage?: boolean }
   ) => {
     pagesDelta: number;
     todayPages: number;
@@ -539,7 +768,9 @@ export interface MonarchActions {
   };
   logBookPagesDelta: (
     bookId: string,
-    deltaPages: number
+    deltaPages: number,
+    targetDateKey?: string,
+    opts?: { preserveCurrentPage?: boolean }
   ) => {
     pagesDelta: number;
     todayPages: number;
@@ -550,14 +781,17 @@ export interface MonarchActions {
   removeReadingEntry: (dateKey: string, entryId: string) => void;
   removeFoodEntry: (dateKey: string, entryId: string) => void;
   lockDinnerSkip: () => { xpAwarded: number; alreadyLocked: boolean };
+  unsealOmad: (targetDateKey?: string) => void;
   unlockDinnerSkip: (targetDateKey?: string) => void;
   claimDailyQuestSweep: () => { xpAwarded: number; alreadyClaimed: boolean };
   logScaleWeight: (
     kg: number,
     bodyFatPct?: number | null,
     bodyWaterPct?: number | null,
-    targetDateKey?: string
-  ) => { ema: number; raw: number };
+    targetDateKey?: string,
+    opts?: { manualOverride?: boolean | number | null; impedanceOhm?: number | null }
+  ) => { ema: number; raw: number; xpAwarded?: number };
+  removeScaleWeight: (targetDateKey?: string) => void;
   logWaistCm: (
     cm: number | null,
     targetDateKey?: string
@@ -628,18 +862,25 @@ export interface FrequentFoodItem {
 }
 
 export interface AmbientShadowDirective {
-  soldier: "Tusk" | "Greed" | "Beru" | "Igris";
+  soldier: "Tusk" | "Greed" | "Beru" | "Igris" | "Vulcan" | "Iron";
   color: string;
   title: string;
   message: string;
   actionLabel?: string;
-  actionKind?: "seal_whey" | "lock_skip" | "floor_5m" | "debloat_food";
+  actionKind?:
+    | "seal_whey"
+    | "lock_skip"
+    | "floor_5m"
+    | "debloat_food"
+    | "recovery_gate"
+    | "night_bridge";
 }
 
 export interface PenaltyQuestStatus {
   active: boolean;
   clearedToday: boolean;
   missedDateKey: string | null;
+  amnestyPaused?: boolean;
 }
 
 export type ShadowExtractionId = "iron" | "greed" | "kaisel" | "vulcan" | "bellion";
@@ -675,7 +916,18 @@ export interface StatSourceBreakdown {
 
 export interface MonarchStatBreakdown {
   totals: PlayerStats;
+  normalizedTotals: PlayerStats;
   breakdown: Record<keyof PlayerStats, StatSourceBreakdown>;
+}
+
+export interface StreakSummary {
+  activeStreak: number;
+  fastingStreak: number;
+  comboDay: number;
+  comboMultiplier: number;
+  phoenixUsedThisWeek: boolean;
+  /** @deprecated Alias kept for Wave A -> B UI compatibility. */
+  igrisShieldedThisWeek: boolean;
 }
 
 export interface WeeklyDebriefSummary {

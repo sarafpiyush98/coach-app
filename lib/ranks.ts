@@ -1,7 +1,3 @@
-// ============================================================
-// HUNTER RANK SYSTEM - Solo Leveling hierarchy
-// ============================================================
-
 export interface HunterRank {
   title: string;
   minLevel: number;
@@ -11,14 +7,14 @@ export interface HunterRank {
 }
 
 export const HUNTER_RANKS: HunterRank[] = [
-  { title: "E-Rank", minLevel: 1, color: "#4A5568", glow: "none", benefit: "The journey begins" },
-  { title: "D-Rank", minLevel: 5, color: "#0891B2", glow: "teal", benefit: "Stat allocation expands" },
-  { title: "C-Rank", minLevel: 10, color: "#1B45D7", glow: "blue", benefit: "Bonus quest variety grows" },
-  { title: "B-Rank", minLevel: 18, color: "#4F46E5", glow: "indigo", benefit: "Shadow soldier Tusk awakens" },
-  { title: "A-Rank", minLevel: 28, color: "#7C3AED", glow: "purple", benefit: "Grade thresholds relax" },
-  { title: "S-Rank", minLevel: 40, color: "#FFC107", glow: "gold", benefit: "Shadow soldier Bellion awakens" },
-  { title: "National Level", minLevel: 55, color: "#F8FAFC", glow: "white", benefit: "Emergency quest XP tripled" },
-  { title: "Shadow Monarch", minLevel: 75, color: "#463671", glow: "purple", benefit: "The System bows to none" },
+  { title: "E-Rank", minLevel: 1, color: "#94A3B8", glow: "slate", benefit: "System access initialized; Awakened Title active" },
+  { title: "D-Rank", minLevel: 5, color: "#00D4FF", glow: "teal", benefit: "Job promotion eligible: Dungeon Striker" },
+  { title: "C-Rank", minLevel: 10, color: "#60A5FA", glow: "blue", benefit: "All 4 Iron Trials & Armory consumables live" },
+  { title: "B-Rank", minLevel: 18, color: "#818CF8", glow: "indigo", benefit: "Shadow Vanguard / Necromancer gate approaches" },
+  { title: "A-Rank", minLevel: 28, color: "#C084FC", glow: "purple", benefit: "High-tier Abyssal Boss & Grade milestones" },
+  { title: "S-Rank", minLevel: 40, color: "#FBBF24", glow: "gold", benefit: "Marshal Bellion awakens (2x PR XP slice & PR Crit)" },
+  { title: "National Level", minLevel: 55, color: "#F8FAFC", glow: "white", benefit: "Elite S-Rank endurance & Abyssal mastery" },
+  { title: "Shadow Monarch", minLevel: 75, color: "#C084FC", glow: "purple", benefit: "Abyssal Cycle command. Maximum System Ascension." },
 ];
 
 export function getHunterRank(level: number): HunterRank {
@@ -28,35 +24,31 @@ export function getHunterRank(level: number): HunterRank {
   return HUNTER_RANKS[0];
 }
 
-export function getNextHunterRank(
-  level: number
-): { rank: HunterRank; levelsRemaining: number } | null {
-  const current = getHunterRank(level);
-  const currentIdx = HUNTER_RANKS.findIndex(
-    (r) => r.title === current.title
-  );
-  if (currentIdx >= HUNTER_RANKS.length - 1) return null;
-  const next = HUNTER_RANKS[currentIdx + 1];
-  return { rank: next, levelsRemaining: next.minLevel - level };
-}
-
-export function rankAuraRgb(rankTitle: string): string {
-  switch (rankTitle) {
-    case "D-Rank":
-      return "6, 182, 212";
-    case "C-Rank":
-      return "59, 108, 246";
-    case "B-Rank":
-      return "99, 102, 241";
-    case "A-Rank":
-      return "139, 92, 246";
-    case "S-Rank":
-      return "245, 158, 11";
-    case "National Level":
-      return "226, 232, 240";
-    case "Shadow Monarch":
-      return "147, 51, 234";
-    default:
+export function rankAuraRgb(glowOrTitle: string): string {
+  switch ((glowOrTitle ?? "").trim().toLowerCase()) {
+    case "teal":
+    case "d-rank":
+      return "0, 212, 255";
+    case "blue":
+    case "c-rank":
       return "96, 165, 250";
+    case "indigo":
+    case "b-rank":
+      return "129, 140, 248";
+    case "purple":
+    case "a-rank":
+    case "shadow monarch":
+      return "192, 132, 252";
+    case "gold":
+    case "s-rank":
+      return "251, 191, 36";
+    case "white":
+    case "national level":
+      return "248, 250, 252";
+    case "slate":
+    case "none":
+    case "e-rank":
+    default:
+      return "148, 163, 184";
   }
 }

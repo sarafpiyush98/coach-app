@@ -3,4 +3,7 @@
     <string name="app_name">Monarch</string>
     <string name="rest_channel_name">Rest Timer</string>
     <string name="rest_channel_desc">Alerts when a workout rest timer expires</string>
+    <string name="rest_channel_tone_name">Rest Timer (Tone Only)</string>
+    <string name="rest_channel_vibe_name">Rest Timer (Vibration Only)</string>
+    <string name="rest_channel_silent_name">Rest Timer (Silent)</string>
 </resources>

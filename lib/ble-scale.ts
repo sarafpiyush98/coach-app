@@ -4,6 +4,7 @@ export interface BleScaleReading {
   weightKg: number;
   impedanceOhm?: number;
   deviceName?: string;
+  explicitStable?: boolean;
 }
 
 interface GattServerLike {
@@ -35,6 +36,8 @@ interface BluetoothDeviceLike {
     connect: () => Promise<GattServerLike>;
     connected?: boolean;
   };
+  addEventListener?: (ev: string, fn: () => void) => void;
+  removeEventListener?: (ev: string, fn: () => void) => void;
 }
 
 export function canUseWebBluetooth(): boolean {
@@ -86,7 +89,7 @@ function parseChipseaOkokPacket(
 
   for (const val of candidates) {
     const kg = Math.round(val * 10) / 10;
-    if (kg >= 45 && kg <= 190) {
+    if (kg >= 40 && kg <= 220) {
       let impedanceOhm: number | undefined;
       if (bytes.length >= 9) {
         const imp = (bytes[6] << 8) | bytes[7];
@@ -130,16 +133,50 @@ export async function readBleScaleWeight(timeoutMs = 18000): Promise<BleScaleRea
 
   const server = await device.gatt.connect();
 
-  return new Promise<BleScaleReading>(async (resolve, reject) => {
+  return new Promise<BleScaleReading>((resolve, reject) => {
     let settled = false;
     let settleFallbackTimer: ReturnType<typeof setTimeout> | null = null;
-    const recentReadings: Array<{ weightKg: number; impedanceOhm?: number; tsMs: number }> = [];
+    const recentReadings: Array<{
+      weightKg: number;
+      impedanceOhm?: number;
+      explicitStable?: boolean;
+      tsMs: number;
+    }> = [];
+
+    const onDisconnect = () => {
+      if (settled) return;
+      const tail = recentReadings[recentReadings.length - 1];
+      // Many OKOK scales disconnect immediately after transmitting the lock frame.
+      if (tail && (tail.explicitStable || recentReadings.length >= 2)) {
+        const recent = recentReadings.slice(-2);
+        const spread =
+          recent.length === 2 ? Math.abs(recent[1].weightKg - recent[0].weightKg) : 0;
+        if (tail.explicitStable || spread <= 0.15) {
+          finish({
+            weightKg: tail.weightKg,
+            impedanceOhm: tail.impedanceOhm,
+            deviceName: device.name,
+            explicitStable: tail.explicitStable,
+          });
+          return;
+        }
+      }
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      reject(
+        new Error(
+          "Scale disconnected before stabilizing. Step back on and stay still until digits lock."
+        )
+      );
+    };
 
     const cleanup = () => {
       if (settleFallbackTimer) {
         clearTimeout(settleFallbackTimer);
         settleFallbackTimer = null;
       }
+      device.removeEventListener?.("gattserverdisconnected", onDisconnect);
     };
 
     const timer = setTimeout(() => {
@@ -167,17 +204,46 @@ export async function readBleScaleWeight(timeoutMs = 18000): Promise<BleScaleRea
       resolve(reading);
     };
 
+    device.addEventListener?.("gattserverdisconnected", onDisconnect);
+
     const pushCandidate = (
       weightKg: number,
       impedanceOhm: number | undefined,
       isStandard2A9D: boolean,
-      isIndicateOnly: boolean
+      isIndicateOnly: boolean,
+      explicitStable?: boolean
     ) => {
-      if (settled) return;
+      if (settled || weightKg < 40 || weightKg > 220) return;
       const now = Date.now();
-      recentReadings.push({ weightKg, impedanceOhm, tsMs: now });
+      recentReadings.push({ weightKg, impedanceOhm, explicitStable, tsMs: now });
       while (recentReadings.length > 6) {
         recentReadings.shift();
+      }
+
+      // Chipsea/OKOK hardware lock flag: lock within <=250ms (0ms if impedance already arrived)
+      if (explicitStable) {
+        if (impedanceOhm !== undefined) {
+          finish({
+            weightKg,
+            impedanceOhm,
+            deviceName: device.name,
+            explicitStable: true,
+          });
+          return;
+        }
+        if (settleFallbackTimer) clearTimeout(settleFallbackTimer);
+        settleFallbackTimer = setTimeout(() => {
+          const latestImp = [...recentReadings]
+            .reverse()
+            .find((r) => r.impedanceOhm !== undefined)?.impedanceOhm;
+          finish({
+            weightKg,
+            impedanceOhm: latestImp,
+            deviceName: device.name,
+            explicitStable: true,
+          });
+        }, 250);
+        return;
       }
 
       // Standard 0x2A9D indicate-only scales emit a single stabilized frame
@@ -185,7 +251,7 @@ export async function readBleScaleWeight(timeoutMs = 18000): Promise<BleScaleRea
         if (settleFallbackTimer) clearTimeout(settleFallbackTimer);
         settleFallbackTimer = setTimeout(() => {
           finish({ weightKg, impedanceOhm, deviceName: device.name });
-        }, 1200);
+        }, 450);
       }
 
       // Require 3 consecutive agreeing readings within +/-0.1 kg over >=900ms
@@ -218,47 +284,57 @@ export async function readBleScaleWeight(timeoutMs = 18000): Promise<BleScaleRea
         if (isStd2A9D) {
           const stdKg = parseWeightMeasurement2A9D(dv);
           if (stdKg !== null) {
-            pushCandidate(stdKg, undefined, true, isIndicateOnly);
+            pushCandidate(stdKg, undefined, true, isIndicateOnly, false);
           }
           return;
         }
         const cs = parseChipseaOkokPacket(dv);
         if (cs) {
-          pushCandidate(cs.weightKg, cs.impedanceOhm, false, false);
+          pushCandidate(
+            cs.weightKg,
+            cs.impedanceOhm,
+            false,
+            false,
+            cs.explicitStable
+          );
         }
       });
     };
 
-    try {
-      const services = server.getPrimaryServices
-        ? await server.getPrimaryServices()
-        : [];
-      for (const svc of services) {
-        const chars = await svc.getCharacteristics().catch(() => []);
-        for (const ch of chars) {
-          await attachCharacteristic(ch);
-        }
-      }
-      if (services.length === 0) {
-        for (const uuid of [0x181d, 0xfff0, 0xffb0, 0x181b]) {
-          try {
-            const svc = await server.getPrimaryService(uuid);
-            const chars = await svc.getCharacteristics();
-            for (const ch of chars) {
-              await attachCharacteristic(ch);
-            }
-          } catch {
-            // service absent on this scale
+    const attachAll = async () => {
+      try {
+        const services = server.getPrimaryServices
+          ? await server.getPrimaryServices()
+          : [];
+        for (const svc of services) {
+          const chars = await svc.getCharacteristics().catch(() => []);
+          for (const ch of chars) {
+            await attachCharacteristic(ch);
           }
         }
+        if (services.length === 0) {
+          for (const uuid of [0x181d, 0xfff0, 0xffb0, 0x181b]) {
+            try {
+              const svc = await server.getPrimaryService(uuid);
+              const chars = await svc.getCharacteristics();
+              for (const ch of chars) {
+                await attachCharacteristic(ch);
+              }
+            } catch {
+              // service absent on this scale
+            }
+          }
+        }
+      } catch (err) {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          cleanup();
+          reject(err instanceof Error ? err : new Error("Failed reading BLE scale."));
+        }
       }
-    } catch (err) {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        cleanup();
-        reject(err instanceof Error ? err : new Error("Failed reading BLE scale."));
-      }
-    }
+    };
+
+    void attachAll();
   });
 }

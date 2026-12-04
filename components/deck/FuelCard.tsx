@@ -1,483 +1,599 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "framer-motion";
-import { Calendar, Check, Lock, Plus, X } from "lucide-react";
-import { tierBadgeStyle } from "@/components/fuel-sheet";
-import { useToastStore } from "@/components/ui/system-toast";
 import {
-  computeNutritionCoachAdvice,
-  DEFAULT_WEEKLY_MEAL_PLAN,
-  evaluateFoodViability,
+  Utensils,
+  Lock,
+  Unlock,
+  Plus,
+  X,
+  RotateCcw,
+  AlertTriangle,
+  Droplets,
+  Sparkles,
+  Check,
+  ShieldAlert,
+  CalendarDays,
+} from "lucide-react";
+import { FoodTierLegend, tierBadgeStyle } from "@/components/fuel-sheet";
+import {
   FOOD_PRESETS,
-  getPresetsForContext,
-  getTodayWeekdayKey,
-  type PlannedMealItem,
-} from "@/lib/monarch-catalog";
-import { useMonarchStore, type DayRecord } from "@/lib/monarch-store";
-import { haptic, playQuestComplete, playShadowArise, playSystemPing } from "@/lib/sounds";
+  evaluateFoodViability,
+  type FoodPreset,
+  type MealSlot,
+} from "@/lib/catalog/foods";
+import type { ContextId } from "@/lib/catalog/workouts";
+import { getDailyTotals } from "@/lib/store/selectors";
+import type {
+  DayRecord,
+  FoodLogEntry,
+  FrequentFoodItem,
+} from "@/lib/store/types";
+import { getSuggestedLateNightDateKey } from "@/lib/use-today-key";
+import { haptic, playOmadSeal } from "@/lib/sounds";
+import { emitVfx } from "@/lib/vfx-bus";
 
-function HoldToSealButton({
-  sealed,
-  fastingLabel,
-  onSeal,
+type DailyTotals = ReturnType<typeof getDailyTotals>;
+
+export interface FuelCardProps {
+  todayKey: string;
+  fuelDateKey: string;
+  day: DayRecord;
+  totals: DailyTotals;
+  context: ContextId;
+  contextShortLabel: string;
+  weeklyBankKcal: number;
+  frequentFoods: FrequentFoodItem[];
+  yesterdayFoodCount: number;
+  onSelectFuelDateKey: (nextKey: string) => void;
+  onOpenFuelModal: (slot?: MealSlot) => void;
+  onOpenMealPlan?: () => void;
+  onLogFoodPreset: (
+    presetId: string,
+    multiplier: number,
+    slot?: MealSlot,
+    dateKey?: string
+  ) => void;
+  onUpdateFoodMultiplier: (
+    dateKey: string,
+    entryId: string,
+    nextMultiplier: number
+  ) => void;
+  onRemoveFood: (dateKey: string, entryId: string) => void;
+  onRepeatYesterday: () => void;
+  onToggleDinnerOut: (enabled: boolean) => void;
+  onLockDinnerSkip: () => void;
+  onRequestUnlockIntent: () => void;
+  currentHour: number;
+}
+
+const NEXT_MULT: Record<number, number> = {
+  0.5: 1,
+  1: 1.5,
+  1.5: 2,
+  2: 0.5,
+};
+
+function inferNextSlot(foods: FoodLogEntry[], hour: number): MealSlot {
+  const used = new Set(foods.map((f) => f.slot));
+  if (!used.has("lunch") && hour < 16) return "lunch";
+  if (!used.has("seal") && hour < 20) return "seal";
+  if (!used.has("dinner")) return "dinner";
+  return "seal";
+}
+
+function HoldProgressButton({
+  durationMs,
+  label,
+  subLabel,
+  icon,
+  disabled = false,
+  tone = "indigo",
+  onComplete,
 }: {
-  sealed: boolean;
-  fastingLabel: string | null;
-  onSeal: (coords?: { x?: number; y?: number }) => void;
+  durationMs: number;
+  label: string;
+  subLabel: string;
+  icon: React.ReactNode;
+  disabled?: boolean;
+  tone?: "indigo" | "amber";
+  onComplete: () => void;
 }) {
   const [holding, setHolding] = useState(false);
-  const timerRef = useRef<number | null>(null);
-  const lastCoordsRef = useRef<{ x?: number; y?: number }>({});
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const completedRef = useRef(false);
+
+  const cancelHold = () => {
+    setHolding(false);
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     return () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
     };
   }, []);
 
-  function startHold(e: React.PointerEvent<HTMLButtonElement>) {
-    if (sealed) return;
-    lastCoordsRef.current = { x: e.clientX, y: e.clientY };
-    haptic("tick");
+  const beginHold = () => {
+    if (disabled || holding) return;
+    completedRef.current = false;
     setHolding(true);
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
+    haptic("tap");
+    timerRef.current = setTimeout(() => {
+      completedRef.current = true;
       setHolding(false);
-      onSeal(lastCoordsRef.current);
-    }, 520);
-  }
-
-  function cancelHold() {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
       timerRef.current = null;
+      onComplete();
+    }, durationMs);
+  };
+
+  const endHold = () => {
+    if (!completedRef.current) {
+      cancelHold();
     }
-    setHolding(false);
-  }
+  };
+
+  const fillBg =
+    tone === "amber"
+      ? "linear-gradient(90deg, rgba(245, 158, 11, 0.45), rgba(251, 191, 36, 0.55))"
+      : "linear-gradient(90deg, rgba(var(--sys-accent-2-rgb), 0.45), rgba(var(--sys-rgb), 0.45))";
 
   return (
-    <motion.button
+    <button
       type="button"
-      disabled={sealed}
-      whileTap={sealed ? undefined : { scale: 0.98 }}
-      onPointerDown={startHold}
-      onPointerUp={cancelHold}
-      onPointerLeave={cancelHold}
-      onPointerCancel={cancelHold}
+      disabled={disabled}
+      onPointerDown={beginHold}
+      onPointerUp={endHold}
+      onPointerLeave={endHold}
+      onPointerCancel={endHold}
       onKeyDown={(e) => {
-        if (!sealed && (e.key === "Enter" || e.key === " ")) {
+        if ((e.key === "Enter" || e.key === " ") && !e.repeat) {
           e.preventDefault();
-          onSeal();
+          beginHold();
         }
       }}
-      className={`relative overflow-hidden w-full h-11 rounded-xl text-sm font-medium flex items-center justify-center gap-1.5 border transition-colors select-none touch-none ${
-        sealed
-          ? "bg-[#22c55e]/15 border-[#22c55e]/35 text-[#4ade80]"
-          : holding
-            ? "bg-[#8b5cf6]/20 border-[#8b5cf6] text-[#e9d5ff]"
-            : "bg-[var(--surface-0)] hover:bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+      onKeyUp={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          endHold();
+        }
+      }}
+      className={`relative flex min-h-[44px] w-full items-center justify-between gap-2 overflow-hidden rounded-xl border px-3 py-2 text-left transition select-none ${
+        disabled
+          ? "cursor-not-allowed border-white/10 bg-white/[0.03] opacity-55"
+          : tone === "amber"
+            ? "border-amber-400/45 bg-amber-500/12 text-amber-100"
+            : "border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.14)] text-[var(--text-1)]"
       }`}
-      title={sealed ? "OMAD fasting window locked" : "Press & hold 0.5s to raise Shadow Barrier"}
     >
-      {!sealed && (
-        <span
-          aria-hidden="true"
-          style={{
-            width: holding ? "100%" : "0%",
-            transitionDuration: holding ? "520ms" : "120ms",
-            background:
-              "linear-gradient(90deg, rgba(139, 92, 246, 0.45), rgba(var(--sys-rgb), 0.45), rgba(139, 92, 246, 0.65))",
-          }}
-        />
-      )}
-      <span className="relative z-10 inline-flex items-center gap-1.5">
-        {sealed ? (
-          <>
-            <Check size={15} />
-            <span>{fastingLabel ? `Fasting ${fastingLabel}` : "OMAD sealed"}</span>
-          </>
-        ) : (
-          <>
-            <Lock size={14} className={holding ? "text-[#c4b5fd]" : ""} />
-            <span>{holding ? "Sealing..." : "Hold to Seal"}</span>
-          </>
-        )}
+      <div
+        className="pointer-events-none absolute inset-0 origin-left will-change-transform"
+        style={{
+          background: fillBg,
+          transform: holding ? "scaleX(1)" : "scaleX(0)",
+          transitionProperty: "transform",
+          transitionDuration: holding ? `${durationMs}ms` : "120ms",
+          transitionTimingFunction: "linear",
+        }}
+      />
+      <span className="relative z-10 flex items-center gap-2 font-mono text-[11px] font-bold tracking-wider uppercase">
+        {icon}
+        {holding ? "KEEP HOLDING..." : label}
       </span>
-    </motion.button>
+      <span className="relative z-10 font-mono text-[10px] opacity-85">
+        {subLabel}
+      </span>
+    </button>
   );
 }
 
-/** Fuel OMAD card with calorie bank, coach nutrition advice, seal control, quick chips, and meal log. */
 export function FuelCard({
   todayKey,
-  today,
+  fuelDateKey,
+  day,
   totals,
-  weeklyAvgKcal,
-  calorieBank,
-  dinnerOutMode,
-  fastingLabel,
-  onOpenFuelSheet,
+  context,
+  contextShortLabel,
+  weeklyBankKcal,
+  frequentFoods,
+  yesterdayFoodCount,
+  onSelectFuelDateKey,
+  onOpenFuelModal,
   onOpenMealPlan,
-  onFoodChip,
+  onLogFoodPreset,
+  onUpdateFoodMultiplier,
+  onRemoveFood,
+  onRepeatYesterday,
+  onToggleDinnerOut,
   onLockDinnerSkip,
-}: {
-  todayKey: string;
-  today: DayRecord;
-  totals: {
-    kcal: number;
-    proteinG: number;
-    targetKcal: number;
-    targetProteinG: number;
-  };
-  weeklyAvgKcal: number | null;
-  calorieBank: {
-    avgDailyKcal: number;
-    bufferKcal: number;
-    daysLogged: number;
-  };
-  dinnerOutMode: boolean;
-  fastingLabel: string | null;
-  onOpenFuelSheet: () => void;
-  onOpenMealPlan: () => void;
-  onFoodChip: (presetId: string, coords?: { x?: number; y?: number }) => void;
-  onLockDinnerSkip: (coords?: { x?: number; y?: number }) => void;
-}) {
-  const store = useMonarchStore();
-  const addToast = useToastStore((s) => s.add);
+  onRequestUnlockIntent,
+  currentHour,
+}: FuelCardProps) {
+  const [sealBlockedMsg, setSealBlockedMsg] = useState<string | null>(null);
 
-  const todayWeekday = getTodayWeekdayKey();
-  const weeklyPlan = store.weeklyMealPlan ?? DEFAULT_WEEKLY_MEAL_PLAN;
-  const todayPlan = weeklyPlan[todayWeekday];
+  const lateNightInfo = useMemo(() => getSuggestedLateNightDateKey(), []);
+  const isViewingPriorNight = fuelDateKey !== todayKey;
+  const nextSlot = inferNextSlot(day.foods ?? [], currentHour);
 
-  const trainedFastedBeforeNoon = useMemo(
-    () =>
-      today.workouts.some((w) => new Date(w.timeIso).getHours() < 12) &&
-      totals.proteinG === 0,
-    [today.workouts, totals.proteinG]
+  const hasHighSodiumTodayOrYday = Boolean(
+    day.highSodiumRaidDate === fuelDateKey ||
+      (day.foods ?? []).some((f) => f.isAbsRaid)
+  );
+  const showAbsWaterGate = hasHighSodiumTodayOrYday && currentHour < 19;
+
+  const isOverKcal = totals.kcal > totals.targetKcal + 150;
+  const isLowFat = totals.fatG < 50 && totals.kcal >= 800;
+  const isUnderCrashFloor =
+    totals.kcal > 0 && totals.kcal < totals.crashFloorKcal;
+  const fuelAmberWarning = !isOverKcal && (isLowFat || isUnderCrashFloor);
+
+  const kcalRatio = Math.max(
+    0,
+    Math.min(1, totals.kcal / Math.max(1, totals.targetKcal))
   );
 
-  const coachAdvice = useMemo(
-    () =>
-      computeNutritionCoachAdvice({
-        consumedKcal: totals.kcal,
-        consumedProteinG: totals.proteinG,
-        kcalCeiling: totals.targetKcal,
-        proteinTargetG: totals.targetProteinG,
-        dinnerSkipped: today.dinnerSkipped,
-        dinnerOutMode,
-        loggedFoods: today.foods,
-        todayPlan,
-        weeklyAvgKcal,
-        trainedFastedBeforeNoon,
-      }),
-    [
-      totals.kcal,
-      totals.proteinG,
-      totals.targetKcal,
-      totals.targetProteinG,
-      today.dinnerSkipped,
-      dinnerOutMode,
-      today.foods,
-      todayPlan,
-      weeklyAvgKcal,
-      trainedFastedBeforeNoon,
-    ]
-  );
+  // Build context-aware quick chips (HSR prefers Hebe's Salsa meals)
+  const quickPresets = useMemo<FoodPreset[]>(() => {
+    const preferredIds =
+      context === "hsr_office"
+        ? [
+            "hebe_salsa_shrimps",
+            "hebe_salsa_chicken",
+            "whey_1scoop",
+            "skyr_200",
+          ]
+        : ["whey_1scoop", "eggs_4_omelette", "chicken_breast_200", "skyr_200"];
+    const found = preferredIds
+      .map((id) => FOOD_PRESETS.find((p) => p.id === id))
+      .filter((p): p is FoodPreset => Boolean(p));
+    if (found.length > 0) return found;
+    return FOOD_PRESETS.slice(0, 4);
+  }, [context]);
 
-  const contextPresets = useMemo(
-    () => getPresetsForContext(store.context),
-    [store.context]
-  );
-
-  const quickChips = useMemo(() => {
-    const chipLabel = (id: string, fallback: string) => {
-      if (id === "huel_black") return "Huel Black";
-      if (id === "whey_skyr_seal") return "2x Whey + Skyr";
-      if (id === "eggs_4_whole") return "4 Whole Eggs";
-      if (id === "whey_1x") return "1x Whey";
-      if (id === "skyr_200g") return "Skyr 200g";
-      if (id === "chicken_breast_200g") return "Grilled Chicken";
-      if (id === "hebe_salsa_chicken") return "Hebe's Salsa + Chicken";
-      return fallback;
-    };
-    const huel = FOOD_PRESETS.find((p) => p.id === "huel_black");
-    const seal = FOOD_PRESETS.find((p) => p.id === "whey_skyr_seal");
-    const excluded = new Set(["huel_black", "huel_white", "whey_skyr_seal"]);
-    const others = contextPresets.filter((p) => !excluded.has(p.id));
-    const picked = [
-      ...(huel ? [huel] : []),
-      ...(seal ? [seal] : []),
-      ...others.slice(0, 2),
-    ].slice(0, 4);
-    return picked.map((p) => ({
-      id: p.id,
-      label: chipLabel(p.id, p.shortLabel),
-    }));
-  }, [contextPresets]);
-
-  function handleLogNextPlanned(meal: PlannedMealItem) {
-    if (meal.presetId) {
-      const res = store.logFoodPreset(meal.presetId, 1, meal.slot);
-      if (res.label !== "Unknown") {
-        if (res.isAbsRaid) playShadowArise();
-        else playQuestComplete();
-        addToast({
-          title: `${meal.label.toUpperCase()} LOGGED`,
-          message: `${meal.proteinG}g P · ${meal.kcal} kcal · +${res.xpAwarded} XP`,
-          variant: "success",
-          duration: 2200,
-        });
-        return;
-      }
+  const sealedDisplayTime = useMemo(() => {
+    if (!day.omadSealedAtIso) return null;
+    try {
+      const d = new Date(day.omadSealedAtIso);
+      if (Number.isNaN(d.getTime())) return null;
+      return d.toLocaleTimeString("en-IN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+      });
+    } catch {
+      return null;
     }
-    const res = store.logCustomFood(meal.label, meal.kcal, meal.proteinG, meal.slot);
-    playQuestComplete();
-    addToast({
-      title: `${meal.label.toUpperCase()} LOGGED`,
-      message: `${meal.proteinG}g P · ${meal.kcal} kcal · +${res.xpAwarded} XP`,
-      variant: "success",
-      duration: 2200,
-    });
-  }
+  }, [day.omadSealedAtIso]);
 
-  function handleToggleDinnerOut() {
-    const next = !dinnerOutMode;
-    store.setTodayDinnerOutMode(next);
-    playSystemPing();
-    addToast({
-      title: next ? "OMAD · DINNER OUT MODE" : "OMAD · DAYTIME DEFAULT",
-      message: next
-        ? "Coach recalculated evening OMAD protein & calorie budget."
-        : "Seal your OMAD window cleanly to earn +30 XP.",
-      variant: "info",
-      duration: 2200,
-    });
-  }
-
-  function handleCycleMealMultiplier(entryId: string, currentMult: number) {
-    const cycle = [0.5, 1, 1.5, 2];
-    const idx = cycle.indexOf(currentMult);
-    const nextMult = idx === -1 ? 1 : cycle[(idx + 1) % cycle.length];
-    store.updateFoodEntryMultiplier(todayKey, entryId, nextMult);
-    playSystemPing();
-  }
+  const handleSealAttempt = () => {
+    if (
+      !day.dinnerOutMode &&
+      (totals.kcal < totals.crashFloorKcal ||
+        (totals.kcal >= 800 && totals.fatG < 50))
+    ) {
+      haptic("tap");
+      setSealBlockedMsg(
+        `Seal blocked: Hit ${totals.crashFloorKcal} kcal & 50g Fat floor first (${totals.kcal} kcal, ${Math.round(totals.fatG)}g F).`
+      );
+      return;
+    }
+    setSealBlockedMsg(null);
+    haptic("victory");
+    playOmadSeal();
+    emitVfx({ kind: "omad_seal", tone: "violet", intensity: 0.7 });
+    onLockDinnerSkip();
+  };
 
   return (
-    <section className="rounded-2xl sys-panel p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2 flex-wrap min-w-0">
-          <h2 className="sys-eyebrow">FUEL · OMAD</h2>
-          {calorieBank.daysLogged > 0 && (
-            <span
-              className={`px-2 py-0.5 rounded-full font-mono text-[10px] border ${
-                calorieBank.bufferKcal >= 0
-                  ? "bg-[#22c55e]/10 border-[#22c55e]/30 text-[#4ade80]"
-                  : "bg-[#f59e0b]/10 border-[#f59e0b]/30 text-[#fbbf24]"
-              }`}
-            >
-              7d avg {calorieBank.avgDailyKcal} kcal · Buffer{" "}
-              {calorieBank.bufferKcal >= 0 ? "+" : ""}
-              {calorieBank.bufferKcal}
-            </span>
-          )}
+    <section
+      id="fuel-card"
+      data-testid="fuel-card"
+      className="sys-panel rounded-2xl p-3 space-y-2.5"
+    >
+      {/* Header Row */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <Utensils className="h-4 w-4 shrink-0 text-[var(--sys-accent-text,var(--sys-accent))]" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <h3 className="truncate text-[14px] font-extrabold tracking-tight text-[var(--text-1)]">
+                FUEL &amp; OMAD
+              </h3>
+              <span className="pointer-events-none rounded bg-white/10 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[var(--text-3)]">
+                {contextShortLabel}
+              </span>
+            </div>
+            <div className="font-mono text-[10px] text-[var(--text-3)]">
+              {totals.kcal.toLocaleString()} /{" "}
+              {totals.targetKcal.toLocaleString()} kcal · {totals.proteinG}g P ·{" "}
+              {Math.round(totals.fatG)}g F · {Math.round(totals.carbsG)}g C
+            </div>
+          </div>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {!today.dinnerSkipped && fastingLabel && (
-            <span
-              className="px-2 py-0.5 rounded-full font-mono text-[10px] border bg-[#8b5cf6]/15 border-[#8b5cf6]/35 text-[#c4b5fd]"
-              title="Overnight OMAD fast active from yesterday's seal"
-            >
-              Fasting {fastingLabel}
-            </span>
-          )}
-          {today.dinnerSkipped && !dinnerOutMode ? (
-            <span
-              className="px-2.5 py-1 rounded-full text-[11px] font-medium border bg-[#22c55e]/15 text-[#4ade80] border-[#22c55e]/35 select-none"
-              title="OMAD fasting window locked. Use Reopen below to adjust."
-            >
-              OMAD sealed ✓
-            </span>
-          ) : (
+
+        {/* Actions: Meal Plan + 0 G Dinner Out Toggle */}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onOpenMealPlan && (
             <button
               type="button"
-              onClick={handleToggleDinnerOut}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
-                dinnerOutMode
-                  ? "bg-[#8b5cf6]/20 text-[#c4b5fd] border-[#8b5cf6]/40"
-                  : "bg-[var(--surface-0)]/80 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-              title="Switch today between OMAD Default & Dinner Out budget"
+              onClick={() => {
+                haptic("tap");
+                onOpenMealPlan();
+              }}
+              className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-white/12 bg-white/[0.03] px-2.5 py-1.5 font-mono text-[10px] font-bold uppercase text-[var(--text-2)] transition hover:border-white/25"
             >
-              {dinnerOutMode ? "OMAD · Dinner out" : "OMAD · Default"}
+              <CalendarDays className="h-3.5 w-3.5 text-[var(--sys-accent-text,var(--sys-accent))]" />
+              Plan
             </button>
           )}
           <button
             type="button"
-            onClick={onOpenMealPlan}
-            className="px-2.5 py-1 rounded-full bg-[var(--surface-0)]/80 hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors"
-          >
-            <Calendar size={11} />
-            <span>Week plan</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Coach Nutrition Advice */}
-      <div
-        className={`rounded-xl px-3 py-2.5 border flex items-center justify-between gap-3 ${
-          coachAdvice.tone === "amber"
-            ? "bg-[#f59e0b]/8 border-[#f59e0b]/30"
-            : coachAdvice.tone === "emerald"
-              ? "bg-[#22c55e]/8 border-[#22c55e]/30"
-              : coachAdvice.tone === "violet"
-                ? "bg-[#8b5cf6]/8 border-[#8b5cf6]/30"
-                : "bg-[var(--surface-0)]/55 border-[var(--border-subtle)]"
-        }`}
-      >
-        <div className="min-w-0">
-          <p className="text-xs font-semibold text-[var(--text-primary)]">
-            {coachAdvice.headline}
-          </p>
-          <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
-            {coachAdvice.actionTip}
-          </p>
-        </div>
-        {coachAdvice.nextPlannedMeal && (
-          <button
-            onClick={() => handleLogNextPlanned(coachAdvice.nextPlannedMeal!)}
-            className="shrink-0 h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors border"
-            style={{
-              backgroundColor: "rgba(var(--sys-accent-2-rgb), 0.9)",
-              borderColor: "rgba(var(--sys-rgb), 0.55)",
-              color: "var(--sys-cta-fg, #ffffff)",
+            onClick={() => {
+              haptic("tap");
+              onToggleDinnerOut(!day.dinnerOutMode);
             }}
-            title={`Log planned: ${coachAdvice.nextPlannedMeal.label}`}
+            className={`min-h-[44px] shrink-0 rounded-xl border px-3 py-1.5 font-mono text-[10px] font-bold uppercase transition ${
+              day.dinnerOutMode
+                ? "border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.18)] text-[var(--text-1)]"
+                : "border-white/12 bg-white/[0.03] text-[var(--text-2)] hover:border-white/25"
+            }`}
           >
-            <Plus size={12} />
-            <span>Next meal</span>
+            {day.dinnerOutMode ? "Dinner Out ON (0 G)" : "Dinner Out (0 G)"}
           </button>
-        )}
+        </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-2.5">
-        <motion.button
-          whileTap={{ scale: 0.97 }}
-          onClick={() => {
-            haptic("tick");
-            onOpenFuelSheet();
-          }}
-          className="h-11 rounded-xl bg-[var(--surface-2)]/90 hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] text-sm font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 transition-colors"
-        >
-          <Plus size={15} className="shrink-0" />
-          <span>Log Food</span>
-        </motion.button>
+      {/* 00:00-03:59 Late Night Attribution Banner + 1-Tap Switch to Today */}
+      {(lateNightInfo.isLateNightGrace || isViewingPriorNight) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-accent)] bg-[var(--surface-2)] px-2.5 py-1.5">
+          <span className="font-mono text-[10px] text-[var(--text-1)]">
+            {isViewingPriorNight
+              ? `Late-Night Grace: Logging into ${fuelDateKey}`
+              : `00:00-03:59 window active (${todayKey})`}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              haptic("tap");
+              onSelectFuelDateKey(
+                isViewingPriorNight ? todayKey : lateNightInfo.suggestedKey
+              );
+            }}
+            className="min-h-[44px] rounded-lg border border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.16)] px-2.5 font-mono text-[10px] font-bold uppercase text-[var(--text-1)]"
+          >
+            {isViewingPriorNight ? "Switch to Today" : "Log to Prior Night"}
+          </button>
+        </div>
+      )}
 
-        {today.dinnerSkipped && !dinnerOutMode ? (
-          <div className="flex items-center gap-1.5">
-            <div className="flex-1 min-w-0">
-              <HoldToSealButton
-                sealed={true}
-                fastingLabel={fastingLabel}
-                onSeal={(coords) => onLockDinnerSkip(coords)}
-              />
-            </div>
+      {/* AB's <19:00 IST Water Gate Reminder */}
+      {showAbsWaterGate && (
+        <div className="flex items-center gap-2 rounded-xl border border-amber-400/35 bg-amber-500/12 px-2.5 py-2 text-[11px] text-amber-100">
+          <Droplets className="h-4 w-4 shrink-0 text-amber-300" />
+          <span>
+            High-Sodium Water Gate (&lt;19:00 IST): Front-load H2O + Salt/ORS
+            before 7 PM so morning EMA stays clean.
+          </span>
+        </div>
+      )}
+
+      {/* Day Budget Bar + No Crash-Cut Bank Pill */}
+      <div className="space-y-1.5">
+        <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+          <div
+            className="h-full w-full origin-left rounded-full transition-transform duration-300 will-change-transform"
+            style={{
+              transform: `scaleX(${kcalRatio})`,
+              background: isOverKcal
+                ? "var(--danger, #f43f5e)"
+                : fuelAmberWarning
+                  ? "var(--warning, #f59e0b)"
+                  : "var(--sys-accent-text, var(--sys-accent))",
+            }}
+          />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+          <span className="pointer-events-none inline-flex items-center gap-1 text-[var(--text-3)]">
+            {fuelAmberWarning && (
+              <AlertTriangle className="h-3 w-3 text-amber-300" />
+            )}
+            Crash Floor: {totals.crashFloorKcal} kcal (Fat &gt;=50g)
+          </span>
+          <span
+            className={`pointer-events-none rounded border px-1.5 py-0.5 text-[9px] font-bold ${
+              weeklyBankKcal >= 0
+                ? "border-emerald-400/35 bg-emerald-500/12 text-emerald-200"
+                : "border-amber-400/35 bg-amber-500/12 text-amber-200"
+            }`}
+          >
+            Bank: {weeklyBankKcal >= 0 ? "+" : ""}
+            {Math.round(weeklyBankKcal)} kcal - No crash-cut
+          </span>
+        </div>
+      </div>
+
+      {/* Quick Actions Row (+ Next Meal & Repeat Yesterday) */}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            haptic("tap");
+            onOpenFuelModal(nextSlot);
+          }}
+          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 font-mono text-[11px] font-bold tracking-wider uppercase transition"
+          style={{
+            background:
+              "var(--sys-cta-bg, linear-gradient(90deg, rgba(var(--sys-accent-2-rgb), 0.9), rgba(var(--sys-rgb), 0.85)))",
+            color: "var(--sys-cta-fg, #ffffff)",
+            borderColor: "rgba(var(--sys-rgb), 0.5)",
+          }}
+        >
+          <Plus className="h-4 w-4 shrink-0" />
+          Next {nextSlot}
+        </button>
+
+        <button
+          type="button"
+          disabled={yesterdayFoodCount === 0}
+          onClick={() => {
+            haptic("tap");
+            onRepeatYesterday();
+          }}
+          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 font-mono text-[11px] font-bold tracking-wider uppercase text-[var(--text-2)] transition hover:border-white/25 disabled:opacity-45"
+        >
+          <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+          Repeat Yesterday ({yesterdayFoodCount})
+        </button>
+      </div>
+
+      {/* Food Tier Legend + Quick-Log Chips (HSR / Staple Foods / Recent Repeats) */}
+      <FoodTierLegend compact />
+      <div className="flex flex-wrap gap-2">
+        {quickPresets.map((p) => {
+          const tier = evaluateFoodViability(p.kcal, p.proteinG, p.tags).tier;
+          return (
             <button
+              key={p.id}
               type="button"
               onClick={() => {
-                store.unlockDinnerSkip(todayKey);
-                playSystemPing();
-                addToast({
-                  title: "OMAD WINDOW REOPENED",
-                  message: "Log remaining protein/kcal and reseal when done.",
-                  variant: "info",
-                  duration: 2000,
-                });
+                haptic("tap");
+                onLogFoodPreset(p.id, 1, nextSlot, fuelDateKey);
               }}
-              className="h-11 px-2.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0"
+              className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.03] px-2.5 py-1.5 text-left transition hover:border-white/25"
             >
-              Reopen
+              <span
+                className={`pointer-events-none rounded px-1 py-0.5 font-mono text-[9px] font-bold ${tierBadgeStyle(
+                  tier
+                )}`}
+              >
+                {tier}
+              </span>
+              <span className="text-[11px] font-semibold text-[var(--text-1)]">
+                {p.shortLabel}
+              </span>
+              <span className="font-mono text-[10px] text-[var(--text-3)]">
+                {p.proteinG}P
+              </span>
             </button>
-          </div>
-        ) : (
-          <HoldToSealButton
-            sealed={false}
-            fastingLabel={fastingLabel}
-            onSeal={(coords) => onLockDinnerSkip(coords)}
-          />
+          );
+        })}
+        {frequentFoods.slice(0, 2).map((fq) =>
+          fq.presetId ? (
+            <button
+              key={`fq-${fq.key}`}
+              type="button"
+              onClick={() => {
+                haptic("tap");
+                onLogFoodPreset(fq.presetId!, 1, nextSlot, fuelDateKey);
+              }}
+              className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.1)] px-2.5 py-1.5 text-left transition hover:border-[var(--sys-accent)]"
+            >
+              <Sparkles className="h-3 w-3 shrink-0 text-[var(--sys-accent-text,var(--sys-accent))]" />
+              <span className="max-w-[140px] truncate text-[11px] font-semibold text-[var(--text-1)]">
+                {fq.label}
+              </span>
+            </button>
+          ) : null
         )}
       </div>
 
-      {/* Top 4 Daily Quick-Log Pills */}
-      <div className="flex flex-wrap gap-1.5 min-w-0">
-        {quickChips.map((chip) => (
-          <motion.button
-            key={chip.id}
-            whileTap={{ scale: 0.94 }}
-            onClick={(e) => onFoodChip(chip.id, { x: e.clientX, y: e.clientY })}
-            className="min-w-0 max-w-full truncate px-3 py-1.5 rounded-full bg-[var(--surface-0)]/80 hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
-          >
-            {chip.label}
-          </motion.button>
-        ))}
-      </div>
+      {/* Two-Stage Seal (520ms) OR Sealed + 1.2s Hold-to-Unlock */}
+      {day.dinnerSkipped ? (
+        <div className="space-y-2 rounded-xl border border-[var(--border-accent)] bg-[var(--surface-2)] p-2.5">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-1)]">
+            <span className="flex items-center gap-1.5 font-mono font-bold uppercase">
+              <Check className="h-4 w-4 text-emerald-300" />
+              OMAD SEALED {sealedDisplayTime ? `AT ${sealedDisplayTime}` : ""}
+            </span>
+            <span className="pointer-events-none font-mono text-[10px] text-emerald-300">
+              +Armor Break Active
+            </span>
+          </div>
+          <HoldProgressButton
+            durationMs={1200}
+            tone="amber"
+            icon={<Unlock className="h-4 w-4 shrink-0" />}
+            label="Hold 1.2s to Unlock Window"
+            subLabel="3-choice intent"
+            onComplete={onRequestUnlockIntent}
+          />
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          <HoldProgressButton
+            durationMs={520}
+            tone="indigo"
+            icon={<Lock className="h-4 w-4 shrink-0" />}
+            label="Hold 0.5s to Seal Eating Window"
+            subLabel={
+              day.dinnerOutMode ? "Dinner Out Exempt" : "Locks OMAD Armor Break"
+            }
+            onComplete={handleSealAttempt}
+          />
+          {sealBlockedMsg && (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-400/45 bg-amber-500/14 px-2.5 py-2 text-[11px] text-amber-100">
+              <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+              <span>{sealBlockedMsg}</span>
+            </div>
+          )}
+        </div>
+      )}
 
-      {/* Clean Single-Column Logged Meals */}
-      {today.foods.length > 0 && (
-        <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
-          {today.foods.map((entry) => {
-            const tags = FOOD_PRESETS.find((p) => p.id === entry.presetId)?.tags;
-            const v = evaluateFoodViability(entry.kcal, entry.proteinG, tags);
+      {/* Logged Food Rows (2-Line Rows with 44x44 Controls & gap-2) */}
+      {(day.foods ?? []).length > 0 && (
+        <div className="space-y-2 border-t border-white/10 pt-2.5">
+          {(day.foods ?? []).map((entry) => {
+            const mult = entry.multiplier ?? 1;
+            const nextM = NEXT_MULT[mult] ?? 1;
             return (
               <div
                 key={entry.id}
-                className="flex items-center justify-between gap-2 text-xs min-w-0"
+                className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.02] px-2.5 py-1.5"
               >
-                <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                  <span
-                    className={`px-1 py-0.2 rounded text-[9px] font-mono font-semibold shrink-0 ${tierBadgeStyle(
-                      v.tier
-                    )}`}
-                  >
-                    {v.tier}
-                  </span>
-                  <span className="text-[var(--text-primary)] truncate">{entry.label}</span>
-                  {entry.slot && (
-                    <span className="text-[10px] text-[var(--text-muted)] shrink-0">
-                      ·{" "}
-                      {entry.slot === "lunch"
-                        ? "OMAD"
-                        : entry.slot === "seal"
-                          ? "Seal"
-                          : entry.slot === "dinner"
-                            ? "Dinner"
-                            : "Extra"}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="pointer-events-none shrink-0 rounded bg-white/10 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[var(--text-3)]">
+                      {entry.slot}
                     </span>
-                  )}
+                    <span className="truncate text-[12px] font-semibold text-[var(--text-1)]">
+                      {entry.label}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 font-mono text-[10px] text-[var(--text-3)]">
+                    {entry.kcal} kcal · {entry.proteinG}g P ·{" "}
+                    {Math.round(entry.fatG ?? 0)}g F ·{" "}
+                    {Math.round(entry.carbsG ?? 0)}g C
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="font-mono tabular-nums text-[var(--text-secondary)]">
-                    {entry.proteinG}g P · {entry.kcal} kcal
-                  </span>
+
+                <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
-                    onClick={() =>
-                      handleCycleMealMultiplier(entry.id, entry.multiplier || 1)
-                    }
-                    className="min-h-[32px] px-2 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] font-mono text-[11px] font-semibold"
-                    style={{ color: "var(--sys-accent)" }}
-                    title="Tap to cycle portion multiplier (0.5x -> 1x -> 1.5x -> 2x)"
+                    onClick={() => {
+                      haptic("tap");
+                      onUpdateFoodMultiplier(fuelDateKey, entry.id, nextM);
+                    }}
+                    className="min-h-[44px] min-w-[44px] rounded-lg border border-white/12 bg-white/[0.04] px-2 font-mono text-[11px] font-bold text-[var(--text-2)] hover:border-white/25"
+                    aria-label={`Change multiplier for ${entry.label}`}
                   >
-                    {entry.multiplier || 1}x
+                    {mult}x
                   </button>
                   <button
                     type="button"
-                    onClick={() => store.removeFoodEntry(todayKey, entry.id)}
-                    className="w-8 h-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[#ef4444] hover:bg-[var(--surface-2)] transition-colors"
+                    onClick={() => {
+                      haptic("tap");
+                      onRemoveFood(fuelDateKey, entry.id);
+                    }}
+                    className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/12 bg-white/[0.04] text-[var(--text-3)] hover:border-rose-400/45 hover:text-rose-200"
                     aria-label={`Remove ${entry.label}`}
                   >
-                    <X size={14} />
+                    <X className="h-4 w-4" />
                   </button>
                 </div>
               </div>

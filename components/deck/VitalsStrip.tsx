@@ -1,277 +1,462 @@
 "use client";
 
-import { useState } from "react";
-import { motion } from "framer-motion";
-import { Droplets, Moon, Pill, Zap } from "lucide-react";
-import { SheetModal } from "@/components/deck/DeckModals";
-import { useSystemFxStore } from "@/components/ui/system-fx";
-import { useToastStore } from "@/components/ui/system-toast";
-import { useMonarchStore, type DayRecord } from "@/lib/monarch-store";
-import { playSystemPing } from "@/lib/sounds";
+import { useState, useEffect } from "react";
+import {
+  Footprints,
+  Beef,
+  Flame,
+  BookOpen,
+  Droplets,
+  Sparkles,
+  Pill,
+  Moon,
+  AlertTriangle,
+  RotateCcw,
+} from "lucide-react";
+import { getDailyTotals, questFloorProteinG } from "@/lib/store/selectors";
+import { dispatchCue, haptic } from "@/lib/sounds";
 
-/** Top 3 Vitals cards (Steps/Movement, Protein, Calories) and 4-item daily Rituals strip. */
-export function VitalsStrip({
-  todayKey,
-  today,
-  totals,
-  rawSteps,
-  sportStepEquiv,
-  effectiveSteps,
-  stepTarget,
-  onOpenSteps,
-  onOpenFuel,
-  onToggleRitual,
-}: {
-  todayKey: string;
-  today: DayRecord;
-  totals: {
-    kcal: number;
-    proteinG: number;
-    targetKcal: number;
-    targetProteinG: number;
-  };
+export type DailyTotals = ReturnType<typeof getDailyTotals>;
+
+export interface VitalsStripProps {
+  effectiveSteps: number;
   rawSteps: number;
   sportStepEquiv: number;
-  effectiveSteps: number;
   stepTarget: number;
+  hcStepsLive?: boolean;
+  swimBeforeLiftViolation?: boolean;
+  totals: DailyTotals;
+  todayPages: number;
+  readingMin: number;
+  readingDmg: number;
+  waterLiters: number;
+  waterDone: boolean;
+  electrolytesDone: boolean;
+  creatineDone: boolean;
+  sleepHours: number | null;
+  sleepDebtHours7d: number;
+  hasHighSodiumLink?: boolean;
+  currentHour: number;
   onOpenSteps: () => void;
   onOpenFuel: () => void;
-  onToggleRitual: (
-    kind: "water" | "electrolytes" | "creatine",
-    label: string,
-    coords?: { x?: number; y?: number }
-  ) => void;
-}) {
-  const store = useMonarchStore();
-  const addToast = useToastStore((s) => s.add);
-  const spawnFloat = useSystemFxStore((s) => s.spawnFloat);
-  const [sleepSheetOpen, setSleepSheetOpen] = useState(false);
+  onOpenReading: () => void;
+  onOpenReadiness: () => void;
+  onStepWater: (delta?: number) => void;
+  onToggleRitual: (kind: "water" | "electrolytes" | "creatine") => void;
+}
 
-  const waterLiters = today.waterLiters ?? (today.waterDone ? 4 : 0);
-  const stepPct = Math.min(100, Math.round((effectiveSteps / Math.max(stepTarget, 1)) * 100));
-  const proteinPct = Math.min(100, Math.round((totals.proteinG / totals.targetProteinG) * 100));
-  const kcalPct = Math.min(100, Math.round((totals.kcal / totals.targetKcal) * 100));
-  const overKcal = totals.kcal > totals.targetKcal + 150;
+export function VitalsStrip({
+  effectiveSteps,
+  sportStepEquiv,
+  stepTarget,
+  hcStepsLive = false,
+  swimBeforeLiftViolation = false,
+  totals,
+  todayPages,
+  readingMin,
+  readingDmg,
+  waterLiters,
+  waterDone,
+  electrolytesDone,
+  creatineDone,
+  sleepHours,
+  sleepDebtHours7d,
+  hasHighSodiumLink = false,
+  currentHour,
+  onOpenSteps,
+  onOpenFuel,
+  onOpenReading,
+  onOpenReadiness,
+  onStepWater,
+  onToggleRitual,
+}: VitalsStripProps) {
+  const [recentWaterStep, setRecentWaterStep] = useState(false);
 
-  function handleStepWater(coords?: { x?: number; y?: number }) {
-    const res = store.stepWaterLiters(1);
-    playSystemPing();
-    if (res.waterDone && res.xpAwarded > 0) {
-      spawnFloat({
-        text: `+${res.xpAwarded} XP`,
-        tone: "green",
-        x: coords?.x,
-        y: coords?.y,
-      });
-      addToast({
-        title: `4L WATER LOCKED (+${res.xpAwarded} XP)`,
-        variant: "success",
-        duration: 1600,
-      });
+  useEffect(() => {
+    if (!recentWaterStep) return;
+    const t = setTimeout(() => setRecentWaterStep(false), 5000);
+    return () => clearTimeout(t);
+  }, [recentWaterStep]);
+
+  const isLateNight = currentHour >= 22 || currentHour < 4;
+  const stepRatio = Math.max(0, Math.min(1, effectiveSteps / Math.max(1, stepTarget)));
+  const stepsMet = effectiveSteps >= stepTarget;
+
+  const floorP = questFloorProteinG(totals.targetProteinG);
+  const proteinRatio = Math.max(
+    0,
+    Math.min(1, totals.proteinG / Math.max(1, totals.targetProteinG))
+  );
+  const proteinFloorTickPct = Math.max(
+    0,
+    Math.min(100, Math.round((floorP / Math.max(1, totals.targetProteinG)) * 100))
+  );
+  const proteinMet = totals.proteinG >= floorP;
+  const proteinBehindWarn =
+    !proteinMet &&
+    currentHour >= 13 &&
+    currentHour < 22 &&
+    totals.proteinG < Math.max(110, totals.targetProteinG - 55);
+
+  const kcalRatio = Math.max(
+    0,
+    Math.min(1, totals.kcal / Math.max(1, totals.targetKcal))
+  );
+  const isOverKcal = totals.kcal > totals.targetKcal + 150;
+  const isLowFat = totals.fatG < 50 && totals.kcal >= 800;
+  const isUnderCrashFloor =
+    totals.kcal > 0 && totals.kcal < totals.crashFloorKcal;
+  const fuelAmberWarning = !isOverKcal && (isLowFat || isUnderCrashFloor);
+
+  const readRatio = Math.max(
+    0,
+    Math.min(1, todayPages / Math.max(1, readingMin))
+  );
+  const readMet = todayPages >= readingMin;
+
+  const sleepWarn =
+    (sleepHours !== null && sleepHours < 6.0) || sleepDebtHours7d >= 3.5;
+
+  const handleWaterTap = () => {
+    haptic("tap");
+    dispatchCue("system_ping");
+    if (waterLiters >= 4 && !isLateNight) {
+      onStepWater(-1);
+      setRecentWaterStep(false);
+    } else {
+      onStepWater(1);
+      setRecentWaterStep(true);
     }
-  }
+  };
 
   return (
-    <>
-      {/* TODAY'S VITALS STRIP */}
-      <section className="grid grid-cols-3 gap-2">
+    <section data-testid="vitals-strip" className="space-y-2">
+      {/* 2x2 KPI Grid: 56px tile height x 2 + 8px gap = 120px total */}
+      <div className="grid grid-cols-2 gap-2">
+        {/* Tile 1: STEPS & SPORT */}
         <button
-          onClick={onOpenSteps}
-          className="rounded-2xl sys-panel p-3 sm:p-3.5 text-left hover:border-[var(--border-accent)] transition-colors min-w-0 overflow-hidden"
+          type="button"
+          onClick={() => {
+            haptic("tap");
+            onOpenSteps();
+          }}
+          className="sys-panel flex min-h-[56px] flex-col justify-between rounded-xl px-2.5 py-2 text-left transition active:scale-[0.99]"
         >
-          <div className="flex items-center justify-between gap-1 min-w-0">
-            <span className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--sys-accent)] truncate">
-              MARCH
+          <div className="flex w-full items-center justify-between gap-1.5">
+            <span className="flex items-center gap-1 font-mono text-[10px] font-bold tracking-wider uppercase text-[var(--text-3)]">
+              <Footprints className="h-3 w-3 text-[var(--sys-accent-text,var(--sys-accent))]" />
+              STEPS &amp; SPORT
             </span>
-            {today.hcStepsLive && (
-              <span
-                className="w-1.5 h-1.5 rounded-full bg-[#22c55e] shadow-[0_0_6px_rgba(34,197,94,0.75)] shrink-0"
-                title="Live Health Connect telemetry"
-              />
-            )}
+            <span
+              className={`pointer-events-none shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-bold ${
+                swimBeforeLiftViolation
+                  ? "bg-amber-500/20 text-amber-200"
+                  : hcStepsLive
+                    ? "bg-emerald-500/20 text-emerald-200"
+                    : "bg-white/10 text-[var(--text-3)]"
+              }`}
+            >
+              {swimBeforeLiftViolation
+                ? "Swim 0.5x"
+                : hcStepsLive
+                  ? "HC 7/7"
+                  : "Manual"}
+            </span>
           </div>
-          <div className="mt-1.5 flex items-baseline gap-1 min-w-0 overflow-hidden">
-            <span className="font-mono tabular-nums text-sm sm:text-base font-semibold text-[var(--text-primary)] shrink-0">
+
+          <div className="mt-1 flex w-full items-baseline justify-between gap-1">
+            <span className="font-mono text-[13px] font-extrabold tabular-nums text-[var(--text-1)]">
               {effectiveSteps.toLocaleString()}
             </span>
-            <span className="font-mono text-[10px] sm:text-[11px] text-[var(--text-muted)] truncate">
-              / {Math.round(stepTarget / 1000)}k
+            <span className="truncate font-mono text-[10px] text-[var(--text-3)]">
+              /{Math.round(stepTarget / 1000)}k
+              {sportStepEquiv > 0
+                ? ` (+${Math.round(sportStepEquiv / 100) / 10}k sp)`
+                : ""}
             </span>
           </div>
-          {sportStepEquiv > 0 && (
-            <p className="mt-0.5 font-mono text-[9px] text-[var(--sys-accent)] truncate opacity-90">
-              Raw {(rawSteps / 1000).toFixed(1)}k + {(sportStepEquiv / 1000).toFixed(1)}k sport
-            </p>
-          )}
-          <div className="mt-2.5 h-1 rounded-full bg-[var(--surface-0)] overflow-hidden">
+
+          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
             <div
-              className={`h-full transition-all duration-300 ${stepPct > 0 ? "mana-bar-fill " : ""}${
-                effectiveSteps >= 10000 ? "progress-green" : "progress-blue"
-              }`}
-              style={{ width: `${stepPct}%` }}
+              className="h-full w-full origin-left rounded-full transition-transform duration-300 will-change-transform"
+              style={{
+                transform: `scaleX(${stepRatio})`,
+                background: stepsMet
+                  ? "var(--success, #10b981)"
+                  : "var(--sys-accent-text, var(--sys-accent))",
+              }}
             />
           </div>
         </button>
 
+        {/* Tile 2: PROTEIN */}
         <button
-          onClick={onOpenFuel}
-          className="rounded-2xl sys-panel p-3 sm:p-3.5 text-left hover:border-[var(--border-accent)] transition-colors min-w-0 overflow-hidden"
+          type="button"
+          onClick={() => {
+            haptic("tap");
+            onOpenFuel();
+          }}
+          className="sys-panel flex min-h-[56px] flex-col justify-between rounded-xl px-2.5 py-2 text-left transition active:scale-[0.99]"
         >
-          <span className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--sys-accent)] block truncate">
-            PROTEIN
-          </span>
-          <div className="mt-1.5 flex items-baseline gap-1 min-w-0 overflow-hidden">
-            <span className="font-mono tabular-nums text-sm sm:text-base font-semibold text-[var(--text-primary)] shrink-0">
+          <div className="flex w-full items-center justify-between gap-1.5">
+            <span className="flex items-center gap-1 font-mono text-[10px] font-bold tracking-wider uppercase text-[var(--text-3)]">
+              <Beef className="h-3 w-3 text-[var(--sys-accent-text,var(--sys-accent))]" />
+              PROTEIN
+            </span>
+            <span
+              className={`pointer-events-none shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-bold ${
+                proteinMet
+                  ? "bg-emerald-500/20 text-emerald-200"
+                  : proteinBehindWarn
+                    ? "bg-amber-500/20 text-amber-200"
+                    : "bg-white/10 text-[var(--text-3)]"
+              }`}
+            >
+              {proteinMet
+                ? "Floor OK"
+                : proteinBehindWarn
+                  ? "Behind"
+                  : totals.proteinG === 0
+                    ? `Floor ${floorP}g`
+                    : `${Math.max(0, floorP - totals.proteinG)}g to ${floorP}g`}
+            </span>
+          </div>
+
+          <div className="mt-1 flex w-full items-baseline justify-between gap-1">
+            <span className="font-mono text-[13px] font-extrabold tabular-nums text-[var(--text-1)]">
               {totals.proteinG}g
             </span>
-            <span className="font-mono text-[10px] sm:text-[11px] text-[var(--text-muted)] truncate">
-              / {totals.targetProteinG}g
+            <span className="font-mono text-[10px] text-[var(--text-3)]">
+              /{totals.targetProteinG}g
             </span>
           </div>
-          <div className="mt-2.5 h-1 rounded-full bg-[var(--surface-0)] overflow-hidden">
+
+          <div className="relative mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
             <div
-              className={`h-full transition-all duration-300 ${proteinPct > 0 ? "mana-bar-fill " : ""}${
-                totals.proteinG >= totals.targetProteinG - 20 ? "progress-green" : "progress-blue"
-              }`}
-              style={{ width: `${proteinPct}%` }}
+              className="h-full w-full origin-left rounded-full transition-transform duration-300 will-change-transform"
+              style={{
+                transform: `scaleX(${proteinRatio})`,
+                background: proteinMet
+                  ? "var(--success, #10b981)"
+                  : proteinBehindWarn
+                    ? "var(--warning, #f59e0b)"
+                    : "var(--sys-accent-text, var(--sys-accent))",
+              }}
+            />
+            <div
+              className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-white/55"
+              style={{ left: `${proteinFloorTickPct}%` }}
             />
           </div>
+        </button>
+
+        {/* Tile 3: FUEL */}
+        <button
+          type="button"
+          onClick={() => {
+            haptic("tap");
+            onOpenFuel();
+          }}
+          className="sys-panel flex min-h-[56px] flex-col justify-between rounded-xl px-2.5 py-2 text-left transition active:scale-[0.99]"
+        >
+          <div className="flex w-full items-center justify-between gap-1.5">
+            <span className="flex items-center gap-1 font-mono text-[10px] font-bold tracking-wider uppercase text-[var(--text-3)]">
+              {fuelAmberWarning ? (
+                <AlertTriangle className="h-3 w-3 text-amber-300" />
+              ) : (
+                <Flame className="h-3 w-3 text-[var(--sys-accent-text,var(--sys-accent))]" />
+              )}
+              FUEL
+            </span>
+            <span
+              className={`pointer-events-none shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-bold ${
+                isOverKcal
+                  ? "bg-rose-500/20 text-rose-200"
+                  : fuelAmberWarning
+                    ? "bg-amber-500/20 text-amber-200"
+                    : "bg-white/10 text-[var(--text-3)]"
+              }`}
+            >
+              {isOverKcal
+                ? `+${totals.kcal - totals.targetKcal}`
+                : isLowFat
+                  ? "Fat <50g"
+                  : isUnderCrashFloor
+                    ? `<${totals.crashFloorKcal} Floor`
+                    : totals.fatG > 0
+                      ? `${Math.round(totals.fatG)}g F`
+                      : "Target"}
+            </span>
+          </div>
+
+          <div className="mt-1 flex w-full items-baseline justify-between gap-1">
+            <span className="font-mono text-[13px] font-extrabold tabular-nums text-[var(--text-1)]">
+              {totals.kcal.toLocaleString()}
+            </span>
+            <span className="font-mono text-[10px] text-[var(--text-3)]">
+              /{totals.targetKcal.toLocaleString()}
+            </span>
+          </div>
+
+          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full w-full origin-left rounded-full transition-transform duration-300 will-change-transform"
+              style={{
+                transform: `scaleX(${kcalRatio})`,
+                background: isOverKcal
+                  ? "var(--danger, #f43f5e)"
+                  : fuelAmberWarning
+                    ? "var(--warning, #f59e0b)"
+                    : "var(--sys-accent-text, var(--sys-accent))",
+              }}
+            />
+          </div>
+        </button>
+
+        {/* Tile 4: READ (1-Tap ReadingSheet) */}
+        <button
+          type="button"
+          onClick={() => {
+            haptic("tap");
+            onOpenReading();
+          }}
+          className="sys-panel flex min-h-[56px] flex-col justify-between rounded-xl px-2.5 py-2 text-left transition active:scale-[0.99]"
+        >
+          <div className="flex w-full items-center justify-between gap-1.5">
+            <span className="flex items-center gap-1 font-mono text-[10px] font-bold tracking-wider uppercase text-[var(--text-3)]">
+              <BookOpen className="h-3 w-3 text-[var(--sys-accent-text,var(--sys-accent))]" />
+              READ
+            </span>
+            <span
+              className={`pointer-events-none shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-bold ${
+                readMet
+                  ? "bg-emerald-500/20 text-emerald-200"
+                  : "bg-white/10 text-[var(--text-3)]"
+              }`}
+            >
+              {readMet ? `+${readingDmg} DMG · +15G` : "+5% Focus"}
+            </span>
+          </div>
+
+          <div className="mt-1 flex w-full items-baseline justify-between gap-1">
+            <span className="font-mono text-[13px] font-extrabold tabular-nums text-[var(--text-1)]">
+              {todayPages}p
+            </span>
+            <span className="font-mono text-[10px] text-[var(--text-3)]">
+              /{readingMin}p
+            </span>
+          </div>
+
+          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full w-full origin-left rounded-full transition-transform duration-300 will-change-transform"
+              style={{
+                transform: `scaleX(${readRatio})`,
+                background: readMet
+                  ? "var(--success, #10b981)"
+                  : "var(--sys-accent-text, var(--sys-accent))",
+              }}
+            />
+          </div>
+        </button>
+      </div>
+
+      {/* 44px Ritual Row: H2O / Salt-ORS / Creatine / Sleep */}
+      <div className="grid grid-cols-4 gap-2">
+        <button
+          type="button"
+          onClick={handleWaterTap}
+          className={`flex min-h-[44px] items-center justify-center gap-1 rounded-xl border px-1.5 font-mono text-[10px] font-bold transition ${
+            waterDone
+              ? "border-[var(--border-accent)] bg-[var(--surface-2)] text-[var(--sys-accent-text,var(--sys-accent))]"
+              : "border-white/12 bg-white/[0.03] text-[var(--text-2)] hover:border-white/25"
+          }`}
+        >
+          <Droplets className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">
+            H2O {waterLiters}/4L
+          </span>
         </button>
 
         <button
-          onClick={onOpenFuel}
-          className="rounded-2xl sys-panel p-3 sm:p-3.5 text-left hover:border-[var(--border-accent)] transition-colors min-w-0 overflow-hidden"
-        >
-          <span className="font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--sys-accent)] block truncate">
-            FUEL
-          </span>
-          <div className="mt-1.5 flex items-baseline gap-1 min-w-0 overflow-hidden">
-            <span className="font-mono tabular-nums text-sm sm:text-base font-semibold text-[var(--text-primary)] shrink-0">
-              {totals.kcal}
-            </span>
-            <span className="font-mono text-[10px] sm:text-[11px] text-[var(--text-muted)] truncate">
-              / {totals.targetKcal}
-            </span>
-          </div>
-          <div className="mt-2.5 h-1 rounded-full bg-[var(--surface-0)] overflow-hidden">
-            <div
-              className={`h-full transition-all duration-300 ${kcalPct > 0 ? "mana-bar-fill " : ""}${
-                overKcal ? "progress-red" : "progress-blue"
-              }`}
-              style={{ width: `${kcalPct}%` }}
-            />
-          </div>
-        </button>
-      </section>
-
-      {/* DAILY OMAD & HYDRATION RITUALS STRIP */}
-      <section className="grid grid-cols-4 gap-1.5">
-        <motion.button
-          whileTap={{ scale: 0.94 }}
-          onClick={(e) => handleStepWater({ x: e.clientX, y: e.clientY })}
-          className={`h-9 px-1 sm:px-2 rounded-xl border text-[10.5px] sm:text-[11px] font-medium inline-flex items-center justify-center gap-1 min-w-0 overflow-hidden transition-colors ${
-            waterLiters >= 4
-              ? "bg-[#22c55e]/15 border-[#22c55e]/40 text-[#4ade80]"
-              : waterLiters > 0
-                ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--sys-accent)]"
-                : "bg-[var(--surface-1)]/90 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          }`}
-        >
-          <Droplets size={12} className="shrink-0" />
-          <span className="font-mono truncate">{waterLiters}/4L</span>
-        </motion.button>
-
-        <motion.button
-          whileTap={{ scale: 0.94 }}
-          onClick={(e) =>
-            onToggleRitual("electrolytes", "Electrolytes", { x: e.clientX, y: e.clientY })
-          }
-          className={`h-9 px-1 sm:px-2 rounded-xl border text-[10.5px] sm:text-[11px] font-medium inline-flex items-center justify-center gap-1 min-w-0 overflow-hidden transition-colors ${
-            today.electrolytesDone
-              ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--sys-accent)]"
-              : "bg-[var(--surface-1)]/90 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          }`}
-        >
-          <Zap size={12} className="shrink-0" />
-          <span className="truncate">Salt/ORS</span>
-        </motion.button>
-
-        <motion.button
-          whileTap={{ scale: 0.94 }}
-          onClick={(e) =>
-            onToggleRitual("creatine", "Creatine 5g", { x: e.clientX, y: e.clientY })
-          }
-          className={`h-9 px-1 sm:px-2 rounded-xl border text-[10.5px] sm:text-[11px] font-medium inline-flex items-center justify-center gap-1 min-w-0 overflow-hidden transition-colors ${
-            today.creatineDone
-              ? "bg-[#8b5cf6]/18 border-[#8b5cf6]/45 text-[#c4b5fd]"
-              : "bg-[var(--surface-1)]/90 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          }`}
-        >
-          <Pill size={12} className="shrink-0" />
-          <span className="truncate">Creatine</span>
-        </motion.button>
-
-        <motion.button
-          whileTap={{ scale: 0.94 }}
           type="button"
-          onClick={() => setSleepSheetOpen(true)}
-          className={`h-9 px-1 sm:px-2 rounded-xl border text-[10.5px] sm:text-[11px] font-mono inline-flex items-center justify-center gap-1 min-w-0 overflow-hidden transition-colors ${
-            today.sleepHours && today.sleepHours < 5.5
-              ? "bg-[#f59e0b]/15 border-[#f59e0b]/40 text-[#fbbf24]"
-              : today.sleepHours
-                ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--text-primary)]"
-                : "bg-[var(--surface-1)]/90 border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          onClick={() => {
+            haptic("tap");
+            onToggleRitual("electrolytes");
+          }}
+          className={`flex min-h-[44px] items-center justify-center gap-1 rounded-xl border px-1.5 font-mono text-[10px] font-bold transition ${
+            electrolytesDone
+              ? "border-emerald-400/45 bg-emerald-500/18 text-emerald-100"
+              : hasHighSodiumLink
+                ? "border-amber-400/40 bg-amber-500/12 text-amber-200"
+                : "border-white/12 bg-white/[0.03] text-[var(--text-2)] hover:border-white/25"
           }`}
-          title="Tap to log or override sleep hours"
         >
-          <Moon size={12} className="shrink-0" />
-          <span className="truncate">{today.sleepHours ? `${today.sleepHours}h` : "Sleep"}</span>
-        </motion.button>
-      </section>
+          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">Salt/ORS</span>
+        </button>
 
-      {/* BOTTOM SHEET: MANUAL SLEEP OVERRIDE */}
-      <SheetModal
-        open={sleepSheetOpen}
-        onClose={() => setSleepSheetOpen(false)}
-        title="Manual sleep log"
-      >
-        <p className="text-xs text-[var(--text-secondary)]">
-          Log last night&apos;s sleep hours manually (under 5.5h triggers Beru Low Mana recovery guard).
-        </p>
-        <div className="grid grid-cols-3 gap-2 font-mono text-xs">
-          {(
-            [
-              { label: "<5h (4.5)", value: 4.5 },
-              { label: "5.5h", value: 5.5 },
-              { label: "6.5h", value: 6.5 },
-              { label: "7.5h", value: 7.5 },
-              { label: "8h+ (8.0)", value: 8.0 },
-              { label: "Clear", value: null },
-            ] as Array<{ label: string; value: number | null }>
-          ).map((opt) => {
-            const active =
-              opt.value === null ? !today.sleepHours : today.sleepHours === opt.value;
-            return (
-              <button
-                key={opt.label}
-                type="button"
-                onClick={() => {
-                  store.setManualSleepHours(opt.value, todayKey);
-                  playSystemPing();
-                  setSleepSheetOpen(false);
-                }}
-                className={`py-2.5 px-2 rounded-xl border font-medium transition-colors ${
-                  active
-                    ? "bg-[var(--surface-2)] border-[var(--border-accent)] text-[var(--sys-accent)]"
-                    : "bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--surface-3)]"
-                }`}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
+        <button
+          type="button"
+          onClick={() => {
+            haptic("tap");
+            onToggleRitual("creatine");
+          }}
+          className={`flex min-h-[44px] items-center justify-center gap-1 rounded-xl border px-1.5 font-mono text-[10px] font-bold transition ${
+            creatineDone
+              ? "border-emerald-400/45 bg-emerald-500/18 text-emerald-100"
+              : "border-white/12 bg-white/[0.03] text-[var(--text-2)] hover:border-white/25"
+          }`}
+        >
+          <Pill className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">Creatine</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            haptic("tap");
+            onOpenReadiness();
+          }}
+          className={`flex min-h-[44px] items-center justify-center gap-1 rounded-xl border px-1.5 font-mono text-[10px] font-bold transition ${
+            sleepWarn
+              ? "border-amber-400/45 bg-amber-500/18 text-amber-100"
+              : sleepHours !== null
+                ? "border-[var(--border-accent)] bg-[var(--surface-2)] text-[var(--text-1)]"
+                : "border-white/12 bg-white/[0.03] text-[var(--text-2)] hover:border-white/25"
+          }`}
+        >
+          {sleepWarn ? (
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+          ) : (
+            <Moon className="h-3.5 w-3.5 shrink-0" />
+          )}
+          <span className="truncate">
+            {sleepHours !== null ? `${sleepHours.toFixed(1)}h` : "Sleep"}
+          </span>
+        </button>
+      </div>
+
+      {/* Transient 44px inline Undo Pill after Water Step */}
+      {recentWaterStep && waterLiters > 0 && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-accent)] bg-[var(--surface-2)] px-3 py-1">
+          <span className="font-mono text-[11px] text-[var(--sys-accent-text,var(--sys-accent))]">
+            Logged H2O ({waterLiters}/4L)
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              haptic("tap");
+              onStepWater(-1);
+              setRecentWaterStep(false);
+            }}
+            className="inline-flex min-h-[44px] min-w-[64px] items-center justify-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 font-mono text-[11px] font-bold text-amber-200"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Undo
+          </button>
         </div>
-      </SheetModal>
-    </>
+      )}
+    </section>
   );
 }

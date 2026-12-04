@@ -1,225 +1,306 @@
 "use client";
 
 import { useState } from "react";
-import { motion } from "framer-motion";
-import { BookOpen, ChevronDown, ChevronUp, Plus } from "lucide-react";
-import { useSystemFxStore } from "@/components/ui/system-fx";
-import { useToastStore } from "@/components/ui/system-toast";
-import { useMonarchStore, type BookItem, type DayRecord } from "@/lib/monarch-store";
-import { haptic, playQuestComplete, playShadowArise } from "@/lib/sounds";
+import {
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Plus,
+  RotateCcw,
+  KeyRound,
+  Sparkles,
+  Check,
+} from "lucide-react";
+import type {
+  BookItem,
+  ReadingLogEntry,
+  RedGateKeyState,
+} from "@/lib/store/types";
+import { haptic, playOmadSeal, playSystemPing } from "@/lib/sounds";
+import { emitVfx } from "@/lib/vfx-bus";
 
-/** Reading card with active book progress, quick +5/+10 page logging, and latest log. */
-export function ReadingCard({
-  today,
-  activeBook,
-  todayPages,
-  readingMin,
-  readingDone,
-  readingStreak,
-  onOpenReadingSheet,
-}: {
-  today: DayRecord;
+export interface ReadingCardProps {
+  todayKey: string;
   activeBook: BookItem | null;
   todayPages: number;
   readingMin: number;
-  readingDone: boolean;
+  todayLogs: ReadingLogEntry[];
   readingStreak: number;
-  onOpenReadingSheet: (mode: "update" | "add") => void;
-}) {
-  const store = useMonarchStore();
-  const addToast = useToastStore((s) => s.add);
-  const spawnFloat = useSystemFxStore((s) => s.spawnFloat);
-  const [expandedWhenDone, setExpandedWhenDone] = useState(false);
+  redGateChallenge?: RedGateKeyState | null;
+  currentHour: number;
+  onLogPagesDelta: (bookId: string, delta: number) => {
+    floorJustCleared?: boolean;
+    finishedBook?: boolean;
+  };
+  onRemoveReadingEntry: (dateKey: string, entryId: string) => void;
+  onOpenReadingSheet: (mode: "log" | "books" | "add") => void;
+}
 
-  const isCollapsed = readingDone && !expandedWhenDone;
+export function ReadingCard({
+  todayKey,
+  activeBook,
+  todayPages,
+  readingMin,
+  todayLogs,
+  readingStreak,
+  redGateChallenge,
+  currentHour,
+  onLogPagesDelta,
+  onRemoveReadingEntry,
+  onOpenReadingSheet,
+}: ReadingCardProps) {
+  const [expanded, setExpanded] = useState(false);
 
-  function handleQuickPages(delta: number, coords?: { x?: number; y?: number }) {
-    if (!activeBook) return;
-    const targetPage = activeBook.currentPage + delta;
-    const res = store.logBookPagesDelta(activeBook.id, delta);
+  const floorCleared = todayPages >= readingMin;
+  const isFinished = activeBook?.status === "finished";
+  const isLateNight = currentHour >= 22 || currentHour < 4;
+
+  const bookPct =
+    activeBook && activeBook.totalPages && activeBook.totalPages > 0
+      ? Math.max(
+          0,
+          Math.min(1, activeBook.currentPage / activeBook.totalPages)
+        )
+      : Math.max(0, Math.min(1, todayPages / Math.max(1, readingMin)));
+
+  const arcaneDmg = floorCleared
+    ? Math.min(1000, 500 + Math.max(0, todayPages - readingMin) * 25)
+    : 500;
+
+  const latestLog =
+    todayLogs.length > 0 ? todayLogs[todayLogs.length - 1] : null;
+
+  const handleDelta = (delta: number) => {
+    if (!activeBook || isFinished) return;
+    haptic("tap");
+    const res = onLogPagesDelta(activeBook.id, delta);
     if (res.floorJustCleared) {
-      playShadowArise();
-      spawnFloat({
-        text: `+${delta}p · +${res.xpAwarded} XP`,
-        tone: "violet",
-        x: coords?.x,
-        y: coords?.y,
-      });
-      addToast({
-        title: `DAILY READING FLOOR CLEARED (+${res.xpAwarded} XP)`,
-        message: `${activeBook.title} · now p. ${targetPage} (${res.todayPages}/${readingMin}p today)`,
-        variant: "quest",
-        duration: 2400,
-      });
-    } else if (res.finishedBook) {
-      playShadowArise();
-      spawnFloat({ text: "TOME CLEARED!", tone: "gold", x: coords?.x, y: coords?.y });
-      addToast({
-        title: `FINISHED: ${activeBook.title.toUpperCase()}`,
-        message: `Reached p. ${targetPage}`,
-        variant: "success",
-      });
-    } else {
-      playQuestComplete();
-      spawnFloat({ text: `+${delta}p`, tone: "blue", x: coords?.x, y: coords?.y });
-      addToast({
-        title: `+${delta} PAGES LOGGED`,
-        message: `${activeBook.title} · now p. ${targetPage} (${res.todayPages}/${readingMin}p today)`,
-        variant: "success",
-        duration: 2000,
-      });
+      if (isLateNight) {
+        playOmadSeal();
+      } else {
+        playSystemPing();
+      }
+      emitVfx({ kind: "set_lock_spark", tone: "violet", intensity: 0.6 });
     }
-  }
+  };
 
-  if (isCollapsed) {
-    return (
-      <section className="rounded-2xl sys-panel px-4 py-3 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <BookOpen size={14} className="text-[#4ade80] shrink-0" />
-          <span className="text-xs font-medium text-[var(--text-primary)] truncate">
-            Reading · {todayPages}/{readingMin} pages ✓
-          </span>
-          {activeBook && (
-            <span className="text-[11px] text-[var(--text-muted)] truncate hidden sm:inline">
-              · {activeBook.title}
-            </span>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={() => setExpandedWhenDone(true)}
-          className="shrink-0 h-7 px-2.5 rounded-lg bg-[var(--surface-0)]/80 hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors"
-          aria-label="Expand reading card"
-        >
-          <span>Expand</span>
-          <ChevronDown size={13} />
-        </button>
-      </section>
-    );
-  }
+  const handleUndoLatest = () => {
+    if (!latestLog) return;
+    haptic("tap");
+    onRemoveReadingEntry(todayKey, latestLog.id);
+  };
+
+  const redGateActive = Boolean(
+    redGateChallenge &&
+      !redGateChallenge.expired &&
+      !redGateChallenge.cleared
+  );
 
   return (
-    <section className="rounded-2xl sys-panel p-4 space-y-3">
+    <section
+      data-testid="reading-card"
+      className="sys-panel rounded-2xl p-3 space-y-2.5"
+    >
+      {/* Collapsed & Top Header Row */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <BookOpen size={14} style={{ color: "var(--sys-accent)" }} />
-          <h2 className="sys-eyebrow">READING · INT</h2>
-          {readingStreak > 0 && (
-            <span className="font-mono text-[11px] text-[var(--text-muted)]">
-              · {readingStreak}d
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-1.5">
-          <span
-            className={`px-2.5 py-1 rounded-full text-[11px] font-mono font-medium border ${
-              readingDone
-                ? "bg-[#22c55e]/15 text-[#4ade80] border-[#22c55e]/35"
-                : "bg-[var(--surface-0)]/80 border-[var(--border-subtle)] text-[var(--text-secondary)]"
-            }`}
-          >
-            {todayPages} / {readingMin} pages
+        <button
+          type="button"
+          onClick={() => {
+            haptic("tap");
+            onOpenReadingSheet(activeBook ? "log" : "add");
+          }}
+          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 text-left"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-[var(--sys-accent-text,var(--sys-accent))]">
+            <BookOpen className="h-4 w-4" />
           </span>
-          <button
-            onClick={() => onOpenReadingSheet(activeBook ? "update" : "add")}
-            className="px-2.5 py-1 rounded-full bg-[var(--surface-0)]/80 hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
-          >
-            Books
-          </button>
-          {readingDone && (
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-[13px] font-bold text-[var(--text-1)]">
+                {activeBook ? activeBook.title : "Add Active Reading Tome"}
+              </span>
+              {floorCleared && (
+                <span className="pointer-events-none shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
+                  <Check className="mr-0.5 inline h-2.5 w-2.5" />
+                  +{arcaneDmg} DMG
+                </span>
+              )}
+            </div>
+            <div className="truncate font-mono text-[10px] text-[var(--text-3)]">
+              {activeBook
+                ? `p.${activeBook.currentPage}${
+                    activeBook.totalPages ? `/${activeBook.totalPages}` : ""
+                  } · Today ${todayPages}/${readingMin}p · +${arcaneDmg} DMG · +15 G · +5% Focus`
+                : `Min floor ${readingMin}p/day · Unlocks +500..+1,000 Arcane Surge & +15 G`}
+            </div>
+          </div>
+        </button>
+
+        {/* Collapsed Controls: 44px Undo + 44px Expand */}
+        <div className="flex shrink-0 items-center gap-2">
+          {!expanded && latestLog && (
             <button
               type="button"
-              onClick={() => setExpandedWhenDone(false)}
-              className="h-6 w-6 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
-              aria-label="Collapse reading card"
+              onClick={handleUndoLatest}
+              aria-label={`Undo +${latestLog.pagesDelta}p reading log`}
+              className="flex min-h-[44px] min-w-[56px] items-center justify-center gap-1 rounded-xl border border-amber-400/35 bg-amber-500/12 px-2.5 font-mono text-[10px] font-bold text-amber-200 transition hover:border-amber-400/60"
             >
-              <ChevronUp size={13} />
+              <RotateCcw className="h-3 w-3" />
+              <span>Undo</span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              haptic("tap");
+              setExpanded((v) => !v);
+            }}
+            aria-label={expanded ? "Collapse reading card" : "Expand reading card"}
+            className="flex min-h-[44px] min-w-[68px] items-center justify-center gap-1 rounded-xl border border-white/12 bg-white/[0.04] px-2.5 font-mono text-[10px] font-bold uppercase text-[var(--text-2)] hover:border-white/25"
+          >
+            <span>{expanded ? "Hide" : "Expand"}</span>
+            {expanded ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </button>
         </div>
       </div>
 
-      {activeBook ? (
-        <>
-          <div className="space-y-1.5">
-            <div className="flex items-baseline justify-between gap-2">
-              <p className="text-sm font-medium text-[var(--text-primary)] truncate">
-                {activeBook.title}
-              </p>
-              <span className="font-mono tabular-nums text-xs text-[var(--text-secondary)] shrink-0">
-                p. {activeBook.currentPage}
-                {activeBook.totalPages ? ` / ${activeBook.totalPages}` : ""}
-              </span>
-            </div>
-            {activeBook.totalPages && activeBook.totalPages > 0 && (
-              <div className="h-1 rounded-full bg-[var(--surface-0)] overflow-hidden">
+      {/* Red Gate Key / Reading Streak Badges */}
+      {(readingStreak > 0 || redGateActive) && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {readingStreak > 0 && (
+            <span className="pointer-events-none inline-flex items-center gap-1 rounded-md border border-[var(--border-accent)] bg-[var(--surface-2)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--sys-accent-text,var(--sys-accent))]">
+              <Sparkles className="h-3 w-3" />
+              Reading Streak: {readingStreak}d
+            </span>
+          )}
+          {redGateActive && redGateChallenge && (
+            <span className="pointer-events-none inline-flex items-center gap-1 rounded-md border border-rose-400/35 bg-rose-500/12 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-200">
+              <KeyRound className="h-3 w-3" />
+              Red Gate Key: {redGateChallenge.completedWorkouts}/
+              {redGateChallenge.setsRequired}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Expanded Reading Controls */}
+      {expanded && (
+        <div className="space-y-2.5 border-t border-white/10 pt-2.5">
+          {activeBook ? (
+            <>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
                 <div
-                  className="h-full progress-blue mana-bar-fill transition-all duration-300"
+                  className="h-full w-full origin-left rounded-full transition-transform duration-300 will-change-transform"
                   style={{
-                    width: `${Math.min(
-                      100,
-                      Math.round((activeBook.currentPage / activeBook.totalPages) * 100)
-                    )}%`,
+                    transform: `scaleX(${bookPct})`,
+                    background: isFinished
+                      ? "var(--success, #10b981)"
+                      : "var(--sys-accent-text, var(--sys-accent))",
                   }}
                 />
               </div>
-            )}
-          </div>
 
-          <div className="grid grid-cols-3 gap-2">
-            <motion.button
-              whileTap={{ scale: 0.95 }}
-              onClick={(e) => handleQuickPages(5, { x: e.clientX, y: e.clientY })}
-              className="h-10 rounded-xl bg-[var(--surface-2)]/90 hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] transition-colors"
-            >
-              +5 pages
-            </motion.button>
-            <motion.button
-              whileTap={{ scale: 0.95 }}
-              onClick={(e) => handleQuickPages(10, { x: e.clientX, y: e.clientY })}
-              className="h-10 rounded-xl bg-[var(--surface-2)]/90 hover:bg-[var(--surface-3)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] transition-colors"
-            >
-              +10 pages
-            </motion.button>
-            <motion.button
-              whileTap={{ scale: 0.95 }}
+              {isFinished ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/12 p-2.5">
+                  <span className="font-mono text-[11px] font-bold text-emerald-200">
+                    Tome Completed (+4 INT)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptic("tap");
+                      onOpenReadingSheet("books");
+                    }}
+                    className="min-h-[44px] rounded-xl border border-emerald-400/45 bg-emerald-500/20 px-3 font-mono text-[11px] font-bold uppercase text-emerald-100"
+                  >
+                    Switch / Add Tome
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleDelta(5)}
+                    className="min-h-[44px] rounded-xl border border-white/12 bg-white/[0.04] font-mono text-[12px] font-bold text-[var(--text-1)] hover:border-white/25"
+                  >
+                    +5p
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelta(10)}
+                    className="min-h-[44px] rounded-xl border border-white/12 bg-white/[0.04] font-mono text-[12px] font-bold text-[var(--text-1)] hover:border-white/25"
+                  >
+                    +10p
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptic("tap");
+                      onOpenReadingSheet("log");
+                    }}
+                    className="min-h-[44px] rounded-xl border border-[var(--border-accent)] bg-[var(--surface-2)] font-mono text-[11px] font-bold uppercase text-[var(--sys-accent-text,var(--sys-accent))]"
+                  >
+                    Update
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic("tap");
+                    onOpenReadingSheet("books");
+                  }}
+                  className="min-h-[44px] flex-1 rounded-xl border border-white/12 bg-white/[0.03] px-3 font-mono text-[11px] font-bold uppercase text-[var(--text-2)]"
+                >
+                  Books
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic("tap");
+                    onOpenReadingSheet("add");
+                  }}
+                  className="flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-xl border border-white/12 bg-white/[0.03] px-3 font-mono text-[11px] font-bold uppercase text-[var(--text-2)]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Book
+                </button>
+                {latestLog && (
+                  <button
+                    type="button"
+                    onClick={handleUndoLatest}
+                    className="flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-amber-400/35 bg-amber-500/12 px-3 font-mono text-[11px] font-bold text-amber-200"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Undo (+{latestLog.pagesDelta}p)
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <button
+              type="button"
               onClick={() => {
-                haptic("tick");
-                onOpenReadingSheet("update");
+                haptic("tap");
+                onOpenReadingSheet("add");
               }}
-              className="h-10 rounded-xl bg-[var(--surface-0)]/85 hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium transition-colors"
-              style={{ color: "var(--sys-accent)" }}
+              className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 font-mono text-[11px] font-bold uppercase"
+              style={{
+                background:
+                  "var(--sys-cta-bg, linear-gradient(90deg, rgba(var(--sys-accent-2-rgb), 0.9), rgba(var(--sys-rgb), 0.85)))",
+                color: "var(--sys-cta-fg, #ffffff)",
+              }}
             >
-              Update page
-            </motion.button>
-          </div>
-
-          {(today.readingLogs ?? []).length > 0 && (
-            <p className="text-[11px] text-[var(--text-muted)] truncate">
-              Latest:{" "}
-              {(() => {
-                const last = (today.readingLogs ?? [])[
-                  (today.readingLogs ?? []).length - 1
-                ];
-                const sign =
-                  last.pagesDelta > 0 ? `+${last.pagesDelta}` : `${last.pagesDelta}`;
-                return `p. ${last.fromPage} -> ${last.toPage} (${sign}p)`;
-              })()}
-            </p>
+              <Plus className="h-4 w-4" />
+              Add Your First Tome
+            </button>
           )}
-        </>
-      ) : (
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-xs text-[var(--text-muted)]">
-            Track your current book &amp; page (min {readingMin} pages/day).
-          </p>
-          <button
-            onClick={() => onOpenReadingSheet("add")}
-            className="shrink-0 h-9 px-3 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors"
-          >
-            <Plus size={13} />
-            <span>Add current book</span>
-          </button>
         </div>
       )}
     </section>

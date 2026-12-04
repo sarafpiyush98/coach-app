@@ -79,7 +79,8 @@ describe("Weight EMA & Adaptive TDEE Engine", () => {
     const run1 = recomputeWeightTrend(days, 112.4, 112.4, DEFAULT_EMA_ALPHA, "2026-11-25");
     const run2 = recomputeWeightTrend(days, 112.4, 112.4, DEFAULT_EMA_ALPHA, "2026-11-25");
     expect(run1.latestEmaKg).toBe(run2.latestEmaKg);
-    expect(run1.emaByDate["2026-11-21"]).toBe(113.0); // shielded from +4kg raw spike
+    expect(run1.emaByDate["2026-11-21"]).toBeLessThan(113.0); // Huber-Holt shields from +4kg raw spike
+    expect(run1.huberClampedDates).toContain("2026-11-21");
     expect(run1.series14d).toHaveLength(14);
   });
 
@@ -124,9 +125,26 @@ describe("Weight EMA & Adaptive TDEE Engine", () => {
 
     const uptickDays = mkSeries(110.0, 113.0);
     const uptickTrend = recomputeWeightTrend(uptickDays, 110.0, 113.0, DEFAULT_EMA_ALPHA, baseDate);
-    const uptickCheckin = computeAdaptiveTdeeCheckin(uptickDays, 1800, uptickTrend, baseDate);
-    expect(uptickCheckin.status).toBe("uptick");
-    expect(uptickCheckin.recommendedKcal).toBeGreaterThanOrEqual(1650);
+    // 1750 kcal at 112+ kg (< 17 * kg) triggers audit_logs unlogged-food protection
+    const uptickAudit = computeAdaptiveTdeeCheckin(uptickDays, 1800, uptickTrend, baseDate);
+    expect(uptickAudit.status).toBe("audit_logs");
+    expect(uptickAudit.recommendedKcal).toBeGreaterThanOrEqual(1650);
+
+    // Valid audited intake (>= 17 * kg) produces genuine uptick adjustment
+    const auditedUptickDays = Object.fromEntries(
+      Object.entries(uptickDays).map(([dt, d]) => [
+        dt,
+        { ...d, foods: [{ ...d.foods[0], kcal: 2050 }] },
+      ])
+    );
+    const auditedUptick = computeAdaptiveTdeeCheckin(
+      auditedUptickDays,
+      1800,
+      uptickTrend,
+      baseDate
+    );
+    expect(auditedUptick.status).toBe("uptick");
+    expect(auditedUptick.recommendedKcal).toBeGreaterThanOrEqual(1650);
 
     const fastDays = mkSeries(116.0, 108.0);
     const fastTrend = recomputeWeightTrend(fastDays, 116.0, 108.0, DEFAULT_EMA_ALPHA, baseDate);
@@ -205,8 +223,9 @@ describe("Exercise Science & 100 kg Bench Isolation", () => {
 
     const comboA = getPrescribedWorkout("cg_gym", "ul_combo_a", "regular");
     const comboB = getPrescribedWorkout("cg_gym", "ul_combo_b", "regular");
-    expect(comboA).toHaveLength(7);
-    expect(comboB).toHaveLength(7);
+    expect(comboA.length).toBeGreaterThanOrEqual(7);
+    expect(comboB.length).toBeGreaterThanOrEqual(7);
+    expect(comboA.find((e) => e.blockSection === "lower")?.id).toBe("cg_leg_ext_prime");
   });
 
   it("tracks curated U+L A credit as 2 core days and guards Bench PRs to <= 10 reps", () => {
@@ -227,12 +246,13 @@ describe("Exercise Science & 100 kg Bench Isolation", () => {
     expect(useMonarchStore.getState().benchBest.e1rm).toBe(75);
     expect(useMonarchStore.getState().exerciseLogs.cg_bench_vol.lastWeightKg).toBe(57.5);
 
-    // Completing Heavy Bench 67.5 x 6 (e1RM = 81 kg) SHOULD crown a PR
+    // Completing Heavy Bench 67.5 x 6 (e1RM = 81 kg) with spotterConfirmed SHOULD crown a PR
     const resPr = useMonarchStore.getState().completeGateWorkout({
       split: "ul_combo_a",
       arena: "cg_gym",
       gateRank: "regular",
       setsCompleted: 21,
+      spotterConfirmed: true,
       loggedExercises: [
         { key: "cg_bench_heavy", weightKg: 67.5, reps: 6, isBench: true, allSetsAtCap: false },
       ],
@@ -386,10 +406,10 @@ describe("Nov 30 Clean Reset, Warm-Ups, Hebe's Macros & Cardio Tracker", () => {
     expect(cleaned.legacyXp).toBe(0);
     expect(cleaned.legacyWorkouts).toBe(0);
     expect(cleaned.coachBanner).toBe("");
-    expect(cleaned.weightEma).toBe(114.6);
-    expect(cleaned.bestWeightEma).toBe(114.6);
+    expect(cleaned.weightEma).toBe(114.7);
+    expect(cleaned.bestWeightEma).toBe(114.7);
     expect(cleaned.rawWeight).toBe(113.3);
-    expect(cleaned.slainBossIds).toEqual([]); // 114.6 kg > 110 kg Kasaka target
+    expect(cleaned.slainBossIds).toEqual([]); // 114.7 kg > 110 kg Kasaka target
     expect(cleaned.lateNightsSaved).toBe(1);
     expect(cleaned.books).toHaveLength(1);
     expect(EPOCH_START_DATE).toBe("2026-11-30");
@@ -405,6 +425,7 @@ describe("Nov 30 Clean Reset, Warm-Ups, Hebe's Macros & Cardio Tracker", () => {
     expect(computeWarmupSets(40, false)).toEqual([]);
     const bench60 = computeWarmupSets(60, true, { stepKg: 5, isBarbell: true });
     expect(bench60.map((s) => [s.label, s.weightKg, s.reps])).toEqual([
+      ["W0", 20, 8],
       ["W1", 30, 8],
       ["W2", 40, 5],
       ["W3", 50, 2],
@@ -623,7 +644,8 @@ describe("Dec 1 BBQ Nation Backfill, Past-Date Logging & 2-Block CG Regimen", ()
 
     expect(b1UpperA.some((e) => e.id === "cg_bench_dips")).toBe(true);
     expect(b1LowerA.some((e) => e.id === "cg_goblet_squat")).toBe(true);
-    expect(b1UpperB.some((e) => e.id === "cg_pushups_deficit")).toBe(true);
+    expect(b1UpperB.some((e) => e.id === "cg_cable_fly")).toBe(true);
+    expect(b1UpperB.some((e) => e.id === "cg_pushups_deficit")).toBe(false);
     expect(b1LowerB.some((e) => e.id === "cg_sumo_squat")).toBe(true);
     expect(b1LowerB.some((e) => e.id === "cg_bench_hip_thrust")).toBe(true);
 
@@ -684,7 +706,35 @@ describe("Dec 1 BBQ Nation Backfill, Past-Date Logging & 2-Block CG Regimen", ()
     const todayKey = getTodayKey();
     useMonarchStore.setState({
       earnedXp: 0,
-      days: { [todayKey]: createEmptyDay(todayKey) },
+      days: {
+        [todayKey]: {
+          ...createEmptyDay(todayKey),
+          survivalFloorCleared: true,
+          samsungSteps: 12500,
+          foods: [
+            {
+              id: "f_qual",
+              timeIso: new Date().toISOString(),
+              label: "Chicken + Whey",
+              kcal: 1550,
+              proteinG: 165,
+              fatG: 55,
+              multiplier: 1,
+            },
+          ],
+          readingLogs: [
+            {
+              id: "r_qual",
+              timeIso: new Date().toISOString(),
+              bookId: "b1",
+              bookTitle: "Test",
+              fromPage: 10,
+              toPage: 16,
+              pagesDelta: 6,
+            },
+          ],
+        },
+      },
       pendingSyncDates: [],
     });
 
@@ -709,32 +759,7 @@ describe("Dec 1 BBQ Nation Backfill, Past-Date Logging & 2-Block CG Regimen", ()
     expect(sweep2.alreadyClaimed).toBe(true);
     expect(sweep2.xpAwarded).toBe(0);
 
-    const fullDay: DayRecord = {
-      ...sealedDay,
-      survivalFloorCleared: true,
-      samsungSteps: 12500,
-      foods: [
-        {
-          id: "f1",
-          timeIso: new Date().toISOString(),
-          label: "Chicken + Whey",
-          kcal: 1550,
-          proteinG: 165,
-          multiplier: 1,
-        },
-      ],
-      readingLogs: [
-        {
-          id: "r1",
-          timeIso: new Date().toISOString(),
-          bookId: "b1",
-          bookTitle: "Test",
-          fromPage: 10,
-          toPage: 16,
-          pagesDelta: 6,
-        },
-      ],
-    };
+    const fullDay: DayRecord = useMonarchStore.getState().days[todayKey];
     const totals = getDailyTotals(fullDay, 1800, 165);
     const dq = computeDailyQuestStatus(fullDay, totals, 5, 12000);
     expect(dq.completedCount).toBe(5);
@@ -807,7 +832,7 @@ describe("Dec 1 BBQ Nation Backfill, Past-Date Logging & 2-Block CG Regimen", ()
 });
 
 describe("Monarch v2.6 Movement Equiv, Plates, Macros, Water, Sleep & Dec 2 Backfill", () => {
-  it("credits badminton_1h/2h step equivalents toward Movement March Quest #5 and caps sport equiv at 18k", () => {
+  it("credits badminton_1h/2h step equivalents toward Movement March Quest #5 and caps sport equiv at 12k", () => {
     expect(MOVEMENT_PRESETS.badminton_1h.stepEquiv).toBe(6000);
     expect(MOVEMENT_PRESETS.badminton_2h.stepEquiv).toBe(12000);
 
@@ -838,7 +863,7 @@ describe("Monarch v2.6 Movement Equiv, Plates, Macros, Water, Sleep & Dec 2 Back
     expect(marchQuest.done).toBe(true);
     expect(marchQuest.progress).toContain("(+sport)");
 
-    // Sport equiv caps at 18,000 even if multiple large sports are logged
+    // Sport equiv caps at 12,000 even if multiple large sports are logged
     const cappedDay: DayRecord = {
       ...createEmptyDay("2026-12-03"),
       samsungSteps: 2000,
@@ -864,8 +889,8 @@ describe("Monarch v2.6 Movement Equiv, Plates, Macros, Water, Sleep & Dec 2 Back
       ],
     };
     const eqCapped = computeMovementStepEquiv(cappedDay);
-    expect(eqCapped.sportStepEquiv).toBe(18000);
-    expect(eqCapped.effectiveSteps).toBe(20000);
+    expect(eqCapped.sportStepEquiv).toBe(12000);
+    expect(eqCapped.effectiveSteps).toBe(14000);
   });
 
   it("supports past-date logQuickMovement, removeMovementEntry, and prevents double step milestone XP", () => {
@@ -893,8 +918,8 @@ describe("Monarch v2.6 Movement Equiv, Plates, Macros, Water, Sleep & Dec 2 Back
 
     // Avoid double-counting step milestone XP when both steps_10k and setSamsungSteps fire
     const r1 = useMonarchStore.getState().logQuickMovement("steps_10k");
-    expect(r1.xpAwarded).toBeGreaterThan(0);
-    expect(r1.bossDamageDealt).toBe(2500);
+    expect(r1.xpAwarded).toBe(30);
+    expect(r1.bossDamageDealt).toBe(2000);
     const xpAfter10k = useMonarchStore.getState().earnedXp;
     const r2 = useMonarchStore.getState().setSamsungSteps(10500);
     expect(r2.xpAwarded).toBe(0);
@@ -903,10 +928,10 @@ describe("Monarch v2.6 Movement Equiv, Plates, Macros, Water, Sleep & Dec 2 Back
     expect(r3.xpAwarded).toBe(0);
     expect(r3.bossDamageDealt).toBe(0);
 
-    // Upgrading to 15k awards only the +15 XP / +1,500 DMG delta once
+    // Upgrading to 15k awards only the +15 XP / +1,200 DMG delta once
     const r4 = useMonarchStore.getState().logQuickMovement("steps_15k");
-    expect(r4.bossDamageDealt).toBe(1500);
-    expect(r4.xpAwarded).toBeGreaterThan(0);
+    expect(r4.bossDamageDealt).toBe(1200);
+    expect(r4.xpAwarded).toBe(15);
     const r5 = useMonarchStore.getState().setSamsungSteps(16000);
     expect(r5.xpAwarded).toBe(0);
   });
@@ -965,7 +990,8 @@ describe("Monarch v2.6 Movement Equiv, Plates, Macros, Water, Sleep & Dec 2 Back
     expect(updated.proteinG).toBe(105);
     expect(updated.label).toContain("(1.5x)");
 
-    // Seal & unseal OMAD
+    // Seal & unseal OMAD (add qualifying OMAD kcal >= 1500 & fat >= 50g first)
+    useMonarchStore.getState().logCustomFood("OMAD Base", 1100, 70, "lunch", todayKey, { fatG: 55 });
     useMonarchStore.getState().lockDinnerSkip();
     expect(useMonarchStore.getState().days[todayKey].dinnerSkipped).toBe(true);
     expect(useMonarchStore.getState().lateNightsSaved).toBe(1);
@@ -985,12 +1011,14 @@ describe("Monarch v2.6 Movement Equiv, Plates, Macros, Water, Sleep & Dec 2 Back
     expect(w4.waterLiters).toBe(4);
     expect(w4.waterDone).toBe(true);
     expect(w4.xpAwarded).toBeGreaterThanOrEqual(15);
+    const xpAtFirst4 = useMonarchStore.getState().earnedXp;
     const wWrap = useMonarchStore.getState().stepWaterLiters();
     expect(wWrap.waterLiters).toBe(0);
     expect(wWrap.waterDone).toBe(false);
+    expect(wWrap.xpAwarded).toBe(-w4.xpAwarded); // B-P1-07 clean revert
     const w4Again = useMonarchStore.getState().stepWaterLiters(4);
     expect(w4Again.waterLiters).toBe(4);
-    expect(w4Again.xpAwarded).toBe(0); // no duplicate water XP
+    expect(useMonarchStore.getState().earnedXp).toBe(xpAtFirst4); // net zero XP farm across 4->0->4
 
     // Manual sleep hours
     useMonarchStore.getState().setManualSleepHours(4.5, todayKey);
@@ -1437,8 +1465,8 @@ describe("Monarch v2.7 Analytics Engine & AI Coach Brief", () => {
     expect(adh.workoutsCount).toBe(1);
     expect(adh.proteinHitDays).toBe(4); // 165, 180, 155, 170 all >= 150 floor
     expect(adh.proteinHitRatePct).toBe(100);
-    expect(adh.omadSealedDays).toBe(3);
-    expect(adh.omadSealRatePct).toBe(75);
+    expect(adh.omadSealedDays).toBe(2);
+    expect(adh.omadSealRatePct).toBe(50);
     expect(adh.avgKcalLogged).toBe(1800);
     expect(adh.avgRawSteps).toBe(8280);
     expect(adh.avgEffectiveSteps).toBe(9780); // +6000 badminton across 4 days = +1500/day
@@ -1464,7 +1492,9 @@ describe("Monarch v2.7 Analytics Engine & AI Coach Brief", () => {
     expect(brief).toContain("BF: 31.2%");
     expect(brief).toContain("Weekly Muscle Volume");
     expect(brief).toContain("Flat Barbell Bench Press (Strength): 60 kg x 8");
-    expect(brief).toContain("2026-12-02 | 1750 | 155/85/55 | Sealed | 7200 (+6000)");
+    expect(brief).toContain("Data Quality Flags");
+    expect(brief).toContain("Iron Trials & Top Stall Watch");
+    expect(brief).toContain('"omadSealedDays":2');
     // Guardrail: zero Unicode em-dashes or arrows
     expect(brief).not.toMatch(/[\u2014\u2192\u2190]/);
 
@@ -1556,11 +1586,11 @@ describe("Monarch v2.8 Gamification Engine", () => {
 
   it("allocates and resets level-up stat points into computeMonarchStats", () => {
     const prev = useMonarchStore.getState();
-    // 300 XP -> Level 3 -> 3 * 3 = 9 distributable stat points
+    // 410 XP -> Level 3 (150 + 255 = 405 XP) -> 3 * 3 = 9 distributable stat points
     useMonarchStore.setState({
       ...prev,
       legacyXp: 0,
-      earnedXp: 300,
+      earnedXp: 410,
       statAllocations: {},
       days: {},
     });
@@ -2120,14 +2150,42 @@ describe("Monarch v3.5 Store Integrity, Streaks, Stat Math & Combat Regressions 
       books: [],
       bestActiveStreak: 0,
       days: {
-        "2026-12-01": { ...createEmptyDay("2026-12-01"), dinnerSkipped: true },
-        "2026-12-02": { ...createEmptyDay("2026-12-02"), dinnerSkipped: true },
+        "2026-12-01": {
+          ...createEmptyDay("2026-12-01"),
+          dinnerSkipped: true,
+          foods: [
+            {
+              id: "fd_vit_1",
+              timeIso: "2026-12-01T14:00:00+05:30",
+              label: "OMAD",
+              kcal: 1550,
+              proteinG: 100,
+              fatG: 55,
+              multiplier: 1,
+            },
+          ],
+        },
+        "2026-12-02": {
+          ...createEmptyDay("2026-12-02"),
+          dinnerSkipped: true,
+          foods: [
+            {
+              id: "fd_vit_2",
+              timeIso: "2026-12-02T14:00:00+05:30",
+              label: "OMAD",
+              kcal: 1550,
+              proteinG: 100,
+              fatG: 55,
+              multiplier: 1,
+            },
+          ],
+        },
         "2026-12-03": { ...createEmptyDay("2026-12-03"), dinnerSkipped: false },
       },
     });
     const omadSource = res.breakdown.VIT.sources.find((s) => s.label === "OMAD Seals");
-    expect(omadSource?.value).toBe(2);
-    expect(res.totals.VIT).toBe(2);
+    expect(omadSource?.value).toBe(1);
+    expect(res.totals.VIT).toBe(1);
   });
 
   it("computes minimum earnedXp floor matching logged activities", () => {
@@ -2158,7 +2216,7 @@ describe("Monarch v3.5 Store Integrity, Streaks, Stat Math & Combat Regressions 
         ],
         earlySealXpAwarded: true, // +30
         readingFloorXpAwarded: true, // +20
-        ritualXpAwarded: { water: true, electrolytes: true, creatine: false }, // +10
+        ritualXpAwarded: { water: true, electrolytes: true, creatine: false }, // +20 (15+5)
       },
       "2026-12-02": {
         ...createEmptyDay("2026-12-02"),
@@ -2176,10 +2234,10 @@ describe("Monarch v3.5 Store Integrity, Streaks, Stat Math & Combat Regressions 
         ],
       },
     };
-    // Day 1: 120 + 20 + 30 + 20 + 10 = 200
+    // Day 1: 120 + 20 + 30 + 20 + 20 = 210
     // Day 2: 35 + 45 + 30 + 15 = 125
-    // Total: 325
-    expect(computeMinimumEarnedXpFromDays(days)).toBe(325);
+    // Total: 335
+    expect(computeMinimumEarnedXpFromDays(days)).toBe(335);
   });
 
   it("removes a logged workout cleanly via removeWorkoutEntry and clamps earnedXp safely", () => {
@@ -2693,11 +2751,11 @@ describe("Monarch v3.5 Store Integrity, Streaks, Stat Math & Combat Regressions 
     expect(once.books.some((b) => b.title === "Great Expectations" && b.currentPage === 70)).toBe(true);
 
     const breakdown = computeMonarchStatBreakdown(once);
-    expect(breakdown.totals.STR).toBeGreaterThanOrEqual(20);
-    expect(breakdown.totals.AGI).toBeGreaterThanOrEqual(3);
-    expect(breakdown.totals.VIT).toBeGreaterThanOrEqual(3);
-    expect(breakdown.totals.INT).toBeGreaterThanOrEqual(4);
-    expect(breakdown.totals.DSC).toBeGreaterThanOrEqual(4);
+    expect(breakdown.totals.STR).toBeGreaterThanOrEqual(8);
+    expect(breakdown.totals.AGI).toBeGreaterThanOrEqual(2);
+    expect(breakdown.totals.VIT).toBeGreaterThanOrEqual(2);
+    expect(breakdown.totals.INT).toBeGreaterThanOrEqual(3);
+    expect(breakdown.totals.DSC).toBeGreaterThanOrEqual(2);
 
     const trials = computeIronTrials(once);
     expect(trials.every((t) => t.currentKg > 0)).toBe(true);

@@ -2,6 +2,26 @@
 
 import { useEffect, useState } from "react";
 import { getTodayKey } from "./monarch-store";
+import { shiftDateKey } from "./weight-engine";
+
+export function isPriorNightGraceWindow(now: Date = new Date()): boolean {
+  const hour = now.getHours();
+  return hour >= 0 && hour < 4;
+}
+
+export function getSuggestedLateNightDateKey(now: Date = new Date()): {
+  todayKey: string;
+  suggestedKey: string;
+  isLateNightGrace: boolean;
+} {
+  const todayKey = getTodayKey(now);
+  const late = isPriorNightGraceWindow(now);
+  return {
+    todayKey,
+    suggestedKey: late ? shiftDateKey(todayKey, -1) : todayKey,
+    isLateNightGrace: late,
+  };
+}
 
 /**
  * Reactively tracks the current local calendar date key (YYYY-MM-DD)

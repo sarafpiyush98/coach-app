@@ -1,9 +1,20 @@
-const CACHE_NAME = "monarch-v4";
-const STATIC_ASSETS = ["/", "/log", "/raids", "/status", "/manifest.json", "/icon-192.png?v=2", "/icon-512.png?v=2"];
+const CACHE_NAME = "monarch-v4.0";
+const STATIC_ASSETS = [
+  "/",
+  "/log",
+  "/raids",
+  "/status",
+  "/manifest.json",
+  "/icon-192.png?v=2",
+  "/icon-512.png?v=2",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).catch(() => {})
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => Promise.allSettled(STATIC_ASSETS.map((asset) => cache.add(asset))))
+      .catch(() => {})
   );
   self.skipWaiting();
 });

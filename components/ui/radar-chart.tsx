@@ -1,24 +1,29 @@
 "use client";
 
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 
 interface RadarChartProps {
-  stats: { label: string; value: number; max: number }[];
+  stats: {
+    label: string;
+    value: number;
+    max: number;
+    displayValue?: number | string;
+    color?: string;
+  }[];
   size?: number;
 }
 
 export function RadarChart({ stats, size = 220 }: RadarChartProps) {
+  const reducedMotion = useReducedMotion();
   const cx = size / 2;
   const cy = size / 2;
-  const radius = size / 2 - 30; // leave space for labels
-  const n = stats.length;
+  const radius = Math.max(24, size / 2 - 30);
+  const n = Math.max(1, stats.length);
 
-  // angle for each stat vertex (starting from top, clockwise)
   function angle(i: number) {
     return (Math.PI * 2 * i) / n - Math.PI / 2;
   }
 
-  // point at given radius fraction for vertex i
   function point(i: number, fraction: number) {
     const a = angle(i);
     return {
@@ -27,7 +32,6 @@ export function RadarChart({ stats, size = 220 }: RadarChartProps) {
     };
   }
 
-  // generate polygon path for a given fraction (0-1)
   function polygonPath(fraction: number) {
     return stats
       .map((_, i) => {
@@ -37,19 +41,16 @@ export function RadarChart({ stats, size = 220 }: RadarChartProps) {
       .join(" ");
   }
 
-  // data polygon - each stat at its own fraction
   const dataPath = stats
     .map((s, i) => {
-      const frac = s.max > 0 ? Math.min(s.value / s.max, 1) : 0;
+      const rawFrac = s.max > 0 ? s.value / s.max : 0;
+      const frac = Number.isFinite(rawFrac) ? Math.max(0, Math.min(rawFrac, 1)) : 0;
       const p = point(i, frac);
       return `${p.x},${p.y}`;
     })
     .join(" ");
 
-  // grid levels
   const gridLevels = [0.33, 0.66, 1];
-
-  // label positions with offset
   const labelOffset = 16;
 
   return (
@@ -57,9 +58,11 @@ export function RadarChart({ stats, size = 220 }: RadarChartProps) {
       width={size}
       height={size}
       viewBox={`0 0 ${size} ${size}`}
+      role="img"
+      aria-label="Monarch 5-stat radar"
       className="overflow-visible"
     >
-      {/* Grid pentagons */}
+      <title>Monarch 5-stat radar</title>
       {gridLevels.map((level) => (
         <polygon
           key={level}
@@ -70,7 +73,6 @@ export function RadarChart({ stats, size = 220 }: RadarChartProps) {
         />
       ))}
 
-      {/* Lines from center to vertices */}
       {stats.map((_, i) => {
         const p = point(i, 1);
         return (
@@ -86,21 +88,23 @@ export function RadarChart({ stats, size = 220 }: RadarChartProps) {
         );
       })}
 
-      {/* Data polygon - animated */}
       <motion.polygon
         points={dataPath}
         fill="var(--sys-accent)"
-        fillOpacity={0.15}
-        stroke="var(--sys-accent)"
-        strokeOpacity={0.6}
+        fillOpacity={0.16}
+        stroke="var(--sys-accent-text, var(--sys-accent))"
+        strokeOpacity={0.72}
         strokeWidth={1.5}
-        initial={{ opacity: 0, scale: 0 }}
+        initial={reducedMotion ? false : { opacity: 0, scale: 0.72 }}
         animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.6, ease: [0.25, 1, 0.5, 1] }}
+        transition={
+          reducedMotion
+            ? { duration: 0.14 }
+            : { duration: 0.52, ease: [0.25, 1, 0.5, 1] }
+        }
         style={{ transformOrigin: `${cx}px ${cy}px` }}
       />
 
-      {/* Labels + values at vertices */}
       {stats.map((s, i) => {
         const a = angle(i);
         const lx = cx + (radius + labelOffset) * Math.cos(a);
@@ -119,11 +123,12 @@ export function RadarChart({ stats, size = 220 }: RadarChartProps) {
               x={lx}
               y={ly + dy - 5}
               textAnchor={textAnchor}
-              className="fill-[var(--text-muted)]"
+              className={s.color ? undefined : "fill-[var(--text-muted)]"}
               style={{
+                fill: s.color ?? undefined,
                 fontSize: "10px",
                 fontFamily: "var(--font-rajdhani)",
-                fontWeight: 600,
+                fontWeight: 700,
                 textTransform: "uppercase",
                 letterSpacing: "0.05em",
               }}
@@ -139,9 +144,11 @@ export function RadarChart({ stats, size = 220 }: RadarChartProps) {
                 fontSize: "11px",
                 fontFamily: "var(--font-geist-mono)",
                 fontWeight: 600,
+                fontVariantNumeric: "tabular-nums",
+                fontFeatureSettings: '"tnum" 1, "liga" 0, "calt" 0',
               }}
             >
-              {s.value}
+              {s.displayValue ?? s.value}
             </text>
           </g>
         );

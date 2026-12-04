@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -174,11 +175,16 @@ function buildOtaBundle() {
   fs.rmSync(bundleZipPath, { force: true });
 
   const fileCount = createBundleZipWithNode(outDir, bundleZipPath);
+  const bundleBytes = fs.readFileSync(bundleZipPath);
+  const sha256 = createHash("sha256").update(bundleBytes).digest("hex");
+  const sizeBytes = bundleBytes.length;
 
   const versionMeta = {
     version: fullVersion,
     pkgVersion,
     versionCode,
+    sha256,
+    sizeBytes,
     url: "https://coach-app-bice.vercel.app/ota/bundle.zip",
     builtAt: new Date().toISOString(),
   };
@@ -206,7 +212,7 @@ function buildOtaBundle() {
 
   const zipBytes = fs.statSync(bundleZipPath).size;
   console.log(
-    `[ota-build] Built ${fullVersion} (code ${versionCode}, ${fileCount} files, ${(zipBytes / 1024).toFixed(1)} KB via node-zlib)`
+    `[ota-build] Built ${fullVersion} (code ${versionCode}, sha256=${sha256.slice(0, 12)}, ${fileCount} files, ${(zipBytes / 1024).toFixed(1)} KB via node-zlib)`
   );
 }
 

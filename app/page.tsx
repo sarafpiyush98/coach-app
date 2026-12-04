@@ -2,14 +2,37 @@
 
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { motion } from "framer-motion";
-import { ChevronDown, ChevronRight, Scale, X } from "lucide-react";
-import { DailyQuestModal, PenaltyQuestCard } from "@/components/daily-quest-modal";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  Copy,
+  RefreshCw,
+  Scale,
+  HeartPulse,
+  ShieldCheck,
+  ChevronDown,
+  ChevronUp,
+  Sparkles,
+  AlertTriangle,
+  Wind,
+} from "lucide-react";
+import {
+  DailyQuestModal,
+  RecoveryGateCard,
+} from "@/components/daily-quest-modal";
 import { ActiveBossCard } from "@/components/deck/ActiveBossCard";
-import { DeckModals } from "@/components/deck/DeckModals";
+import { ActiveResumeBanner } from "@/components/deck/ActiveResumeBanner";
+import {
+  DeckModals,
+  type DeckModalKind,
+} from "@/components/deck/DeckModals";
 import { FuelCard } from "@/components/deck/FuelCard";
-import { formatSplitTitle, GateCard } from "@/components/deck/GateCard";
+import { formatArenaTitle, formatSplitTitle } from "@/components/deck/GateCard";
 import { ReadingCard } from "@/components/deck/ReadingCard";
 import { VitalsStrip } from "@/components/deck/VitalsStrip";
 import { useSystemFxStore } from "@/components/ui/system-fx";
@@ -32,54 +55,67 @@ const ReadingSheet = dynamic(
   { ssr: false }
 );
 const WeeklyDebriefModal = dynamic(
-  () => import("@/components/weekly-debrief-modal").then((m) => m.WeeklyDebriefModal),
+  () =>
+    import("@/components/weekly-debrief-modal").then(
+      (m) => m.WeeklyDebriefModal
+    ),
   { ssr: false }
 );
+
 import {
+  ARENAS,
   CONTEXTS,
-  DEFAULT_WEEKLY_MEAL_PLAN,
+  SPLITS,
   getPrescribedWorkout,
-  getTodayWeekdayKey,
-  normalizeGateRankInput,
-  resolveExerciseProgressKey,
   type ContextId,
-} from "@/lib/monarch-catalog";
+} from "@/lib/catalog/workouts";
 import {
+  checkBossWeaknessMatch,
+  computeAuthoritativeReadinessAndFatigue,
+  computeDungeonRaidState,
+  computeFloorGatedArmorBreak,
+  computePlayerIdentity,
+  computeWorkoutBossDamage,
+} from "@/lib/boss-engine";
+import {
+  buildAiCoachBrief,
+  computeSystemTacticalDirective,
+} from "@/lib/analytics-engine";
+import {
+  EPOCH_BASELINE_KG,
+  EPOCH_START_DATE,
+  MOVEMENT_PRESETS,
   computeDailyQuestStatus,
   computeDeloadAdvisory,
-  computeDungeonRaidState,
   computeMovementStepEquiv,
   computePenaltyQuestStatus,
-  computePlayerIdentity,
   computeReadingStreak,
   computeStreakAndCombo,
-  computeWeeklyAvgKcal,
   computeWeeklyCalorieBank,
   computeWeeklyDebrief,
-  computeWeeklyTraining,
-  computeWorkoutBossDamage,
   createEmptyDay,
-  EPOCH_BASELINE_KG,
-  getAmbientShadow,
   getDailyReadingPages,
   getDailyTotals,
-  getLastWorkoutEffort,
+  getFrequentFoodKeys,
   getTodayKey,
-  isActiveSessionAliveForDate,
-  isBellionUnlocked,
   levelFromMonarchXp,
-  MOVEMENT_PRESETS,
+  questFloorProteinG,
+} from "@/lib/store/selectors";
+import {
+  isActiveSessionAliveForDate,
   useMonarchStore,
-  type DailyQuestId,
-  type FatigueBand,
-  type MovementKind,
-  type PenaltyQuestChoice,
 } from "@/lib/monarch-store";
+import type {
+  DailyQuestId,
+  MovementKind,
+  PenaltyQuestChoice,
+  WorkoutLogSummary,
+} from "@/lib/store/types";
 import {
   playDailyQuestOpen,
   playLevelUp,
+  playOmadSeal,
   playQuestComplete,
-  playShadowArise,
   playSystemPing,
 } from "@/lib/sounds";
 import {
@@ -89,7 +125,13 @@ import {
   syncNativeHealthConnect,
 } from "@/lib/native-bridge";
 import { useTodayKey } from "@/lib/use-today-key";
-import { DEFAULT_EMA_ALPHA, recomputeWeightTrend, shiftDateKey } from "@/lib/weight-engine";
+import {
+  DEFAULT_EMA_ALPHA,
+  diffCalendarDays,
+  recomputeWeightTrend,
+  shiftDateKey,
+} from "@/lib/weight-engine";
+import { emitVfx } from "@/lib/vfx-bus";
 
 const noopSubscribe = () => () => {};
 
@@ -116,57 +158,84 @@ export default function CommandDeckPage() {
   const systemModalOpen = useSystemFxStore((s) =>
     Boolean(s.gateClearedModal || s.levelUpModal || s.ariseModal)
   );
-  const maybeAutoDetectContext = useMonarchStore((s) => s.maybeAutoDetectContext);
+  const maybeAutoDetectContext = useMonarchStore(
+    (s) => s.maybeAutoDetectContext
+  );
   const setContext = useMonarchStore((s) => s.setContext);
   const clearSurvivalFloor = useMonarchStore((s) => s.clearSurvivalFloor);
   const logFoodPreset = useMonarchStore((s) => s.logFoodPreset);
   const lockDinnerSkip = useMonarchStore((s) => s.lockDinnerSkip);
   const claimDailyQuestSweep = useMonarchStore((s) => s.claimDailyQuestSweep);
-  const dismissCoachBanner = useMonarchStore((s) => s.dismissCoachBanner);
 
+  const [deckModal, setDeckModal] = useState<DeckModalKind>("none");
+  const [briefFallbackText, setBriefFallbackText] = useState("");
   const [combatOpen, setCombatOpen] = useState(false);
   const [fuelSheetOpen, setFuelSheetOpen] = useState(false);
   const [mealPlanOpen, setMealPlanOpen] = useState(false);
   const [readingSheetOpen, setReadingSheetOpen] = useState(false);
-  const [readingSheetMode, setReadingSheetMode] = useState<"update" | "add">("update");
-  const [stepsSheetOpen, setStepsSheetOpen] = useState(false);
-  const [contextSheetOpen, setContextSheetOpen] = useState(false);
+  const [readingSheetMode, setReadingSheetMode] = useState<
+    "update" | "add" | "log" | "books"
+  >("log");
   const [dailyQuestOpen, setDailyQuestOpen] = useState(false);
-  const [dailyQuestMode, setDailyQuestMode] = useState<"briefing" | "complete">("briefing");
+  const [dailyQuestMode, setDailyQuestMode] = useState<"system" | "debrief">(
+    "system"
+  );
   const [weeklyDebriefOpen, setWeeklyDebriefOpen] = useState(false);
-  const [weightEditorOpen, setWeightEditorOpen] = useState(false);
-  const [changeSplitOpen, setChangeSplitOpen] = useState(false);
+  const [queueOpen, setQueueOpen] = useState(false);
   const [syncingLedger, setSyncingLedger] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => nowEpochMs());
+
   const handledUrlRef = useRef(false);
   const autoOpenedQuestDayRef = useRef<string | null>(null);
   const autoClaimedSweepDayRef = useRef<string | null>(null);
-  const nativeApk = useSyncExternalStore(
+
+  const todayKey = useTodayKey();
+  const [fuelDateOverride, setFuelDateOverride] = useState<string | null>(null);
+  const fuelDateKey = fuelDateOverride ?? todayKey;
+
+  const isClientHydrated = useSyncExternalStore(
     noopSubscribe,
-    () => isNativeApk(),
+    () => true,
     () => false
   );
 
-  const todayKey = useTodayKey();
+  // Visible-only 60s clock tick (pauses cleanly when tab/WebView is hidden)
+  useEffect(() => {
+    const tickIfVisible = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      setNowMs(nowEpochMs());
+    };
+    const interval = setInterval(tickIfVisible, 60_000);
+    const onVisibility = () => {
+      if (!document.hidden) setNowMs(nowEpochMs());
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+    return () => {
+      clearInterval(interval);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+    };
+  }, []);
+
+  const nowDate = useMemo(() => new Date(nowMs), [nowMs]);
   const refDate = useMemo(() => dateKeyToLocalNoon(todayKey), [todayKey]);
+  const currentHour = nowDate.getHours();
+
   const today = store.days[todayKey] ?? createEmptyDay(todayKey);
+  const fuelDay = store.days[fuelDateKey] ?? createEmptyDay(fuelDateKey);
   const totals = getDailyTotals(today, store.kcalTarget, store.proteinTargetG);
-  const weekly = useMemo(
-    () => computeWeeklyTraining(store.days, refDate),
-    [store.days, refDate]
+  const fuelTotals = getDailyTotals(
+    fuelDay,
+    store.kcalTarget,
+    store.proteinTargetG
   );
-  const weeklyAvgKcal = useMemo(
-    () => computeWeeklyAvgKcal(store.days, refDate),
-    [store.days, refDate]
-  );
-  const calorieBank = useMemo(
-    () => computeWeeklyCalorieBank(store.days, store.kcalTarget, refDate),
-    [store.days, store.kcalTarget, refDate]
-  );
-  const deload = useMemo(
-    () => computeDeloadAdvisory(store.days, store.lastDeloadDate, refDate),
-    [store.days, store.lastDeloadDate, refDate]
-  );
+
+  const yesterdayKey = useMemo(() => shiftDateKey(fuelDateKey, -1), [fuelDateKey]);
+  const yesterdayRec = store.days[yesterdayKey];
+
   const weightTrend = useMemo(
     () =>
       recomputeWeightTrend(
@@ -178,13 +247,24 @@ export default function CommandDeckPage() {
       ),
     [store.days, store.rawWeight, todayKey]
   );
-  const directive = getAmbientShadow(store, refDate);
+
+  const calorieBank = useMemo(
+    () => computeWeeklyCalorieBank(store.days, store.kcalTarget, refDate),
+    [store.days, store.kcalTarget, refDate]
+  );
+
+  const deload = useMemo(
+    () => computeDeloadAdvisory(store.days, store.lastDeloadDate, refDate),
+    [store.days, store.lastDeloadDate, refDate]
+  );
+
   const penaltyStatus = useMemo(
     () => computePenaltyQuestStatus(store.days, refDate),
     [store.days, refDate]
   );
+
   const weeklyDebrief = useMemo(() => {
-    const debriefDate = todayKey === getTodayKey() ? new Date() : refDate;
+    const debriefDate = todayKey === getTodayKey() ? nowDate : refDate;
     return computeWeeklyDebrief(
       {
         days: store.days,
@@ -194,24 +274,31 @@ export default function CommandDeckPage() {
       },
       debriefDate
     );
-  }, [store.days, store.rawWeight, store.weightEma, store.lastDebriefWeekKey, todayKey, refDate]);
+  }, [
+    store.days,
+    store.rawWeight,
+    store.weightEma,
+    store.lastDebriefWeekKey,
+    todayKey,
+    nowDate,
+    refDate,
+  ]);
+
   const streakSummary = useMemo(
     () => computeStreakAndCombo(store.days, refDate),
     [store.days, refDate]
   );
-  const bellionUnlocked = useMemo(
-    () =>
-      isBellionUnlocked({
-        legacyXp: store.legacyXp,
-        earnedXp: store.earnedXp,
-        weightEma: store.weightEma,
-      }),
-    [store.legacyXp, store.earnedXp, store.weightEma]
-  );
+
   const lvl = useMemo(
     () => levelFromMonarchXp(store.legacyXp + store.earnedXp),
     [store.legacyXp, store.earnedXp]
   );
+
+  const readiness = useMemo(
+    () => computeAuthoritativeReadinessAndFatigue(store, nowDate),
+    [store, nowDate]
+  );
+
   const identity = useMemo(
     () =>
       computePlayerIdentity(
@@ -251,9 +338,94 @@ export default function CommandDeckPage() {
       refDate,
     ]
   );
+
   const raid = useMemo(
-    () => computeDungeonRaidState(store.days, todayKey),
-    [store.days, todayKey]
+    () => computeDungeonRaidState(store.days, todayKey, store),
+    [store, todayKey]
+  );
+
+  const armorBreak = useMemo(
+    () =>
+      computeFloorGatedArmorBreak(today, store.kcalTarget, store.proteinTargetG),
+    [today, store.kcalTarget, store.proteinTargetG]
+  );
+
+  const mesocycleBlock = store.mesocycleBlock ?? "block_1";
+  const effectiveGateRank = store.lowMana ? "low_mana_rir2" : store.gateRank;
+  const prescribedExercises = useMemo(
+    () =>
+      getPrescribedWorkout(
+        store.arena,
+        store.split,
+        effectiveGateRank,
+        mesocycleBlock
+      ),
+    [store.arena, store.split, effectiveGateRank, mesocycleBlock]
+  );
+
+  const previewSets = useMemo(
+    () =>
+      prescribedExercises.reduce(
+        (acc, ex) => acc + (store.swappedExercises[ex.id] ? ex.swap.sets : ex.sets),
+        0
+      ),
+    [prescribedExercises, store.swappedExercises]
+  );
+
+  const syntheticPreviewWo = useMemo<WorkoutLogSummary>(
+    () => ({
+      id: "preview",
+      timeIso: nowDate.toISOString(),
+      split: store.split,
+      arena: store.arena,
+      gateRank: effectiveGateRank,
+      setsCompleted: Math.max(1, previewSets),
+      xpAwarded: 0,
+      tonnageKg: Math.max(2500, previewSets * 420),
+    }),
+    [nowDate, store.split, store.arena, effectiveGateRank, previewSets]
+  );
+
+  const weaknessTags = useMemo(
+    () =>
+      checkBossWeaknessMatch(raid.currentBoss.id, syntheticPreviewWo, today),
+    [raid.currentBoss.id, syntheticPreviewWo, today]
+  );
+
+  // Single authoritative boss damage estimator (duplicate client estDamage deleted)
+  const estDamage = useMemo(
+    () =>
+      computeWorkoutBossDamage(syntheticPreviewWo, {
+        day: today,
+        boss: raid.currentBoss,
+        bossHpPct: raid.currentBossHpPct,
+        comboMultiplier: streakSummary.comboMultiplier,
+        extractedShadowIds: store.extractedShadowIds,
+        shadowGrades: store.shadowGrades,
+        fatigueBand: readiness.fatigueBand,
+        trendKg: weightTrend.latestEmaKg,
+        kcalTarget: store.kcalTarget,
+        proteinTargetG: store.proteinTargetG,
+        equippedTitleId: store.equippedTitleId,
+        streakDayAtLog: streakSummary.activeStreak,
+        abyssalCyclesCleared: raid.abyssalCycle,
+      }).damage,
+    [
+      syntheticPreviewWo,
+      today,
+      raid.currentBoss,
+      raid.currentBossHpPct,
+      raid.abyssalCycle,
+      streakSummary.comboMultiplier,
+      streakSummary.activeStreak,
+      store.extractedShadowIds,
+      store.shadowGrades,
+      store.kcalTarget,
+      store.proteinTargetG,
+      store.equippedTitleId,
+      readiness.fatigueBand,
+      weightTrend.latestEmaKg,
+    ]
   );
 
   const books = store.books ?? [];
@@ -265,27 +437,83 @@ export default function CommandDeckPage() {
   const todayPages = getDailyReadingPages(today);
   const readingMin = store.readingMinPages || 5;
   const readingDone = todayPages >= readingMin;
+  const readingDmg = readingDone
+    ? Math.min(1000, 500 + (todayPages - readingMin) * 25)
+    : 500;
   const readingStreak = useMemo(
     () => computeReadingStreak(store.days, readingMin, refDate),
     [store.days, readingMin, refDate]
   );
+
   const dailyQuest = useMemo(
-    () => computeDailyQuestStatus(today, totals, readingMin, store.stepTarget || 12000),
+    () =>
+      computeDailyQuestStatus(
+        today,
+        totals,
+        readingMin,
+        store.stepTarget || 12000
+      ),
     [today, totals, readingMin, store.stepTarget]
   );
 
-  const todayWeekday = getTodayWeekdayKey(refDate);
-  const weeklyPlan = store.weeklyMealPlan ?? DEFAULT_WEEKLY_MEAL_PLAN;
-  const todayPlan = weeklyPlan[todayWeekday];
-  const dinnerOutMode = Boolean(
-    today.dinnerOutMode ?? (todayPlan?.dinnerOut && !today.dinnerSkipped)
+  const tier1FloorMet = dailyQuest.items.some(
+    (it) =>
+      (it.id === "gate" ||
+        it.id === "reading" ||
+        it.id === "protein" ||
+        it.id === "steps") &&
+      it.done
   );
 
-  const mesocycleBlock = store.mesocycleBlock ?? "block_1";
+  // 30d Tier-1 Consistency percentage clamped at EPOCH_START_DATE
+  const consistency30dPct = useMemo(() => {
+    const rawStart = shiftDateKey(todayKey, -29);
+    const startKey = rawStart < EPOCH_START_DATE ? EPOCH_START_DATE : rawStart;
+    if (todayKey < EPOCH_START_DATE) return 100;
+    const spanDays = Math.max(1, diffCalendarDays(startKey, todayKey) + 1);
+    let hitDays = 0;
+    const proteinFloor = questFloorProteinG(store.proteinTargetG || 165);
+    for (let i = 0; i < spanDays; i++) {
+      const k = shiftDateKey(startKey, i);
+      const d = store.days[k];
+      if (!d) continue;
+      const dTot = getDailyTotals(d, store.kcalTarget, store.proteinTargetG);
+      const dSteps = computeMovementStepEquiv(d).effectiveSteps;
+      const held =
+        (d.workouts?.length ?? 0) > 0 ||
+        d.survivalFloorCleared ||
+        (d.movements?.length ?? 0) > 0 ||
+        Boolean(d.restDay) ||
+        Boolean(d.amnestyTagged) ||
+        getDailyReadingPages(d) >= readingMin ||
+        dSteps >= (store.stepTarget || 12000) ||
+        dTot.proteinG >= proteinFloor;
+      if (held) hitDays += 1;
+    }
+    return Math.min(100, Math.round((hitDays / spanDays) * 100));
+  }, [
+    todayKey,
+    store.days,
+    store.kcalTarget,
+    store.proteinTargetG,
+    store.stepTarget,
+    readingMin,
+  ]);
+
+  const frequentFoods = useMemo(
+    () => getFrequentFoodKeys(store.days, 4),
+    [store.days]
+  );
+
   const activeResumeProgress = useMemo(() => {
     const sess = store.activeSession;
     if (!sess || !isActiveSessionAliveForDate(sess, todayKey)) return null;
-    const exercises = getPrescribedWorkout(sess.arena, sess.split, sess.gateRank, mesocycleBlock);
+    const exercises = getPrescribedWorkout(
+      sess.arena,
+      sess.split,
+      sess.gateRank,
+      mesocycleBlock
+    );
     const extraSetsByEx = sess.extraSetsByEx ?? {};
     const bonusList = sess.bonusExercises ?? [];
     const totalSets =
@@ -297,33 +525,72 @@ export default function CommandDeckPage() {
       exercises.reduce((acc, ex) => {
         const base = store.swappedExercises[ex.id] ? ex.swap.sets : ex.sets;
         const c = Math.max(1, Math.min(6, base + (extraSetsByEx[ex.id] ?? 0)));
-        return acc + (sess.completedSets[ex.id] ?? []).slice(0, c).filter(Boolean).length;
-      }, 0) + bonusList.reduce((acc, b) => acc + b.sets.filter((s) => s.done).length, 0);
+        return (
+          acc +
+          (sess.completedSets[ex.id] ?? []).slice(0, c).filter(Boolean).length
+        );
+      }, 0) +
+      bonusList.reduce((acc, b) => acc + b.sets.filter((s) => s.done).length, 0);
     if (checkedSets === 0) return null;
-    return { checkedSets, totalSets };
+    return { sess, checkedSets, totalSets };
   }, [store.activeSession, store.swappedExercises, mesocycleBlock, todayKey]);
 
-  const yesterdayRec = store.days[shiftDateKey(todayKey, -1)];
-  const isOvernightFasting =
-    !today.dinnerSkipped &&
-    today.foods.length === 0 &&
-    Boolean(yesterdayRec?.dinnerSkipped);
+  // Single authoritative System Tactical Directive (max 1 card <= 110px in Fold-1)
+  const primaryDirective = useMemo(
+    () => computeSystemTacticalDirective(store, nowDate),
+    [store, nowDate]
+  );
 
-  // Lightweight 60s clock for OMAD fasting duration & afternoon nudge
-  const needsMinuteClock =
-    (today.dinnerSkipped && !dinnerOutMode) ||
-    isOvernightFasting ||
-    (store.context === "cg_home" &&
-      !today.workouts.length &&
-      !today.movements.length &&
-      !today.survivalFloorCleared);
-  useEffect(() => {
-    if (!needsMinuteClock) return;
-    const id = setInterval(() => setNowMs(nowEpochMs()), 60_000);
-    return () => clearInterval(id);
-  }, [needsMinuteClock]);
+  // Secondary queued advisories (collapsed behind Queue badge until user expands)
+  const queueItems = useMemo(() => {
+    const items: Array<{ id: string; title: string; detail: string; kind: "debrief" | "deload" | "coach" | "recovery" }> = [];
+    if (penaltyStatus.active && primaryDirective?.id !== "penalty_active") {
+      items.push({
+        id: "queued_recovery",
+        title: "Recovery Gate Pending",
+        detail: `Clear ${penaltyStatus.missedDateKey ?? "prior day"} calmly or activate 2d Amnesty.`,
+        kind: "recovery",
+      });
+    }
+    if (weeklyDebrief.shouldPromptBanner) {
+      items.push({
+        id: "queued_debrief",
+        title: `Weekly Debrief (${weeklyDebrief.weekKey})`,
+        detail: `${weeklyDebrief.coreGatesCleared}/4 core gates + TDEE check-in ready.`,
+        kind: "debrief",
+      });
+    }
+    if (deload.recommended && deload.reason) {
+      items.push({
+        id: "queued_deload",
+        title: "Deload Advisory",
+        detail: deload.reason,
+        kind: "deload",
+      });
+    }
+    if (store.coachBanner && store.coachBanner !== store.dismissedBannerText) {
+      items.push({
+        id: "queued_coach",
+        title: "Coach Note",
+        detail: store.coachBanner,
+        kind: "coach",
+      });
+    }
+    return items;
+  }, [
+    penaltyStatus.active,
+    penaltyStatus.missedDateKey,
+    primaryDirective?.id,
+    weeklyDebrief.shouldPromptBanner,
+    weeklyDebrief.weekKey,
+    weeklyDebrief.coreGatesCleared,
+    deload.recommended,
+    deload.reason,
+    store.coachBanner,
+    store.dismissedBannerText,
+  ]);
 
-  // Auto-pop [ ! QUEST INFO ] once per day after hydration (unless launched via shortcut or system modal open)
+  // Auto-open Daily Quest once per day
   useEffect(() => {
     if (!hasHydrated || systemModalOpen || typeof window === "undefined") return;
     if (autoOpenedQuestDayRef.current === todayKey) return;
@@ -336,28 +603,30 @@ export default function CommandDeckPage() {
       window.localStorage.setItem(seenKey, "1");
       const raf = requestAnimationFrame(() => {
         playDailyQuestOpen();
-        setDailyQuestMode("briefing");
+        setDailyQuestMode("system");
         setDailyQuestOpen(true);
       });
       return () => cancelAnimationFrame(raf);
     }
   }, [hasHydrated, systemModalOpen, todayKey, dailyQuest.allDone]);
 
-  // Award +50 XP Daily Sweep Bonus when all 5 Daily Quests hit 5/5 (defer while system modal open)
+  // Auto-claim 5/5 Sweep XP if 5/5 reached naturally
   useEffect(() => {
-    if (!hasHydrated || systemModalOpen || !dailyQuest.allDone || today.dailyQuestSweepXpAwarded) {
+    if (
+      !hasHydrated ||
+      systemModalOpen ||
+      !dailyQuest.allDone ||
+      today.dailyQuestSweepXpAwarded
+    ) {
       return;
     }
     if (autoClaimedSweepDayRef.current === todayKey) return;
     autoClaimedSweepDayRef.current = todayKey;
-
     const raf = requestAnimationFrame(() => {
       const res = claimDailyQuestSweep();
       if (!res.alreadyClaimed) {
         playLevelUp();
         spawnFloat({ text: `+${res.xpAwarded} XP DAILY SWEEP!`, tone: "gold" });
-        setDailyQuestMode("complete");
-        setDailyQuestOpen(true);
       }
     });
     return () => cancelAnimationFrame(raf);
@@ -371,28 +640,27 @@ export default function CommandDeckPage() {
     spawnFloat,
   ]);
 
-  // Fresh-APK cloud snapshot auto-restore when local store has no completed workouts/lifts yet
+  // Fresh-APK cloud snapshot restore when local state is empty
   useEffect(() => {
     if (!hasHydrated || !webhookUrl.trim() || typeof window === "undefined") return;
     try {
       if (window.sessionStorage.getItem("monarch-auto-restore-checked")) return;
     } catch {
-      // ignore sessionStorage errors
+      return;
     }
     const snap = useMonarchStore.getState();
     const totalWorkouts = Object.values(snap.days ?? {}).reduce(
       (sum, d) => sum + (d?.workouts?.length ?? 0),
       0
     );
-    const loggedExercises = Object.keys(snap.exerciseLogs ?? {}).length;
-    if (totalWorkouts === 0 && loggedExercises <= 1) {
+    if (totalWorkouts === 0 && Object.keys(snap.exerciseLogs ?? {}).length <= 1) {
       snap
         .restoreSnapshotFromLedger()
         .then((res) => {
           try {
             window.sessionStorage.setItem("monarch-auto-restore-checked", "1");
           } catch {
-            // ignore sessionStorage errors
+            // ignore
           }
           if (res.ok) {
             addToast({
@@ -407,7 +675,7 @@ export default function CommandDeckPage() {
       try {
         window.sessionStorage.setItem("monarch-auto-restore-checked", "1");
       } catch {
-        // ignore sessionStorage errors
+        // ignore
       }
     }
   }, [hasHydrated, webhookUrl, addToast]);
@@ -417,7 +685,7 @@ export default function CommandDeckPage() {
     maybeAutoDetectContext();
   }, [hasHydrated, maybeAutoDetectContext]);
 
-  // Silent 2-way Google Sheet Ledger sync on mount, return from background, and reconnect (web only; APK uses direct Health Connect + silent cloud backup)
+  // Silent 2-way ledger sync on Web visibility & online events
   useEffect(() => {
     if (!hasHydrated || !webhookUrl.trim() || isNativeApk()) return;
     syncWithLedger().catch(() => {});
@@ -434,7 +702,7 @@ export default function CommandDeckPage() {
     };
   }, [hasHydrated, webhookUrl, syncWithLedger]);
 
-  // Execute Android WebAPK shortcuts & Samsung Modes/Routines URL intents once hydrated
+  // Shortcut URL intent handler (?quick=... & ?context=...)
   useEffect(() => {
     if (!hasHydrated || handledUrlRef.current || typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
@@ -445,223 +713,129 @@ export default function CommandDeckPage() {
     handledUrlRef.current = true;
 
     if (ctxParam && CONTEXTS[ctxParam]) setContext(ctxParam);
-
     if (quick === "noskip") {
       const res = clearSurvivalFloor();
       playQuestComplete();
       addToast({
-        title: res.alreadyCleared ? "GATE ALREADY GREEN" : "E-RANK FLOOR CLEARED",
+        title: res.alreadyCleared ? "GATE ALREADY GREEN" : "5M FLOOR CLEARED",
         message: res.alreadyCleared
-          ? "No-Skip streak already locked today."
-          : `No-Skip protocol complete · +${res.xpAwarded} XP`,
+          ? "Floor already locked today."
+          : `+${res.xpAwarded} XP`,
         variant: "success",
       });
     } else if (quick === "salsa-stack") {
       setContext("hsr_office");
       logFoodPreset("hebe_salsa_chicken", 1);
       playQuestComplete();
-      addToast({
-        title: "SALSA EGG + CHICKEN LOGGED",
-        message: "470 kcal · 50g P · HSR corridor",
-        variant: "success",
-      });
     } else if (quick === "seal-fast") {
       logFoodPreset("whey_skyr_seal", 1);
       lockDinnerSkip();
-      playShadowArise();
-      addToast({
-        title: "5 PM SEAL + OMAD CLOSED",
-        message: "+70g P · Early Fasting Seal active",
-        variant: "quest",
-      });
+      playOmadSeal();
     } else if (quick === "abs-raid") {
       setContext("raid_social");
       logFoodPreset("abs_omad_raid", 1);
-      playShadowArise();
-      addToast({
-        title: "GLUTTONY GATE: AB's RAID LOGGED",
-        message: "1,550 kcal · 160g P OMAD · Window locked",
-        variant: "warning",
-      });
+      playOmadSeal();
     }
 
     if (sheet === "gate") requestAnimationFrame(() => setCombatOpen(true));
     window.history.replaceState({}, "", "/");
-  }, [hasHydrated, setContext, clearSurvivalFloor, logFoodPreset, lockDinnerSkip, addToast]);
+  }, [
+    hasHydrated,
+    setContext,
+    clearSurvivalFloor,
+    logFoodPreset,
+    lockDinnerSkip,
+    addToast,
+  ]);
 
-  function handleClear5mFloor(coords?: { x?: number; y?: number }) {
-    const hadFloorOrWorkout = today.survivalFloorCleared || today.workouts.length > 0;
+  // Handlers
+  function handleClear5mFloor() {
     const res = store.clearSurvivalFloor();
     if (res.alreadyCleared) {
       playSystemPing();
       addToast({
-        title: "GATE ALREADY GREEN TODAY",
-        message: "Streak is safe. Open Combat HUD if you want extra sets.",
+        title: "FLOOR ALREADY SECURED",
+        message: "Tier 1 Daily Floor is already green today.",
         variant: "info",
       });
       return;
     }
-    const dmg = hadFloorOrWorkout ? 0 : 1800;
     playQuestComplete();
-    spawnFloat({
-      text:
-        dmg > 0
-          ? `-${dmg.toLocaleString()} BOSS DMG · +${res.xpAwarded} XP`
-          : `+${res.xpAwarded} XP`,
-      tone: "green",
-      x: coords?.x,
-      y: coords?.y,
-    });
+    emitVfx({ kind: "set_lock_spark", tone: "emerald", intensity: 0.7 });
+    spawnFloat({ text: `+${res.xpAwarded} XP FLOOR`, tone: "green" });
     addToast({
-      title: "E-RANK SURVIVAL FLOOR CLEARED",
-      message:
-        dmg > 0
-          ? `-${dmg.toLocaleString()} BOSS DMG · +${res.xpAwarded} XP`
-          : `No-Skip chain protected · +${res.xpAwarded} XP`,
+      title: "5M RECOVERY FLOOR CLEARED",
+      message: `+${res.xpAwarded} XP · Streak protected`,
       variant: "success",
     });
   }
 
-  function handleQuickMove(
-    kind: MovementKind,
-    coords?: { x?: number; y?: number },
-    targetDateKey?: string
-  ) {
-    const res = store.logQuickMovement(kind, targetDateKey);
-    const dmg = res.bossDamageDealt;
+  function handleQuickMove(kind: MovementKind) {
+    const res = store.logQuickMovement(kind, todayKey);
     playQuestComplete();
+    emitVfx({ kind: "slash_burst", tone: "cyan", intensity: 0.55 });
     spawnFloat({
       text:
-        dmg > 0
-          ? `-${dmg.toLocaleString()} BOSS DMG · +${res.xpAwarded} XP`
+        res.bossDamageDealt > 0
+          ? `-${res.bossDamageDealt.toLocaleString()} DMG · +${res.xpAwarded} XP`
           : `+${res.xpAwarded} XP`,
       tone: "green",
-      x: coords?.x,
-      y: coords?.y,
     });
-    const isBackfill = Boolean(targetDateKey && targetDateKey !== todayKey);
     addToast({
-      title: `${MOVEMENT_PRESETS[kind].label.toUpperCase()} LOGGED${isBackfill ? ` (${targetDateKey})` : ""}`,
-      message:
-        dmg > 0
-          ? `-${dmg.toLocaleString()} BOSS DMG · +${res.xpAwarded} XP`
-          : `+${res.xpAwarded} XP`,
+      title: `${MOVEMENT_PRESETS[kind].label} Logged`,
+      message: `-${res.bossDamageDealt.toLocaleString()} Boss DMG · +${res.xpAwarded} XP`,
       variant: "success",
     });
   }
 
-  function handleToggleLowMana() {
-    const next = !store.lowMana;
-    store.toggleLowMana();
-    playSystemPing();
-    addToast({
-      title: next ? "LOW MANA MODE ON" : "LOW MANA MODE OFF",
-      message: next
-        ? "Switched to 2 recovery sets @ RIR 2-3 (zero failure)."
-        : "Restored Regular volume.",
-      variant: "info",
-      duration: 2400,
-    });
-  }
-
-  function handleFoodChip(presetId: string, coords?: { x?: number; y?: number }) {
-    const res = store.logFoodPreset(presetId, 1);
-    if (res.isAbsRaid) {
-      playShadowArise();
-      spawnFloat({ text: `RAID +${res.xpAwarded} XP`, tone: "gold", x: coords?.x, y: coords?.y });
-      addToast({
-        title: `AB's LUNCH RAID LOGGED (+${res.xpAwarded} XP)`,
-        message: "160g P single-sitting bolus · OMAD auto-sealed!",
-        variant: "warning",
-      });
-    } else {
-      playQuestComplete();
-      spawnFloat({ text: `+${res.xpAwarded} XP`, tone: "green", x: coords?.x, y: coords?.y });
-      addToast({
-        title: res.label.toUpperCase(),
-        message: `Logged cleanly · +${res.xpAwarded} XP`,
-        variant: "success",
-        duration: 2200,
-      });
-    }
-  }
-
-  function handleLockDinnerSkip(coords?: { x?: number; y?: number }) {
-    const res = store.lockDinnerSkip();
-    if (res.alreadyLocked) return;
-    playShadowArise();
-    spawnFloat({
-      text: `SWIGGY INTERCEPTED · +${res.xpAwarded} XP`,
-      tone: "violet",
-      x: coords?.x,
-      y: coords?.y,
-    });
-    addToast({
-      title: "OMAD WINDOW SEALED",
-      message: `Fasting window locked · +${res.xpAwarded} XP · Swiggy intercepted`,
-      variant: "quest",
-    });
-  }
-
-  function handleDirectiveAction() {
-    if (!directive?.actionKind) return;
-    if (directive.actionKind === "seal_whey") handleFoodChip("whey_skyr_seal");
-    else if (directive.actionKind === "lock_skip") handleLockDinnerSkip();
-    else if (directive.actionKind === "floor_5m") handleClear5mFloor();
-    else if (directive.actionKind === "debloat_food") handleFoodChip("hotel_debloat");
-  }
-
-  function handleRitual(
-    kind: "water" | "electrolytes" | "creatine",
-    label: string,
-    coords?: { x?: number; y?: number }
-  ) {
+  function handleRitual(kind: "water" | "electrolytes" | "creatine") {
     const res = store.toggleDailyRitual(kind);
     playSystemPing();
     if (res.done && res.xpAwarded > 0) {
-      spawnFloat({
-        text: `+${res.xpAwarded} XP`,
-        tone: kind === "water" ? "green" : kind === "electrolytes" ? "blue" : "violet",
-        x: coords?.x,
-        y: coords?.y,
-      });
-      addToast({
-        title: `${label.toUpperCase()} LOCKED (+${res.xpAwarded} XP)`,
-        variant: "success",
-        duration: 1600,
-      });
+      spawnFloat({ text: `+${res.xpAwarded} XP`, tone: "green" });
     }
   }
 
-  function handleClearPenaltyQuest(
-    choice: PenaltyQuestChoice,
-    label: string,
-    coords?: { x?: number; y?: number }
-  ) {
+  function handleClearRecoveryGate(choice: PenaltyQuestChoice) {
     const res = store.clearPenaltyQuest(choice);
     if (res.alreadyCleared) return;
-    playShadowArise();
-    spawnFloat({
-      text: `+${res.xpAwarded} XP STREAK RESTORED`,
-      tone: "gold",
-      x: coords?.x,
-      y: coords?.y,
-    });
+    playQuestComplete();
     addToast({
-      title: "PENALTY QUEST CLEARED",
-      message: `${label} logged · +${res.xpAwarded} XP · Streak restored`,
+      title: "Recovery Gate Reached",
+      message: `Vanguard cadence reignited (+${res.xpAwarded} XP).`,
       variant: "success",
     });
   }
 
   function handleDailyQuestAction(id: DailyQuestId) {
+    setDailyQuestOpen(false);
     if (id === "gate") setCombatOpen(true);
     else if (id === "protein") setFuelSheetOpen(true);
-    else if (id === "omad") handleLockDinnerSkip();
-    else if (id === "reading") {
-      setReadingSheetMode(activeBook ? "update" : "add");
+    else if (id === "omad") {
+      const el = document.getElementById("fuel-card");
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    } else if (id === "reading") {
+      setReadingSheetMode(activeBook ? "log" : "add");
       setReadingSheetOpen(true);
-    } else if (id === "steps") setStepsSheetOpen(true);
+    } else if (id === "steps") {
+      setDeckModal("steps");
+    }
+  }
+
+  async function handleCopyBriefV2() {
+    const brief = buildAiCoachBrief(store, todayKey);
+    try {
+      await navigator.clipboard.writeText(brief);
+      playSystemPing();
+      addToast({
+        title: "Brief v2 Copied",
+        message: "Live metrics & 14d adherence ready to paste.",
+        variant: "success",
+      });
+    } catch {
+      setBriefFallbackText(brief);
+      setDeckModal("brief_fallback");
+    }
   }
 
   async function handleTapSync() {
@@ -670,706 +844,570 @@ export default function CommandDeckPage() {
     try {
       if (isNativeApk()) {
         const hcStatus = getNativeHealthConnectStatus();
-        if (hcStatus.sdkStatus === "apk_update_required") {
-          addToast({
-            title: "APK INSTALL REQUIRED",
-            message:
-              "OTA updated the UI, but Health Connect needs Monarch-v3.6.4.apk installed once.",
-            variant: "warning",
-            duration: 3600,
-          });
-          return;
-        }
-        let hcPulled = false;
         if (hcStatus.grantedCount > 0) {
           syncNativeHealthConnect(14);
-          hcPulled = true;
         } else {
           requestNativeHealthConnectPermissions();
         }
         const syncRes = await syncWithLedger();
-        const backupRes = await useMonarchStore.getState().backupSnapshotToLedger();
-        if (syncRes.ok && backupRes.ok) {
-          playSystemPing();
-          addToast({
-            title: hcPulled ? "HEALTH CONNECT + LEDGER SYNCED" : "LEDGER + BACKUP SYNCED",
-            message: hcPulled
-              ? "Synced Health Connect, MONARCH_LEDGER, and Drive backup."
-              : "Synced MONARCH_LEDGER and Drive backup (grant Health Connect for steps/sleep).",
-            variant: "success",
-            duration: 2600,
-          });
-        } else {
-          const failureReason = !syncRes.ok
-            ? `Ledger sync: ${syncRes.message}`
-            : `Drive backup: ${backupRes.message}`;
-          addToast({
-            title: "CLOUD SYNC ISSUE",
-            message: hcPulled
-              ? `Health Connect pulled locally, but ${failureReason}`
-              : failureReason,
-            variant: "warning",
-            duration: 3600,
-          });
-        }
+        const backupRes = await useMonarchStore
+          .getState()
+          .backupSnapshotToLedger();
+        addToast({
+          title:
+            syncRes.ok && backupRes.ok ? "SYNC COMPLETE" : "SYNC STATUS",
+          message:
+            syncRes.ok && backupRes.ok
+              ? "Health Connect + Ledger + Drive updated."
+              : syncRes.message,
+          variant: syncRes.ok && backupRes.ok ? "success" : "warning",
+        });
         return;
       }
 
       const res = await syncWithLedger();
-      if (res.ok) {
-        playSystemPing();
-        addToast({
-          title: "LEDGER SYNCED",
-          message: res.message,
-          variant: "success",
-          duration: 2000,
-        });
-      } else {
-        addToast({
-          title: "SYNC STATUS",
-          message: res.message,
-          variant: "warning",
-          duration: 2600,
-        });
-      }
+      addToast({
+        title: res.ok ? "LEDGER SYNCED" : "SYNC STATUS",
+        message: res.message,
+        variant: res.ok ? "success" : "warning",
+      });
     } finally {
       setSyncingLedger(false);
     }
   }
 
-  const hasPendingSync = nativeApk ? false : (store.pendingSyncDates?.length ?? 0) > 0;
-  const { rawSteps, sportStepEquiv, effectiveSteps } = computeMovementStepEquiv(today);
-  const workoutDoneToday =
-    today.survivalFloorCleared ||
-    today.workouts.length > 0 ||
-    today.movements.length > 0 ||
-    effectiveSteps >= 8000;
-  const wfhStasisAlert = Boolean(
-    store.context === "cg_home" &&
-      new Date(nowMs).getHours() >= 14 &&
-      effectiveSteps < 2500 &&
-      !today.workouts.length &&
-      !today.movements.length &&
-      !today.survivalFloorCleared
-  );
-  const actionableDirective = directive && directive.soldier !== "Igris" ? directive : null;
-  const sleepLowAlert = Boolean(
-    today.sleepHours && today.sleepHours > 0 && today.sleepHours < 5.5 && !store.lowMana
-  );
-  const lastEffort = useMemo(() => getLastWorkoutEffort(store.days), [store.days]);
-  const fatigueGuardAlert = Boolean(
-    !sleepLowAlert &&
-      !store.lowMana &&
-      !workoutDoneToday &&
-      lastEffort &&
-      (lastEffort.effort === "fatigued" || lastEffort.consecutiveHard >= 2)
-  );
-  const rawVsEmaDelta = weightTrend.rawVsEmaDeltaKg;
-  const fastingAnchorIso =
-    today.dinnerSkipped && !dinnerOutMode
-      ? today.omadSealedAtIso ?? today.foods[today.foods.length - 1]?.timeIso ?? null
-      : isOvernightFasting
-        ? yesterdayRec?.omadSealedAtIso ??
-          yesterdayRec?.foods?.[yesterdayRec.foods.length - 1]?.timeIso ??
-          null
-        : null;
-  const fastingMinutes = fastingAnchorIso
-    ? Math.max(0, Math.floor((nowMs - new Date(fastingAnchorIso).getTime()) / 60_000))
-    : null;
-  const fastingLabel =
-    fastingMinutes !== null ? `${Math.floor(fastingMinutes / 60)}h ${fastingMinutes % 60}m` : null;
-
-  const armorBroken = Boolean(today.dinnerSkipped || totals.proteinG >= 140);
-  const splitTitle = formatSplitTitle(store.split);
-  const estDamage = useMemo(() => {
-    const normRank = normalizeGateRankInput(store.gateRank as string);
-    const prescribed = getPrescribedWorkout(store.arena, store.split, normRank, mesocycleBlock);
-    let estSets = 0;
-    let estTonnage = 0;
-    for (const ex of prescribed) {
-      const isSwapped = Boolean(store.swappedExercises[ex.id]);
-      const sets = isSwapped ? ex.swap.sets : ex.sets;
-      const repsStr = isSwapped ? ex.swap.reps : ex.reps;
-      const repsMatch = repsStr.match(/\d+/);
-      const repCount = repsMatch ? parseInt(repsMatch[0], 10) : 8;
-      const progKey = resolveExerciseProgressKey(ex, isSwapped);
-      const loggedW = store.exerciseLogs?.[progKey]?.lastWeightKg;
-      const defaultW = isSwapped ? (ex.swap.defaultWeightKg ?? 0) : (ex.defaultWeightKg ?? 0);
-      const bw = isSwapped ? ex.swap.bodyweightOnly : ex.bodyweightOnly;
-      const w = bw ? 0 : (loggedW && loggedW > 0 ? loggedW : defaultW);
-      estSets += sets;
-      estTonnage += sets * repCount * w;
+  function handleDirectiveAction() {
+    if (!primaryDirective?.actionKind) return;
+    switch (primaryDirective.actionKind) {
+      case "night_bridge":
+        setDeckModal("shadow_guard");
+        break;
+      case "recovery_gate":
+        setDeckModal("readiness");
+        break;
+      case "penalty_quest":
+        setQueueOpen(true);
+        break;
+      case "seal_whey":
+        store.logFoodPreset("whey_skyr_seal", 1, "seal", todayKey);
+        playQuestComplete();
+        break;
+      case "debloat_walk":
+        setDeckModal("steps");
+        break;
+      case "open_combat":
+        setCombatOpen(true);
+        break;
+      case "open_fuel":
+        setFuelSheetOpen(true);
+        break;
     }
-    return computeWorkoutBossDamage(
-      {
-        id: "est",
-        timeIso: "",
-        split: store.split,
-        arena: store.arena,
-        gateRank: normRank,
-        setsCompleted: estSets,
-        tonnageKg: Math.round(estTonnage),
-        xpAwarded: 0,
-      },
-      armorBroken
-    ).damage;
-  }, [store.arena, store.split, store.gateRank, mesocycleBlock, store.swappedExercises, store.exerciseLogs, armorBroken]);
+  }
 
-  const fatigueChipStyle: Record<FatigueBand, string> = {
-    FRESH: "bg-[#22c55e]/12 border-[#22c55e]/40 text-[#4ade80]",
-    STEADY: "bg-[#00d4ff]/12 border-[#00d4ff]/40 text-[#67e8f9]",
-    STRAINED: "bg-[#f59e0b]/15 border-[#f59e0b]/45 text-[#fbbf24]",
-    CRITICAL: "bg-[#ef4444]/15 border-[#ef4444]/45 text-[#fca5a5]",
-  };
+  // Parity fix: pending sync dot tracks pendingSyncDates identically on APK and Web
+  const hasPendingSync =
+    isClientHydrated && (store.pendingSyncDates?.length ?? 0) > 0;
+  const { rawSteps, sportStepEquiv, effectiveSteps } =
+    computeMovementStepEquiv(today);
+
+  const vanguardGuardArmed = !streakSummary.phoenixUsedThisWeek;
+
+  const splitShort =
+    SPLITS.find((s) => s.id === store.split)?.shortLabel ??
+    formatSplitTitle(store.split);
+  const arenaShort =
+    ARENAS.find((a) => a.id === store.arena)?.shortLabel ??
+    formatArenaTitle(store.arena);
+  const contextShort = CONTEXTS[store.context]?.shortLabel ?? "CG";
+  const modeShort =
+    effectiveGateRank === "low_mana_rir2"
+      ? "Low Mana"
+      : effectiveGateRank === "express_2x"
+        ? "2x Exp"
+        : "RIR 1-2";
+
+  const crashOrFatAlert =
+    totals.kcal > 0 && totals.kcal < totals.crashFloorKcal
+      ? `Low Energy <${totals.crashFloorKcal} Floor (Blocked)`
+      : totals.kcal >= 800 && totals.fatG < 50
+        ? `Fat Floor ${Math.round(totals.fatG)}/50g (Blocked)`
+        : null;
+
+  const fatigueToneClass =
+    readiness.fatigueBand === "CRITICAL"
+      ? "border-rose-400/50 bg-rose-500/18 text-rose-200"
+      : readiness.fatigueBand === "STRAINED"
+        ? "border-amber-400/50 bg-amber-500/18 text-amber-200"
+        : "border-emerald-400/35 bg-emerald-500/12 text-emerald-200";
+
+  const directiveToneStyle =
+    primaryDirective?.tone === "violet"
+      ? "border-[var(--border-accent)] bg-[var(--surface-2)] text-[var(--text-1)]"
+      : primaryDirective?.tone === "amber"
+        ? "border-amber-400/45 bg-amber-500/14 text-amber-100"
+        : primaryDirective?.tone === "emerald"
+          ? "border-emerald-400/45 bg-emerald-500/14 text-emerald-100"
+          : "border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.12)] text-[var(--text-1)]";
 
   return (
-    <div className="max-w-lg mx-auto px-4 sm:px-5 pt-3 pb-24 space-y-3">
-      {/* 1. SOLO LEVELING PLAYER CHROME + SYSTEM STATUS STRIP + DAILY QUEST */}
-      <div className="space-y-2.5">
-        {/* Row 1: Top Utility Bar */}
-        <header className="flex items-center justify-between gap-2 min-w-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <h1 className="font-[family-name:var(--font-rajdhani)] text-lg font-bold tracking-wider uppercase text-[var(--text-primary)] shrink-0">
-              MONARCH
-            </h1>
-            <button
-              onClick={() => setContextSheetOpen(true)}
-              className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-subtle)] text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0"
-            >
-              <span>{CONTEXTS[store.context].shortLabel}</span>
-              <ChevronDown size={11} />
-            </button>
-          </div>
+    <main className="mx-auto max-w-md px-3.5 pt-2 pb-[calc(80px+env(safe-area-inset-bottom))] space-y-2">
+      {/* 1. Top Bar (44px tall; Utility cluster <= 294px; Context moved into Boss drawer) */}
+      <header className="flex h-11 items-center justify-between gap-2">
+        <div className="min-w-0">
+          <span className="font-mono text-[15px] font-black tracking-[0.14em] uppercase text-[var(--text-1)]">
+            MONARCH
+          </span>
+        </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleTapSync}
-              disabled={syncingLedger}
-              className="h-9 w-9 rounded-full bg-[var(--surface-1)] border border-[var(--border-subtle)] hover:border-[var(--border-accent)] flex items-center justify-center transition-colors shrink-0 disabled:opacity-60"
-              aria-label={
-                nativeApk
-                  ? "Health Connect and cloud backup - tap to sync"
-                  : hasPendingSync
-                    ? `Sync ledger (${store.pendingSyncDates.length} pending)`
-                    : "Ledger synced - tap to sync"
-              }
-              title={
-                syncingLedger
-                  ? nativeApk
-                    ? "Syncing Health Connect..."
-                    : "Syncing ledger..."
-                  : nativeApk
-                    ? "Health Connect + Cloud Backup - tap to sync now"
-                    : hasPendingSync
-                      ? `${store.pendingSyncDates.length} pending day(s) - tap to sync`
-                      : "Synced - tap to sync now"
-              }
-            >
-              <span
-                className={`w-2 h-2 rounded-full transition-colors ${
-                  syncingLedger
-                    ? "bg-[var(--sys-accent)] animate-pulse"
-                    : hasPendingSync
-                      ? "bg-[#f59e0b] shadow-[0_0_6px_rgba(245,158,11,0.65)]"
-                      : "bg-[#22c55e] shadow-[0_0_6px_rgba(34,197,94,0.55)]"
-                }`}
-              />
-            </button>
-
-            <button
-              onClick={() => setWeightEditorOpen(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--surface-1)] border border-[var(--border-subtle)] font-mono tabular-nums text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-accent)] transition-colors whitespace-nowrap shrink-0"
-              title={`Trend ${store.weightEma} kg · Raw ${store.rawWeight} kg`}
-            >
-              <Scale size={11} className="text-[var(--text-secondary)]" />
-              <span>{store.weightEma} kg</span>
-              {Math.abs(rawVsEmaDelta) >= 1.0 && (
-                <span
-                  className={`text-[10px] ${
-                    rawVsEmaDelta > 0 ? "text-[#fbbf24]" : "text-[#4ade80]"
-                  }`}
-                >
-                  {rawVsEmaDelta > 0 ? `+${rawVsEmaDelta}` : rawVsEmaDelta}
-                </span>
-              )}
-            </button>
-          </div>
-        </header>
-
-        {/* Row 2: Dedicated Solo Leveling Player Level Strip */}
-        {!hasHydrated ? (
-          <div
-            className="sys-panel rounded-xl px-3 py-2.5 space-y-2 animate-pulse"
-            aria-label="Loading hunter status"
+        <div className="flex max-w-[294px] shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleCopyBriefV2}
+            aria-label="Copy AI Coach Brief v2"
+            title="Copy AI Coach Brief v2"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-[var(--surface-1)] text-[var(--sys-accent-text,var(--sys-accent))] transition hover:border-white/25"
           >
-            <div className="flex items-center justify-between gap-2 min-w-0">
-              <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                <span
-                  className="font-[family-name:var(--font-rajdhani)] text-base font-bold leading-none shrink-0"
-                  style={{ color: "var(--sys-accent)" }}
-                >
-                  LV. --
-                </span>
-                <span className="h-4 w-16 rounded bg-[var(--surface-2)]" />
-                <span className="h-3.5 w-24 rounded bg-[var(--surface-2)]" />
-              </div>
-              <div className="shrink-0 flex items-center gap-1.5">
-                <span className="h-5 w-14 rounded-full bg-[var(--surface-2)]" />
-                <span className="h-5 w-20 rounded-full bg-[var(--surface-2)]" />
-              </div>
-            </div>
-            <div className="space-y-1">
-              <div className="h-1.5 w-full rounded-full bg-[var(--surface-2)]" />
-              <div className="flex items-center justify-between gap-2">
-                <span className="h-2.5 w-24 rounded bg-[var(--surface-2)]" />
-                <span className="h-2.5 w-20 rounded bg-[var(--surface-2)]" />
-              </div>
-            </div>
-          </div>
-        ) : (
-        <div className="sys-panel rounded-xl px-3 py-2.5 space-y-2">
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            <Link
-              href="/status"
-              className="flex items-center gap-1.5 min-w-0 flex-1"
-              title={`LV. ${lvl.level} · ${lvl.rank.title} · ${identity.jobClass} · Hunter Status`}
-            >
-              <span
-                className="font-[family-name:var(--font-rajdhani)] text-base font-bold leading-none shrink-0"
-                style={{ color: "var(--sys-accent)" }}
-              >
-                LV. {lvl.level}
+            <Copy className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleTapSync}
+            aria-label={
+              hasPendingSync
+                ? `Sync (${store.pendingSyncDates.length} pending)`
+                : "Sync Ledger & Health Connect"
+            }
+            className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-[var(--surface-1)] text-[var(--text-2)] transition hover:border-white/25"
+          >
+            <RefreshCw
+              className={`h-4 w-4 ${syncingLedger ? "animate-spin" : ""}`}
+            />
+            <span
+              className={`pointer-events-none absolute top-2 right-2 h-2 w-2 rounded-full ${
+                hasPendingSync ? "bg-amber-400" : "bg-emerald-400"
+              }`}
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDeckModal("weight")}
+            className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-white/12 bg-[var(--surface-1)] px-2.5 font-mono text-[12px] font-extrabold tabular-nums text-[var(--text-1)] transition hover:border-white/25"
+          >
+            <Scale className="h-3.5 w-3.5 text-[var(--sys-accent-text,var(--sys-accent))]" />
+            <span>{weightTrend.latestEmaKg.toFixed(1)} kg</span>
+          </button>
+        </div>
+      </header>
+
+      {/* 2. Player Identity & Daily Quest Strip (<= 134px) */}
+      <section className="sys-panel rounded-2xl p-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <Link
+            href="/status"
+            className="flex min-h-[44px] min-w-0 flex-1 flex-col justify-center rounded-xl px-1.5 transition hover:bg-white/[0.03]"
+          >
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono text-[13px] font-black text-[var(--sys-accent-text,var(--sys-accent))]">
+                LV.{lvl.level}
               </span>
-              <span
-                className="px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold uppercase shrink-0"
-                style={{
-                  backgroundColor: "rgba(var(--sys-rgb), 0.14)",
-                  borderColor: "rgba(var(--sys-rgb), 0.4)",
-                  color: "var(--sys-accent)",
-                }}
-              >
-                {lvl.rank.title}
-              </span>
-              <span className="truncate min-w-0 text-[11px] font-medium text-[var(--text-secondary)]">
+              <span className="truncate text-[13px] font-extrabold text-[var(--text-1)]">
                 {identity.jobClass}
               </span>
-            </Link>
-
-            <div className="shrink-0 flex items-center gap-1.5">
-              <Link
-                href="/status#store"
-                className="px-2 py-0.5 rounded-full bg-[#f59e0b]/12 border border-[#f59e0b]/40 font-mono tabular-nums text-[10px] font-semibold text-[#fbbf24] hover:bg-[#f59e0b]/20 transition-colors whitespace-nowrap"
-                title="Open System Store"
-              >
-                {identity.goldBalance.toLocaleString()} G
-              </Link>
-              <span
-                className={`px-2 py-0.5 rounded-full border font-mono tabular-nums text-[10px] font-semibold whitespace-nowrap ${
-                  fatigueChipStyle[identity.fatigueBand]
-                }`}
-                title={`Fatigue ${identity.fatigueScore}/100 · ${identity.fatigueBand}`}
-              >
-                FATIGUE {identity.fatigueScore}
-              </span>
             </div>
-          </div>
-
-          <Link href="/status" className="block space-y-1 group">
-            <div className="h-1.5 w-full rounded-full bg-[var(--surface-2)] overflow-hidden">
-              <div
-                className="h-full progress-blue mana-bar-fill transition-all duration-500"
-                style={{ width: `${Math.max(4, Math.round(lvl.progress))}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] transition-colors">
-              <span className="truncate min-w-0">
-                XP {lvl.xpIntoLevel}/{lvl.currentLevelXp} · {streakSummary.comboMultiplier}x
-              </span>
-              <span className="shrink-0">
-                {lvl.xpNeeded} XP to LV.{lvl.level + 1}
-              </span>
+            <div className="truncate font-mono text-[10px] text-[var(--text-3)]">
+              {identity.rankTitle} · {identity.equippedTitle.name}
             </div>
           </Link>
-        </div>
-        )}
 
-        {/* Compact [ ! DAILY QUEST · X/5 ] Trigger Strip */}
-        <motion.button
-          type="button"
-          whileTap={{ scale: 0.985 }}
-          onClick={() => {
-            playDailyQuestOpen();
-            setDailyQuestMode(dailyQuest.allDone ? "complete" : "briefing");
-            setDailyQuestOpen(true);
-          }}
-          className={`w-full px-3.5 py-2 rounded-xl border flex items-center justify-between gap-2.5 text-left transition-colors ${
-            dailyQuest.allDone
-              ? "bg-[#22c55e]/10 border-[#22c55e]/40"
-              : "sys-panel hover:border-[var(--border-accent)]"
-          }`}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <span
-              className={`font-[family-name:var(--font-rajdhani)] text-[11px] font-bold uppercase tracking-widest shrink-0 ${
-                dailyQuest.allDone ? "text-[#4ade80]" : ""
-              }`}
-              style={dailyQuest.allDone ? undefined : { color: "var(--sys-accent)" }}
-            >
-              [ ! ] DAILY QUEST
-            </span>
-            <div className="flex items-center gap-1">
-              {dailyQuest.items.map((q) => (
-                <span
-                  key={q.id}
-                  className={`h-1.5 w-3.5 rounded-full transition-colors ${
-                    q.done
-                      ? "bg-[#22c55e] shadow-[0_0_6px_rgba(34,197,94,0.65)]"
-                      : "bg-[var(--surface-3)]"
-                  }`}
-                />
-              ))}
+          <Link
+            href="/status#store"
+            className="flex min-h-[44px] shrink-0 items-center rounded-xl border border-amber-400/30 bg-amber-500/10 px-2.5 font-mono text-[11px] font-extrabold tabular-nums text-amber-200"
+          >
+            {identity.goldBalance.toLocaleString()} G
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => setDeckModal("readiness")}
+            className={`flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border px-2.5 font-mono text-[10px] font-bold uppercase ${fatigueToneClass}`}
+          >
+            <HeartPulse className="h-3.5 w-3.5" />
+            <span>FATIGUE {readiness.fatigueScore}</span>
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1 space-y-1 px-1">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-full w-full origin-left rounded-full transition-transform duration-300 will-change-transform"
+                style={{
+                  transform: `scaleX(${Math.max(0.02, Math.min(1, lvl.progress / 100))})`,
+                  background: "var(--sys-accent-text, var(--sys-accent))",
+                }}
+              />
+            </div>
+            <div className="truncate font-mono text-[10px] text-[var(--text-3)]">
+              Streak {streakSummary.activeStreak}d · Guard:{" "}
+              {vanguardGuardArmed ? "ARMED" : "SPENT"} · 30d:{" "}
+              {consistency30dPct}%
             </div>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0 font-mono text-[11px]">
-            <span
-              className={dailyQuest.allDone ? "text-[#4ade80] font-semibold" : "font-semibold"}
-              style={dailyQuest.allDone ? undefined : { color: "var(--sys-accent)" }}
-            >
-              {dailyQuest.completedCount}/{dailyQuest.totalCount}
+          <button
+            type="button"
+            onClick={() => {
+              playDailyQuestOpen();
+              setDailyQuestMode("system");
+              setDailyQuestOpen(true);
+            }}
+            className={`flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 font-mono text-[10px] font-bold uppercase ${
+              dailyQuest.allDone
+                ? "border-emerald-400/45 bg-emerald-500/18 text-emerald-200"
+                : tier1FloorMet
+                  ? "border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.14)] text-[var(--text-1)]"
+                  : "border-white/15 bg-white/[0.04] text-[var(--text-1)]"
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {tier1FloorMet ? "FLOOR OK" : "QUEST"} {dailyQuest.completedCount}/
+              {dailyQuest.totalCount}
             </span>
-            <ChevronRight size={13} className="text-[var(--text-muted)]" />
-          </div>
-        </motion.button>
-      </div>
+          </button>
+        </div>
+      </section>
 
-      {/* 2. ACTIVE DUNGEON BOSS ENCOUNTER (HERO CENTERPIECE) */}
+      {/* 3. Merged ActiveBossCard (<= 305px collapsed) */}
       <ActiveBossCard
         raid={raid}
-        armorBroken={armorBroken}
-        splitTitle={splitTitle}
+        splitLabel={splitShort}
+        arenaShortLabel={arenaShort}
+        contextShortLabel={contextShort}
+        modeShortLabel={modeShort}
+        armorBreak={armorBreak}
+        weaknessTags={weaknessTags}
+        crashOrFatAlert={crashOrFatAlert}
+        questFloorProteinG={questFloorProteinG(totals.targetProteinG)}
         estDamage={estDamage}
-        activeResume={activeResumeProgress}
-        workoutDoneToday={workoutDoneToday}
-        changeSplitOpen={changeSplitOpen}
-        onEnterGate={() => setCombatOpen(true)}
-        onToggleChangeSplit={() => setChangeSplitOpen((v) => !v)}
+        hasActiveSession={Boolean(activeResumeProgress)}
+        activeSessionDoneSets={activeResumeProgress?.checkedSets}
+        activeSessionTotalSets={activeResumeProgress?.totalSets}
+        isRestDay={Boolean(today.restDay)}
+        survivalFloorCleared={Boolean(today.survivalFloorCleared)}
+        vanguardGuardArmed={vanguardGuardArmed}
+        equippedTitleName={identity.equippedTitle.name}
+        fatigueBand={readiness.fatigueBand}
+        todayMovements={today.movements ?? []}
+        rawSteps={rawSteps}
+        hcStepsLive={Boolean(today.hcStepsLive)}
+        onClearSurvivalFloor={handleClear5mFloor}
+        onToggleRestDay={() => store.toggleRestDay()}
+        onLogMovement={handleQuickMove}
+        onRemoveMovement={(entryId) =>
+          store.removeMovementEntry(todayKey, entryId)
+        }
+        onOpenStepsModal={() => setDeckModal("steps")}
+        onStrike={() => setCombatOpen(true)}
       />
 
-      {/* 3. TACTICAL LOADOUT & QUICK STRIKE */}
-      <GateCard
-        today={today}
-        weekly={weekly}
-        igrisShieldedThisWeek={streakSummary.igrisShieldedThisWeek}
-        bellionUnlocked={bellionUnlocked}
-        workoutDoneToday={workoutDoneToday}
-        switchOpen={changeSplitOpen}
-        onClear5mFloor={handleClear5mFloor}
-        onQuickMove={handleQuickMove}
-      />
-
-      {/* OPTIONAL ACTIONABLE SYSTEM BANNERS */}
-      {((penaltyStatus.active && !penaltyStatus.clearedToday) ||
-        weeklyDebrief.shouldPromptBanner ||
-        store.coachBanner.trim() ||
-        sleepLowAlert ||
-        fatigueGuardAlert ||
-        wfhStasisAlert ||
-        deload.recommended ||
-        actionableDirective) && (
-        <div className="space-y-2.5">
-          {penaltyStatus.active && !penaltyStatus.clearedToday && (
-            <PenaltyQuestCard
-              missedDateKey={penaltyStatus.missedDateKey}
-              onClear={handleClearPenaltyQuest}
-            />
-          )}
-          {weeklyDebrief.shouldPromptBanner && (
-            <div
-              className="rounded-2xl px-4 py-3 border flex items-center justify-between gap-2.5"
-              style={{
-                backgroundColor: "rgba(var(--sys-rgb), 0.1)",
-                borderColor: "rgba(var(--sys-rgb), 0.42)",
-              }}
-            >
-              <div className="min-w-0">
-                <p
-                  className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-wider truncate"
-                  style={{ color: "var(--sys-accent)" }}
-                >
-                  SOVEREIGN WEEKLY DEBRIEF READY
-                </p>
-                <p className="text-[11px] text-[var(--text-secondary)] truncate">
-                  {weeklyDebrief.coreGatesCleared}/3 core gates · {weeklyDebrief.totalWorkouts} sessions · {weeklyDebrief.weightEmaKg} kg EMA
+      {/* 4. Single SystemTacticalDirective (<= 110px) + Optional Queue Expander */}
+      {(primaryDirective || queueItems.length > 0) && (
+        <section
+          data-testid="system-tactical-directive"
+          className={`rounded-2xl border p-2.5 ${
+            primaryDirective
+              ? directiveToneStyle
+              : "border-white/12 bg-[var(--surface-1)] text-[var(--text-1)]"
+          }`}
+        >
+          {primaryDirective ? (
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 font-mono text-[10px] font-extrabold tracking-wider uppercase">
+                  {primaryDirective.id === "shadow_guard" ? (
+                    <Wind className="h-3 w-3 shrink-0" />
+                  ) : primaryDirective.tone === "amber" ? (
+                    <AlertTriangle className="h-3 w-3 shrink-0" />
+                  ) : (
+                    <Sparkles className="h-3 w-3 shrink-0" />
+                  )}
+                  <span className="truncate">{primaryDirective.title}</span>
+                </div>
+                <p className="mt-0.5 text-[11px] leading-snug opacity-90">
+                  {primaryDirective.body}
                 </p>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    playSystemPing();
-                    setWeeklyDebriefOpen(true);
-                  }}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold border transition-opacity hover:opacity-90"
-                  style={{
-                    backgroundColor: "var(--sys-accent-2)",
-                    borderColor: "rgba(var(--sys-rgb), 0.55)",
-                    color: "var(--sys-cta-fg, #ffffff)",
-                  }}
-                >
-                  Open Report
-                </button>
-                <button
-                  type="button"
-                  onClick={() => store.dismissWeeklyDebrief(weeklyDebrief.weekKey)}
-                  className="w-7 h-7 rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                  aria-label="Dismiss weekly debrief banner"
-                >
-                  <X size={13} />
-                </button>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {primaryDirective.actionLabel && (
+                  <button
+                    type="button"
+                    onClick={handleDirectiveAction}
+                    className="min-h-[44px] rounded-xl border border-white/25 bg-black/30 px-2.5 font-mono text-[10px] font-bold uppercase text-white"
+                  >
+                    {primaryDirective.actionLabel}
+                  </button>
+                )}
+                {queueItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setQueueOpen((v) => !v)}
+                    aria-label="Toggle queued system advisories"
+                    className="flex min-h-[44px] items-center gap-1 rounded-xl border border-white/15 bg-black/25 px-2 font-mono text-[10px] font-bold"
+                  >
+                    <span>+{queueItems.length}</span>
+                    {queueOpen ? (
+                      <ChevronUp className="h-3 w-3" />
+                    ) : (
+                      <ChevronDown className="h-3 w-3" />
+                    )}
+                  </button>
+                )}
               </div>
             </div>
-          )}
-          {wfhStasisAlert && (
+          ) : (
             <button
               type="button"
-              onClick={(e) => handleQuickMove("brisk_walk", { x: e.clientX, y: e.clientY })}
-              className="w-full rounded-2xl px-4 py-3 border flex items-center justify-between gap-2 text-left transition-colors hover:opacity-90"
-              style={{
-                backgroundColor: "rgba(var(--sys-rgb), 0.09)",
-                borderColor: "rgba(var(--sys-rgb), 0.35)",
-              }}
+              onClick={() => setQueueOpen((v) => !v)}
+              className="flex min-h-[44px] w-full items-center justify-between gap-2 px-1 font-mono text-[11px] font-bold"
             >
-              <span className="text-xs font-medium" style={{ color: "var(--sys-accent)" }}>
-                WFH Stasis · 0 commute steps -&gt; 10m CG Loop Walk (+25 XP / +3k eq)
-              </span>
-              <ChevronRight size={14} className="shrink-0" style={{ color: "var(--sys-accent)" }} />
+              <span>System Queue ({queueItems.length} waiting)</span>
+              {queueOpen ? (
+                <ChevronUp className="h-4 w-4" />
+              ) : (
+                <ChevronDown className="h-4 w-4" />
+              )}
             </button>
           )}
-          {store.coachBanner.trim() && (
-            <div className="rounded-2xl px-4 py-3 bg-[var(--surface-1)] border border-[#f59e0b]/35 flex items-center justify-between gap-3">
-              <p className="text-xs text-[var(--text-primary)] leading-snug min-w-0">
-                <span className="font-semibold text-[#fbbf24] mr-1.5">System Note:</span>
-                {store.coachBanner}
-              </p>
-              <button
-                type="button"
-                onClick={dismissCoachBanner}
-                className="shrink-0 w-7 h-7 rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                aria-label="Dismiss system note"
-              >
-                <X size={13} />
-              </button>
-            </div>
-          )}
 
-          {sleepLowAlert && (
-            <div className="rounded-2xl px-4 py-3 bg-[#8b5cf6]/10 border border-[#8b5cf6]/35 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold text-[#c4b5fd]">
-                  BERU · SHORT SLEEP DETECTED ({today.sleepHours}h)
-                </p>
-                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  Switch to Low Mana (2 sets @ RIR 2-3) to protect recovery.
-                </p>
-              </div>
-              <button
-                onClick={handleToggleLowMana}
-                className="shrink-0 px-3 py-1.5 rounded-lg bg-[#8b5cf6] text-white text-xs font-semibold"
-              >
-                Low Mana
-              </button>
-            </div>
-          )}
-
-          {fatigueGuardAlert && lastEffort && (
-            <div className="rounded-2xl px-4 py-3 bg-[#8b5cf6]/10 border border-[#8b5cf6]/35 flex items-center justify-between gap-2.5">
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold text-[#c4b5fd]">
-                  {lastEffort.effort === "fatigued"
-                    ? "BERU · FATIGUE GUARD ACTIVE"
-                    : `BERU · ${lastEffort.consecutiveHard} HARD SESSIONS LOGGED`}
-                </p>
-                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  Take 2 recovery sets (Low Mana) or clear a 5m Floor today.
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  onClick={handleToggleLowMana}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#8b5cf6] text-white text-xs font-semibold"
-                >
-                  Low Mana
-                </button>
-                <button
-                  onClick={(e) => handleClear5mFloor({ x: e.clientX, y: e.clientY })}
-                  className="px-2.5 py-1.5 rounded-lg bg-[var(--surface-2)] text-[#4ade80] text-xs font-medium"
-                >
-                  5m Floor
-                </button>
-              </div>
-            </div>
-          )}
-
-          {deload.recommended && (
-            <div className="rounded-2xl px-4 py-3 bg-[#f59e0b]/10 border border-[#f59e0b]/35 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold text-[#fbbf24]">
-                  RECOVERY GATE · DELOAD DUE
-                </p>
-                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  {deload.reason} Rotate Block 1 &lt;-&gt; Block 2 after deload.
-                </p>
-              </div>
-              <button
-                onClick={() => {
-                  store.markDeloadWeek();
-                  playSystemPing();
-                  addToast({
-                    title: "DELOAD WEEK STARTED",
-                    message: "Switched to RIR 2-3 recovery volume for 7 days.",
-                    variant: "info",
-                  });
-                }}
-                className="shrink-0 px-3 py-1.5 rounded-lg bg-[var(--surface-2)] text-xs font-medium text-[var(--text-primary)]"
-              >
-                Deload
-              </button>
-            </div>
-          )}
-
-          {actionableDirective && (
-            <div
-              className={`rounded-2xl px-4 py-3 border flex items-center justify-between gap-3 ${
-                actionableDirective.soldier === "Beru"
-                  ? "bg-[#8b5cf6]/10 border-[#8b5cf6]/35"
-                  : actionableDirective.soldier === "Tusk"
-                    ? "bg-[#f59e0b]/10 border-[#f59e0b]/35"
-                    : "bg-[var(--surface-1)] border-[var(--border-subtle)]"
-              }`}
-            >
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold text-[var(--text-primary)]">
-                  {actionableDirective.title}
-                </p>
-                <p className="text-xs text-[var(--text-secondary)] leading-snug mt-0.5">
-                  {actionableDirective.message}
-                </p>
-              </div>
-              {actionableDirective.actionLabel && (
-                <button
-                  onClick={handleDirectiveAction}
-                  className="shrink-0 px-3 py-1.5 rounded-lg bg-[var(--surface-2)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-3)]"
-                >
-                  {actionableDirective.actionKind === "seal_whey"
-                    ? "Add Whey+Skyr"
-                    : actionableDirective.actionKind === "lock_skip"
-                      ? "Close OMAD"
-                      : actionableDirective.actionKind === "floor_5m"
-                        ? "5m Floor"
-                        : "De-bloat meal"}
-                </button>
+          {queueOpen && queueItems.length > 0 && (
+            <div className="mt-2 space-y-2 border-t border-white/15 pt-2">
+              {queueItems.map((q) =>
+                q.kind === "recovery" ? (
+                  <RecoveryGateCard
+                    key={q.id}
+                    missedDateKey={penaltyStatus.missedDateKey}
+                    lowMana={store.lowMana}
+                    amnestyBlocks={store.amnestyBlocks ?? 2}
+                    amnestyPaused={penaltyStatus.amnestyPaused}
+                    consistency30dPct={consistency30dPct}
+                    currentHour={currentHour}
+                    onClear={handleClearRecoveryGate}
+                    onActivateAmnesty={() => {
+                      const res = store.activateAmnestyPause(
+                        penaltyStatus.missedDateKey ?? undefined
+                      );
+                      addToast({
+                        title: res.ok
+                          ? "2-Day Amnesty Activated"
+                          : "Amnesty Unavailable",
+                        message: res.ok
+                          ? `Remaining blocks: ${res.remaining}`
+                          : res.reason,
+                        variant: res.ok ? "info" : "warning",
+                      });
+                    }}
+                  />
+                ) : (
+                  <div
+                    key={q.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-white/12 bg-black/30 px-2.5 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11px] font-bold">{q.title}</div>
+                      <div className="text-[10px] opacity-80">{q.detail}</div>
+                    </div>
+                    {q.kind === "debrief" && (
+                      <button
+                        type="button"
+                        onClick={() => setWeeklyDebriefOpen(true)}
+                        className="min-h-[44px] shrink-0 rounded-lg border border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.18)] text-[var(--text-1)] px-2.5 font-mono text-[10px] font-bold uppercase"
+                      >
+                        Open
+                      </button>
+                    )}
+                  </div>
+                )
               )}
             </div>
           )}
-        </div>
+        </section>
       )}
 
-      {/* 4. TODAY'S VITALS STRIP & RITUALS */}
+      {/* 5. VitalsStrip (2x2 56px KPI grid = 120px + 44px Ritual row -> Fold-1 closes <= 805px) */}
       <VitalsStrip
-        todayKey={todayKey}
-        today={today}
-        totals={totals}
+        effectiveSteps={effectiveSteps}
         rawSteps={rawSteps}
         sportStepEquiv={sportStepEquiv}
-        effectiveSteps={effectiveSteps}
-        stepTarget={store.stepTarget}
-        onOpenSteps={() => setStepsSheetOpen(true)}
+        stepTarget={store.stepTarget || 12000}
+        hcStepsLive={Boolean(today.hcStepsLive)}
+        swimBeforeLiftViolation={Boolean(today.swimBeforeLiftViolation)}
+        totals={totals}
+        todayPages={todayPages}
+        readingMin={readingMin}
+        readingDmg={readingDmg}
+        waterLiters={today.waterLiters ?? (today.waterDone ? 4 : 0)}
+        waterDone={Boolean(today.waterDone)}
+        electrolytesDone={Boolean(today.electrolytesDone)}
+        creatineDone={Boolean(today.creatineDone)}
+        sleepHours={today.sleepUnionHours ?? today.sleepHours ?? null}
+        sleepDebtHours7d={readiness.sleepDebtHours7d}
+        hasHighSodiumLink={Boolean(
+          today.highSodiumRaidDate === todayKey ||
+            (today.foods ?? []).some((f) => f.isAbsRaid)
+        )}
+        currentHour={currentHour}
+        onOpenSteps={() => setDeckModal("steps")}
         onOpenFuel={() => setFuelSheetOpen(true)}
+        onOpenReading={() => {
+          setReadingSheetMode("log");
+          setReadingSheetOpen(true);
+        }}
+        onOpenReadiness={() => setDeckModal("readiness")}
+        onStepWater={(delta = 1) => store.stepWaterLiters(delta)}
         onToggleRitual={handleRitual}
       />
 
-      {/* 5. FUEL CARD */}
+      {/* -------------------- FOLD-2 (BELOW THE FOLD) -------------------- */}
+      {activeResumeProgress && (
+        <ActiveResumeBanner
+          activeSession={activeResumeProgress.sess}
+          onResume={() => setCombatOpen(true)}
+        />
+      )}
+
       <FuelCard
         todayKey={todayKey}
-        today={today}
-        totals={totals}
-        weeklyAvgKcal={weeklyAvgKcal}
-        calorieBank={calorieBank}
-        dinnerOutMode={dinnerOutMode}
-        fastingLabel={fastingLabel}
-        onOpenFuelSheet={() => setFuelSheetOpen(true)}
+        fuelDateKey={fuelDateKey}
+        day={fuelDay}
+        totals={fuelTotals}
+        context={store.context}
+        contextShortLabel={contextShort}
+        weeklyBankKcal={calorieBank.bufferKcal}
+        frequentFoods={frequentFoods}
+        yesterdayFoodCount={(yesterdayRec?.foods ?? []).length}
+        onSelectFuelDateKey={(nextKey) =>
+          setFuelDateOverride(nextKey === todayKey ? null : nextKey)
+        }
+        onOpenFuelModal={() => setFuelSheetOpen(true)}
         onOpenMealPlan={() => setMealPlanOpen(true)}
-        onFoodChip={handleFoodChip}
-        onLockDinnerSkip={handleLockDinnerSkip}
+        onLogFoodPreset={(presetId, mult, slot, dateKey) => {
+          const res = store.logFoodPreset(presetId, mult, slot, dateKey);
+          playQuestComplete();
+          addToast({
+            title: res.label,
+            message: `+${res.xpAwarded} XP`,
+            variant: "success",
+            duration: 2000,
+          });
+        }}
+        onUpdateFoodMultiplier={(dateKey, entryId, nextMult) =>
+          store.updateFoodEntryMultiplier(dateKey, entryId, nextMult)
+        }
+        onRemoveFood={(dateKey, entryId) =>
+          store.removeFoodEntry(dateKey, entryId)
+        }
+        onRepeatYesterday={() => {
+          const res = store.repeatYesterdayMeals(fuelDateKey);
+          playQuestComplete();
+          addToast({
+            title: `Repeated ${res.count} meals`,
+            message: `${res.totalKcal} kcal · ${res.totalProteinG}g P`,
+            variant: "success",
+          });
+        }}
+        onToggleDinnerOut={(enabled) => store.setTodayDinnerOutMode(enabled)}
+        onLockDinnerSkip={() => {
+          const res = store.lockDinnerSkip();
+          if (!res.alreadyLocked) {
+            addToast({
+              title: "OMAD Window Sealed",
+              message: `+${res.xpAwarded} XP · Swiggy intercepted`,
+              variant: "quest",
+            });
+          }
+        }}
+        onRequestUnlockIntent={() => setDeckModal("omad_unlock")}
+        currentHour={currentHour}
       />
 
-      {/* 5. READING CARD */}
       <ReadingCard
-        today={today}
+        todayKey={todayKey}
         activeBook={activeBook}
         todayPages={todayPages}
         readingMin={readingMin}
-        readingDone={readingDone}
+        todayLogs={today.readingLogs ?? []}
         readingStreak={readingStreak}
+        redGateChallenge={store.activeRedGateKeyChallenge}
+        currentHour={currentHour}
+        onLogPagesDelta={(bookId, delta) => store.logBookPagesDelta(bookId, delta)}
+        onRemoveReadingEntry={(dateKey, entryId) =>
+          store.removeReadingEntry(dateKey, entryId)
+        }
         onOpenReadingSheet={(mode) => {
           setReadingSheetMode(mode);
           setReadingSheetOpen(true);
         }}
       />
 
-      {/* MODULAR BOTTOM SHEETS */}
+      {/* Modals & Sub-Sheets */}
+      <DeckModals
+        activeModal={deckModal}
+        onClose={() => setDeckModal("none")}
+        onSwitchModal={(next) => setDeckModal(next)}
+        onOpenFuelForProtein={() => setFuelSheetOpen(true)}
+        fuelDateKey={fuelDateKey}
+        briefFallbackText={briefFallbackText}
+      />
+
       <DailyQuestModal
         open={dailyQuestOpen}
         mode={dailyQuestMode}
         onClose={() => setDailyQuestOpen(false)}
         status={dailyQuest}
-        igrisShieldedThisWeek={streakSummary.igrisShieldedThisWeek}
+        vanguardGuardArmed={vanguardGuardArmed}
         waterDone={Boolean(today.waterDone)}
+        waterLiters={today.waterLiters ?? 0}
         electrolytesDone={Boolean(today.electrolytesDone)}
         creatineDone={Boolean(today.creatineDone)}
+        currentHour={currentHour}
+        missedDateKey={penaltyStatus.missedDateKey}
+        penaltyActive={penaltyStatus.active}
+        lowMana={store.lowMana}
+        amnestyBlocks={store.amnestyBlocks ?? 2}
+        consistency30dPct={consistency30dPct}
+        onClearRecoveryGate={handleClearRecoveryGate}
+        onActivateAmnesty={() =>
+          store.activateAmnestyPause(penaltyStatus.missedDateKey ?? undefined)
+        }
         onActionQuest={handleDailyQuestAction}
         onToggleRitual={handleRitual}
-        penaltyStatus={penaltyStatus}
-        onClearPenaltyQuest={handleClearPenaltyQuest}
+        onClaimSweep={() => claimDailyQuestSweep()}
+        sweepClaimed={Boolean(today.dailyQuestSweepXpAwarded)}
       />
-      {weeklyDebriefOpen && (
-        <WeeklyDebriefModal
-          open
-          onClose={() => setWeeklyDebriefOpen(false)}
-        />
-      )}
-      {combatOpen && (
-        <CombatSheet open onClose={() => setCombatOpen(false)} />
-      )}
-      {fuelSheetOpen && (
-        <FuelSheet open onClose={() => setFuelSheetOpen(false)} />
-      )}
-      {mealPlanOpen && (
-        <MealPlanSheet open onClose={() => setMealPlanOpen(false)} />
-      )}
-      {readingSheetOpen && (
-        <ReadingSheet
-          open
-          onClose={() => setReadingSheetOpen(false)}
-          initialMode={readingSheetMode}
-        />
-      )}
 
-      <DeckModals
-        todayKey={todayKey}
-        samsungSteps={rawSteps}
-        weightTrend={weightTrend}
-        weightEditorOpen={weightEditorOpen}
-        onCloseWeight={() => setWeightEditorOpen(false)}
-        stepsSheetOpen={stepsSheetOpen}
-        onCloseSteps={() => setStepsSheetOpen(false)}
-        contextSheetOpen={contextSheetOpen}
-        onCloseContext={() => setContextSheetOpen(false)}
-        onQuickMove={handleQuickMove}
-        onToggleLowMana={handleToggleLowMana}
+      <CombatSheet open={combatOpen} onClose={() => setCombatOpen(false)} />
+      <FuelSheet
+        open={fuelSheetOpen}
+        onClose={() => setFuelSheetOpen(false)}
+        initialTab="quick"
       />
-    </div>
+      <MealPlanSheet
+        open={mealPlanOpen}
+        onClose={() => setMealPlanOpen(false)}
+      />
+      <ReadingSheet
+        open={readingSheetOpen}
+        onClose={() => setReadingSheetOpen(false)}
+        initialMode={readingSheetMode}
+      />
+      <WeeklyDebriefModal
+        open={weeklyDebriefOpen}
+        onClose={() => setWeeklyDebriefOpen(false)}
+      />
+    </main>
   );
 }

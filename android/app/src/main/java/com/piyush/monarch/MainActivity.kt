@@ -2,15 +2,20 @@ package com.piyush.monarch
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -34,15 +39,27 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
-import java.io.FileInputStream
-import java.io.InputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private lateinit var rootContainer: FrameLayout
+
+    private val openModalCount = AtomicInteger(0)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingBackFallback: Runnable? = null
+    private var otaBootWatchdog: Runnable? = null
 
     @Volatile
-    private var openModalCount: Int = 0
+    private var otaBootConfirmed: Boolean = false
+
+    @Volatile
+    private var pendingRollbackNotice: JSONObject? = null
+
+    private var cachedSupportsPrimitives: Boolean = false
+    private var cachedHasVibrator: Boolean = false
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
@@ -65,21 +82,23 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    private fun appPrefs() = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Apply any staged OTA bundle cleanly before WebView loads initial page.
+        // Apply any staged OTA bundle atomically before WebView serves initial route.
         OtaUpdater.activatePendingIfAvailable(this)
         RestTimerReceiver.ensureChannel(this)
         requestNotificationPermissionIfNeeded()
+        cacheVibratorCapabilities()
 
-        val bgColor = Color.parseColor("#04070F")
+        val initialHex = appPrefs().getString(KEY_THEME_SURFACE0, DEFAULT_SURFACE0_HEX) ?: DEFAULT_SURFACE0_HEX
+        val bgColor = parseSafeColor(initialHex)
+
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-        insetsController.isAppearanceLightStatusBars = false
-        insetsController.isAppearanceLightNavigationBars = false
-        window.decorView.setBackgroundColor(bgColor)
+        applySystemColorsInternal(bgColor)
 
         webView = WebView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -105,7 +124,7 @@ class MainActivity : AppCompatActivity() {
         webView.webChromeClient = WebChromeClient()
         webView.webViewClient = MonarchWebViewClient()
 
-        val rootContainer = FrameLayout(this).apply {
+        rootContainer = FrameLayout(this).apply {
             setBackgroundColor(bgColor)
             addView(webView)
         }
@@ -131,7 +150,21 @@ class MainActivity : AppCompatActivity() {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (openModalCount > 0) {
+                    if (openModalCount.get() > 0) {
+                        cancelBackFallback()
+                        val fallback = Runnable {
+                            pendingBackFallback = null
+                            if (isFinishing || isDestroyed) return@Runnable
+                            openModalCount.set(0)
+                            if (webView.canGoBack()) {
+                                webView.goBack()
+                            } else {
+                                isEnabled = false
+                                onBackPressedDispatcher.onBackPressed()
+                            }
+                        }
+                        pendingBackFallback = fallback
+                        mainHandler.postDelayed(fallback, BACK_FALLBACK_TIMEOUT_MS)
                         dispatchJsEvent("monarch:back", JSONObject())
                         return
                     }
@@ -145,13 +178,72 @@ class MainActivity : AppCompatActivity() {
             }
         )
 
-        webView.loadUrl(BASE_URL)
+        loadBundleWithWatchdog()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isAppInForeground.set(true)
+        dispatchJsEvent("monarch:resume", JSONObject())
+    }
+
+    override fun onPause() {
+        isAppInForeground.set(false)
+        super.onPause()
     }
 
     override fun onDestroy() {
+        isAppInForeground.set(false)
+        cancelOtaWatchdog()
+        cancelBackFallback()
         webView.removeJavascriptInterface("MonarchNative")
         webView.destroy()
         super.onDestroy()
+    }
+
+    private fun loadBundleWithWatchdog() {
+        cancelOtaWatchdog()
+        otaBootConfirmed = false
+        if (OtaUpdater.hasActiveBundle(this)) {
+            val allowed = OtaUpdater.beginBootAttempt(this)
+            if (!allowed) {
+                performOtaRollback("Repeated unconfirmed OTA boot", reload = false)
+            } else {
+                val watchdog = Runnable {
+                    if (isFinishing || isDestroyed || otaBootConfirmed) return@Runnable
+                    performOtaRollback("OTA boot watchdog timeout (8s)", reload = true)
+                }
+                otaBootWatchdog = watchdog
+                mainHandler.postDelayed(watchdog, OTA_BOOT_WATCHDOG_MS)
+            }
+        }
+        webView.loadUrl(BASE_URL)
+    }
+
+    private fun cancelOtaWatchdog() {
+        otaBootWatchdog?.let { mainHandler.removeCallbacks(it) }
+        otaBootWatchdog = null
+    }
+
+    private fun cancelBackFallback() {
+        pendingBackFallback?.let { mainHandler.removeCallbacks(it) }
+        pendingBackFallback = null
+    }
+
+    private fun performOtaRollback(reason: String, reload: Boolean) {
+        cancelOtaWatchdog()
+        val (restoredVersion, cause) = OtaUpdater.rollbackOta(this, reason)
+        pendingRollbackNotice = JSONObject().apply {
+            put("restoredVersion", restoredVersion ?: JSONObject.NULL)
+            put("reason", cause)
+        }
+        if (reload) {
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                webView.clearCache(true)
+                webView.loadUrl(BASE_URL)
+            }
+        }
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -184,6 +276,77 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun parseSafeColor(hex: String): Int {
+        return try {
+            Color.parseColor(hex.trim())
+        } catch (_: Exception) {
+            Color.parseColor(DEFAULT_SURFACE0_HEX)
+        }
+    }
+
+    private fun applySystemColorsInternal(color: Int) {
+        val r = Color.red(color) / 255.0
+        val g = Color.green(color) / 255.0
+        val b = Color.blue(color) / 255.0
+        val luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        val isLight = luminance > 0.55
+
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+        insetsController.isAppearanceLightStatusBars = isLight
+        insetsController.isAppearanceLightNavigationBars = isLight
+        window.decorView.setBackgroundColor(color)
+        @Suppress("DEPRECATION")
+        run {
+            window.statusBarColor = color
+            window.navigationBarColor = color
+        }
+        if (::rootContainer.isInitialized) {
+            rootContainer.setBackgroundColor(color)
+        }
+        if (::webView.isInitialized) {
+            webView.setBackgroundColor(color)
+        }
+    }
+
+    private fun resolveVibrator(): Vibrator? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Vibrator::class.java)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun cacheVibratorCapabilities() {
+        val vibrator = resolveVibrator()
+        if (vibrator == null || !vibrator.hasVibrator()) {
+            cachedHasVibrator = false
+            cachedSupportsPrimitives = false
+            return
+        }
+        cachedHasVibrator = true
+        cachedSupportsPrimitives = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                vibrator.areAllPrimitivesSupported(
+                    VibrationEffect.Composition.PRIMITIVE_CLICK,
+                    VibrationEffect.Composition.PRIMITIVE_TICK,
+                    VibrationEffect.Composition.PRIMITIVE_THUD,
+                    VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+                    VibrationEffect.Composition.PRIMITIVE_QUICK_FALL,
+                    VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+                )
+            } catch (_: Exception) {
+                false
+            }
+        } else {
+            false
+        }
+    }
+
     private fun openHealthConnectPlayStore() {
         val providerPackage = "com.google.android.apps.healthdata"
         val marketIntent = Intent(
@@ -213,28 +376,133 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun triggerVibration(kind: String) {
-        val effect = when (kind) {
-            "tick" -> VibrationEffect.createOneShot(15L, VibrationEffect.DEFAULT_AMPLITUDE)
-            "set", "heavy", "crit" ->
-                VibrationEffect.createOneShot(40L, VibrationEffect.DEFAULT_AMPLITUDE)
-            "quest", "seal" ->
-                VibrationEffect.createWaveform(longArrayOf(0L, 35L, 35L, 65L), -1)
-            "levelup" ->
-                VibrationEffect.createWaveform(longArrayOf(0L, 50L, 35L, 50L, 35L, 110L), -1)
-            else -> VibrationEffect.createOneShot(20L, VibrationEffect.DEFAULT_AMPLITUDE)
+        if (!cachedHasVibrator) return
+        val hapticMode = appPrefs().getString(KEY_HAPTIC_MODE, "full") ?: "full"
+        if (hapticMode == "off") return
+
+        val vibrator = resolveVibrator() ?: return
+        val scale = if (hapticMode == "subtle") 0.45f else 1.0f
+
+        val isMediaCue = when (kind) {
+            "quest", "seal", "omad_seal", "levelup", "boss_shatter", "shatter",
+            "shadow_arise", "arise", "fail" -> true
+            else -> false
         }
 
+        val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && cachedSupportsPrimitives) {
+            buildCompositionEffect(kind, scale)
+        } else {
+            buildWaveformFallbackEffect(kind, scale)
+        } ?: return
+
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val vm = getSystemService(VibratorManager::class.java)
-                vm?.defaultVibrator?.vibrate(effect)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val usage = if (isMediaCue) {
+                    VibrationAttributes.USAGE_MEDIA
+                } else {
+                    VibrationAttributes.USAGE_TOUCH
+                }
+                val attrs = VibrationAttributes.Builder().setUsage(usage).build()
+                vibrator.vibrate(effect, attrs)
             } else {
-                @Suppress("DEPRECATION")
-                val vibrator = getSystemService(Vibrator::class.java)
-                vibrator?.vibrate(effect)
+                vibrator.vibrate(effect)
             }
         } catch (_: Exception) {
             // Haptics optional
+        }
+    }
+
+    private fun buildCompositionEffect(kind: String, scale: Float): VibrationEffect? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        val comp = VibrationEffect.startComposition()
+        fun s(base: Float): Float = (base * scale).coerceIn(0.15f, 1.0f)
+
+        when (kind) {
+            "tick" -> {
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, s(0.55f))
+            }
+            "set", "heavy", "crit" -> {
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, s(0.85f))
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, s(0.70f), 25)
+            }
+            "quest" -> {
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, s(0.75f))
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, s(0.95f), 35)
+            }
+            "seal", "omad_seal" -> {
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, s(0.82f))
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_FALL, s(0.75f), 45)
+            }
+            "boss_shatter", "shatter" -> {
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, s(1.0f))
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_FALL, s(0.90f), 30)
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, s(1.0f), 45)
+            }
+            "levelup" -> {
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, s(0.80f))
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, s(0.90f), 45)
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, s(1.0f), 40)
+            }
+            "shadow_arise", "arise" -> {
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, s(0.68f))
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, s(0.85f), 40)
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, s(0.95f), 35)
+            }
+            "fail" -> {
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, s(0.78f))
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_FALL, s(0.72f), 60)
+            }
+            "urge" -> {
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, s(0.45f))
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, s(0.55f), 70)
+            }
+            else -> {
+                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, s(0.60f))
+            }
+        }
+        return comp.compose()
+    }
+
+    private fun buildWaveformFallbackEffect(kind: String, scale: Float): VibrationEffect {
+        fun amp(base: Int): Int = (base * scale).toInt().coerceIn(25, 255)
+        return when (kind) {
+            "tick" -> VibrationEffect.createOneShot(14L, amp(120))
+            "set", "heavy", "crit" -> VibrationEffect.createWaveform(
+                longArrayOf(0L, 18L, 25L, 26L),
+                intArrayOf(0, amp(190), 0, amp(220)),
+                -1
+            )
+            "quest" -> VibrationEffect.createWaveform(
+                longArrayOf(0L, 28L, 35L, 48L),
+                intArrayOf(0, amp(170), 0, amp(230)),
+                -1
+            )
+            "seal", "omad_seal" -> VibrationEffect.createWaveform(
+                longArrayOf(0L, 36L, 40L, 60L),
+                intArrayOf(0, amp(210), 0, amp(180)),
+                -1
+            )
+            "boss_shatter", "shatter" -> VibrationEffect.createWaveform(
+                longArrayOf(0L, 45L, 30L, 40L, 35L, 75L),
+                intArrayOf(0, amp(255), 0, amp(220), 0, amp(255)),
+                -1
+            )
+            "levelup", "shadow_arise", "arise" -> VibrationEffect.createWaveform(
+                longArrayOf(0L, 40L, 35L, 45L, 35L, 85L),
+                intArrayOf(0, amp(180), 0, amp(220), 0, amp(255)),
+                -1
+            )
+            "fail" -> VibrationEffect.createWaveform(
+                longArrayOf(0L, 35L, 55L, 50L),
+                intArrayOf(0, amp(180), 0, amp(140)),
+                -1
+            )
+            "urge" -> VibrationEffect.createWaveform(
+                longArrayOf(0L, 16L, 70L, 24L),
+                intArrayOf(0, amp(110), 0, amp(130)),
+                -1
+            )
+            else -> VibrationEffect.createOneShot(18L, amp(140))
         }
     }
 
@@ -253,6 +521,31 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun haptic(kind: String) {
             triggerVibration(kind)
+        }
+
+        @JavascriptInterface
+        fun setAudioPrefs(audioMuted: Boolean, hapticMode: String) {
+            val normalizedMode = when (hapticMode.trim().lowercase()) {
+                "subtle", "off" -> hapticMode.trim().lowercase()
+                else -> "full"
+            }
+            appPrefs().edit()
+                .putBoolean(KEY_AUDIO_MUTED, audioMuted)
+                .putString(KEY_HAPTIC_MODE, normalizedMode)
+                .apply()
+        }
+
+        @JavascriptInterface
+        fun setSystemThemeColor(surface0Hex: String) {
+            val clean = surface0Hex.trim()
+            if (!clean.matches(Regex("^#[0-9a-fA-F]{6}$"))) return
+            appPrefs().edit().putString(KEY_THEME_SURFACE0, clean).apply()
+            val color = parseSafeColor(clean)
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    applySystemColorsInternal(color)
+                }
+            }
         }
 
         @JavascriptInterface
@@ -278,14 +571,66 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun canScheduleExactAlarms(): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+            return getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
+        }
+
+        @JavascriptInterface
+        fun openExactAlarmSettings() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                try {
+                    val intent = Intent(
+                        Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        Uri.parse("package:$packageName")
+                    )
+                    startActivity(intent)
+                } catch (_: Exception) {
+                    try {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                    } catch (_: Exception) {
+                        // Settings activity unavailable
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun setOpenModalCount(count: Int) {
-            openModalCount = count.coerceAtLeast(0)
+            openModalCount.set(count.coerceAtLeast(0))
+            mainHandler.post { cancelBackFallback() }
+        }
+
+        @JavascriptInterface
+        fun notifyAppBooted() {
+            otaBootConfirmed = true
+            mainHandler.post { cancelOtaWatchdog() }
+            OtaUpdater.confirmAppBooted(this@MainActivity)
+            val pendingNotice = pendingRollbackNotice
+            if (pendingNotice != null) {
+                pendingRollbackNotice = null
+                dispatchJsEvent("monarch:ota-rollback", pendingNotice)
+            }
+        }
+
+        @JavascriptInterface
+        fun reportBootCrash(reason: String) {
+            if (!OtaUpdater.hasActiveBundle(this@MainActivity)) return
+            performOtaRollback(reason.takeIf { it.isNotBlank() } ?: "JS boot crash", reload = true)
         }
 
         @JavascriptInterface
         fun checkOtaUpdate() {
+            checkOtaUpdateWithNotify(false)
+        }
+
+        @JavascriptInterface
+        fun checkOtaUpdateWithNotify(manual: Boolean) {
             OtaUpdater.checkAndDownload(
                 context = this@MainActivity,
+                manual = manual,
                 onReady = { version ->
                     dispatchJsEvent(
                         "monarch:ota-ready",
@@ -314,7 +659,7 @@ class MainActivity : AppCompatActivity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (activated) {
                     webView.clearCache(true)
-                    webView.loadUrl(BASE_URL)
+                    loadBundleWithWatchdog()
                 } else {
                     dispatchJsEvent(
                         "monarch:ota-status",
@@ -389,41 +734,20 @@ class MainActivity : AppCompatActivity() {
                 return notFoundResponse()
             }
 
-            val useOta = OtaUpdater.hasActiveBundle(this@MainActivity)
-            for (relPath in candidates) {
-                val stream = openBundleStream(relPath, useOta) ?: continue
-                val mimeType = mimeTypeFor(relPath)
-                val encoding = if (isTextMime(mimeType)) "utf-8" else null
-                val headers = mutableMapOf<String, String>()
-                headers["Access-Control-Allow-Origin"] = "https://monarch.local"
-                if (mimeType == "text/html" || mimeType == "text/plain" || mimeType == "application/json") {
-                    headers["Cache-Control"] = "no-store"
-                } else {
-                    headers["Cache-Control"] = "public, max-age=31536000, immutable"
-                }
-                return WebResourceResponse(mimeType, encoding, 200, "OK", headers, stream)
-            }
+            val opened = OtaUpdater.openBundleStream(this@MainActivity, candidates)
+                ?: return notFoundResponse()
 
-            return notFoundResponse()
-        }
-
-        private fun openBundleStream(relPath: String, useOta: Boolean): InputStream? {
-            if (useOta) {
-                val activeFile = OtaUpdater.resolveActiveFile(this@MainActivity, relPath)
-                if (activeFile != null) {
-                    return try {
-                        FileInputStream(activeFile)
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-                return null
+            val (stream, relPath) = opened
+            val mimeType = mimeTypeFor(relPath)
+            val encoding = if (isTextMime(mimeType)) "utf-8" else null
+            val headers = mutableMapOf<String, String>()
+            headers["Access-Control-Allow-Origin"] = "https://monarch.local"
+            if (mimeType == "text/html" || mimeType == "text/plain" || mimeType == "application/json") {
+                headers["Cache-Control"] = "no-store"
+            } else {
+                headers["Cache-Control"] = "public, max-age=31536000, immutable"
             }
-            return try {
-                assets.open("www/$relPath")
-            } catch (_: Exception) {
-                null
-            }
+            return WebResourceResponse(mimeType, encoding, 200, "OK", headers, stream)
         }
 
         private fun openExternalUri(uri: Uri) {
@@ -475,6 +799,7 @@ class MainActivity : AppCompatActivity() {
                 "svg" -> "image/svg+xml"
                 "ico" -> "image/x-icon"
                 "webp" -> "image/webp"
+                "ogg" -> "audio/ogg"
                 else -> "application/octet-stream"
             }
         }
@@ -499,5 +824,15 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val LOCAL_HOST = "monarch.local"
         private const val BASE_URL = "https://monarch.local/"
+        const val PREFS_NAME = "monarch_prefs"
+        const val KEY_AUDIO_MUTED = "audioMuted"
+        const val KEY_HAPTIC_MODE = "hapticMode"
+        private const val KEY_THEME_SURFACE0 = "themeSurface0"
+        private const val DEFAULT_SURFACE0_HEX = "#04070F"
+        private const val BACK_FALLBACK_TIMEOUT_MS = 300L
+        private const val OTA_BOOT_WATCHDOG_MS = 8_000L
+
+        @JvmField
+        val isAppInForeground: AtomicBoolean = AtomicBoolean(false)
     }
 }

@@ -1,378 +1,673 @@
 "use client";
 
-import { motion } from "framer-motion";
-import { ChevronDown, ChevronUp, ShieldAlert, Sparkles, Swords } from "lucide-react";
-import type { BossSigilId, DungeonRaidState } from "@/lib/boss-engine";
-import { haptic } from "@/lib/sounds";
+import { useState } from "react";
+import Link from "next/link";
+import {
+  Swords,
+  ChevronDown,
+  ChevronUp,
+  Sparkles,
+  ShieldAlert,
+  ShieldCheck,
+  Footprints,
+  Moon,
+  RotateCcw,
+  AlertTriangle,
+} from "lucide-react";
+import { BossAuraCanvas } from "@/components/vfx/BossAuraCanvas";
+import { BossLoadoutDrawer } from "@/components/deck/GateCard";
+import {
+  formatWeaknessTag,
+  type BossSigilId,
+  type DungeonRaidState,
+} from "@/lib/boss-engine";
+import type {
+  ArmorBreakTier,
+  BossPhase,
+  MovementKind,
+  MovementLogEntry,
+} from "@/lib/store/types";
+import { emitVfx } from "@/lib/vfx-bus";
+import { dispatchCue, haptic } from "@/lib/sounds";
 
-function getBossRankLabel(floor: number): {
-  label: string;
-  toneClass: string;
-} {
-  if (floor >= 100) {
-    return {
-      label: "ARCHITECT",
-      toneClass: "bg-[#f59e0b]/18 border-[#f59e0b]/55 text-[#fcd34d]",
-    };
-  }
-  if (floor >= 85) {
-    return {
-      label: "MONARCH",
-      toneClass: "bg-[#a855f7]/20 border-[#a855f7]/55 text-[#d8b4fe]",
-    };
-  }
-  if (floor >= 65) {
-    return {
-      label: "S-RANK",
-      toneClass: "bg-[#ef4444]/18 border-[#ef4444]/55 text-[#fca5a5]",
-    };
-  }
-  if (floor >= 50) {
-    return {
-      label: "A-RANK",
-      toneClass: "bg-[#f97316]/18 border-[#f97316]/50 text-[#fdba74]",
-    };
-  }
-  if (floor >= 35) {
-    return {
-      label: "B-RANK",
-      toneClass: "bg-[#3b82f6]/20 border-[#3b82f6]/50 text-[#93c5fd]",
-    };
-  }
-  if (floor >= 20) {
-    return {
-      label: "C-RANK",
-      toneClass: "bg-[#06b6d4]/18 border-[#06b6d4]/50 text-[#67e8f9]",
-    };
-  }
-  return {
-    label: "E-RANK",
-    toneClass: "bg-[#22c55e]/15 border-[#22c55e]/45 text-[#4ade80]",
-  };
-}
-
-function renderSigilGlyph(sigil: BossSigilId) {
-  switch (sigil) {
-    case "fang":
-      return (
-        <>
-          <path d="M16 15L20 33L22.5 23L16 15Z" fill="currentColor" opacity="0.92" />
-          <path d="M32 15L28 33L25.5 23L32 15Z" fill="currentColor" opacity="0.92" />
-          <path d="M19 14L24 19L29 14" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-        </>
-      );
-    case "hound":
-      return (
-        <>
-          <path
-            d="M15 17L18 12L21 17H27L30 12L33 17L31 28L24 35L17 28L15 17Z"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            fill="currentColor"
-            fillOpacity="0.14"
-            strokeLinejoin="round"
-          />
-          <path d="M20 22L22 24M28 22L26 24M22 29L24 31L26 29" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-        </>
-      );
-    case "helm":
-      return (
-        <>
-          <path
-            d="M24 11C19 13 17 18 17 24V31L24 36L31 31V24C31 18 29 13 24 11Z"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            fill="currentColor"
-            fillOpacity="0.14"
-            strokeLinejoin="round"
-          />
-          <path d="M24 11V35M19 23H29" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-          <path d="M24 9L27 12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-        </>
-      );
-    case "blade":
-      return (
-        <>
-          <path d="M15 33L32 14L34 16L17 35L15 33Z" fill="currentColor" opacity="0.9" />
-          <path d="M33 33L16 14L14 16L31 35L33 33Z" fill="currentColor" opacity="0.65" />
-          <path d="M24 12V36" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" opacity="0.85" />
-        </>
-      );
-    case "anvil":
-      return (
-        <>
-          <path
-            d="M14 19H34L31 24H28V30H32V34H16V30H20V24H16L14 19Z"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            fill="currentColor"
-            fillOpacity="0.18"
-            strokeLinejoin="round"
-          />
-          <path d="M24 12V16M19 13L21 16M29 13L27 16" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-        </>
-      );
-    case "crown":
-      return (
-        <>
-          <path
-            d="M14 31L16 17L21 23L24 14L27 23L32 17L34 31H14Z"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            fill="currentColor"
-            fillOpacity="0.18"
-            strokeLinejoin="round"
-          />
-          <path d="M15 34H33" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-        </>
-      );
-    case "lightning":
-      return (
-        <path
-          d="M26 11L16 25H23L21 37L32 22H25L26 11Z"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          fill="currentColor"
-          fillOpacity="0.22"
-          strokeLinejoin="round"
-        />
-      );
-    case "wings":
-      return (
-        <>
-          <path
-            d="M24 22C20 16 14 14 11 16C13 20 15 24 14 29C17 28 20 26 24 28C28 26 31 28 34 29C33 24 35 20 37 16C34 14 28 16 24 22Z"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            fill="currentColor"
-            fillOpacity="0.16"
-            strokeLinejoin="round"
-          />
-          <path d="M24 16V34" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-        </>
-      );
-    case "eye":
-      return (
-        <>
-          <path
-            d="M11 24C15 17 19.5 15 24 15C28.5 15 33 17 37 24C33 31 28.5 33 24 33C19.5 33 15 31 11 24Z"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            fill="currentColor"
-            fillOpacity="0.12"
-            strokeLinejoin="round"
-          />
-          <path d="M24 18L28 24L24 30L20 24L24 18Z" fill="currentColor" opacity="0.92" />
-        </>
-      );
-  }
-}
-
-/** Minimal geometric Boss Sigil emblem inside a glowing hex-diamond frame. */
-export function BossSigil({
-  sigil,
-  size = 52,
-  className = "",
-}: {
+export interface BossSigilProps {
   sigil: BossSigilId;
   size?: number;
+  broken?: boolean;
+  armorTier?: ArmorBreakTier;
+  phase?: BossPhase;
   className?: string;
-}) {
+}
+
+export function BossSigil({
+  sigil,
+  size = 44,
+  broken = false,
+  armorTier,
+  phase = "ARMORED",
+  className = "",
+}: BossSigilProps) {
+  const isShattered = broken || armorTier === "SHATTERED" || armorTier === "CRACKED";
+  const ringStroke = isShattered
+    ? "#34d399"
+    : phase === "EXECUTION_WINDOW"
+      ? "#fde047"
+      : phase === "ENRAGED"
+        ? "#fb7185"
+        : "rgba(var(--sys-rgb), 0.78)";
+  const iconStroke = isShattered
+    ? "#a7f3d0"
+    : phase === "EXECUTION_WINDOW"
+      ? "#fef08a"
+      : "#fda4af";
+
+  const renderGlyph = () => {
+    switch (sigil) {
+      case "fang":
+        return (
+          <>
+            <path d="M21 15l5 16 5-16" stroke={iconStroke} strokeWidth="2.4" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M33 15l4 16 4-16" stroke={iconStroke} strokeWidth="2.4" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M18 42h28" stroke={ringStroke} strokeWidth="1.8" strokeLinecap="round" />
+          </>
+        );
+      case "hound":
+        return (
+          <>
+            <path d="M18 22l7-6 7 5 7-5 7 6-4 18-10 8-10-8z" stroke={iconStroke} strokeWidth="2.2" fill="none" strokeLinejoin="round" />
+            <circle cx="26" cy="30" r="2" fill={ringStroke} />
+            <circle cx="38" cy="30" r="2" fill={ringStroke} />
+          </>
+        );
+      case "helm":
+        return (
+          <>
+            <path d="M19 36c0-11 5-19 13-19s13 8 13 19l-5 9H24z" stroke={iconStroke} strokeWidth="2.2" fill="none" strokeLinejoin="round" />
+            <path d="M32 13v32M22 30h20" stroke={ringStroke} strokeWidth="2" strokeLinecap="round" />
+          </>
+        );
+      case "blade":
+        return (
+          <>
+            <path d="M44 16L22 38M44 16l-3 10M44 16l-10 3" stroke={iconStroke} strokeWidth="2.3" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M19 33l12 12M16 44l6-6" stroke={ringStroke} strokeWidth="2.2" strokeLinecap="round" />
+          </>
+        );
+      case "anvil":
+        return (
+          <>
+            <path d="M15 26h34l-5 8H21zM24 34l-3 11h22l-3-11" stroke={iconStroke} strokeWidth="2.2" fill="none" strokeLinejoin="round" />
+            <path d="M26 20h12" stroke={ringStroke} strokeWidth="2.2" strokeLinecap="round" />
+          </>
+        );
+      case "crown":
+        return (
+          <>
+            <path d="M16 40l3-17 7 8 6-13 6 13 7-8 3 17z" stroke={iconStroke} strokeWidth="2.2" fill="none" strokeLinejoin="round" />
+            <path d="M18 45h28" stroke={ringStroke} strokeWidth="2.2" strokeLinecap="round" />
+          </>
+        );
+      case "lightning":
+        return (
+          <path
+            d="M35 13L21 33h11l-3 18 14-20H32z"
+            stroke={iconStroke}
+            strokeWidth="2.2"
+            fill="none"
+            strokeLinejoin="round"
+          />
+        );
+      case "wings":
+        return (
+          <>
+            <path d="M32 34L14 19c2 9 7 15 18 22 11-7 16-13 18-22z" stroke={iconStroke} strokeWidth="2.1" fill="none" strokeLinejoin="round" />
+            <path d="M32 16v29" stroke={ringStroke} strokeWidth="2" strokeLinecap="round" />
+          </>
+        );
+      case "eye":
+      default:
+        return (
+          <>
+            <path d="M14 32c5-8 11-12 18-12s13 4 18 12c-5 8-11 12-18 12s-13-4-18-12z" stroke={iconStroke} strokeWidth="2.2" fill="none" strokeLinejoin="round" />
+            <circle cx="32" cy="32" r="5" stroke={ringStroke} strokeWidth="2.2" fill="none" />
+          </>
+        );
+    }
+  };
+
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 48 48"
-      fill="none"
-      aria-hidden="true"
+      viewBox="0 0 64 64"
       className={className}
-      style={{
-        color: "var(--sys-accent)",
-        filter: "drop-shadow(0 0 8px rgba(var(--sys-rgb), 0.45))",
-      }}
+      aria-hidden="true"
     >
       <polygon
-        points="24,2 43,13 43,35 24,46 5,35 5,13"
-        fill="rgba(var(--sys-rgb), 0.08)"
-        stroke="rgba(var(--sys-rgb), 0.65)"
-        strokeWidth="1.4"
+        points="32,4 56,18 56,46 32,60 8,46 8,18"
+        fill="rgba(8, 13, 25, 0.72)"
+        stroke={ringStroke}
+        strokeWidth="2.2"
+        strokeDasharray={isShattered ? "5 3" : undefined}
       />
-      <polygon
-        points="24,6 39.5,15 39.5,33 24,42 8.5,33 8.5,15"
-        stroke="rgba(var(--sys-rgb), 0.25)"
-        strokeWidth="0.9"
-      />
-      {renderSigilGlyph(sigil)}
+      {renderGlyph()}
+      {isShattered && (
+        <path
+          d="M14 14l10 10m16 16l10 10M48 16L38 26"
+          stroke="#34d399"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+      )}
     </svg>
   );
 }
 
-/** Hero Dungeon Boss Encounter card at the top of the Command Deck. */
+export interface ActiveBossCardProps {
+  raid: DungeonRaidState;
+  splitLabel: string;
+  arenaShortLabel: string;
+  contextShortLabel: string;
+  modeShortLabel: string;
+  armorBreak: { tier: ArmorBreakTier; pctBonus: number; goldBonus: number };
+  weaknessTags: string[];
+  crashOrFatAlert?: string | null;
+  questFloorProteinG: number;
+  estDamage: number;
+  hasActiveSession: boolean;
+  activeSessionDoneSets?: number;
+  activeSessionTotalSets?: number;
+  isRestDay: boolean;
+  survivalFloorCleared: boolean;
+  vanguardGuardArmed: boolean;
+  equippedTitleName: string;
+  fatigueBand: string;
+  todayMovements: MovementLogEntry[];
+  rawSteps: number;
+  hcStepsLive?: boolean;
+  onClearSurvivalFloor: () => void;
+  onToggleRestDay: () => void;
+  onLogMovement: (kind: MovementKind) => void;
+  onRemoveMovement: (entryId: string) => void;
+  onOpenStepsModal?: () => void;
+  onStrike?: () => void;
+}
+
 export function ActiveBossCard({
   raid,
-  armorBroken,
-  splitTitle,
+  splitLabel,
+  arenaShortLabel,
+  contextShortLabel,
+  modeShortLabel,
+  armorBreak,
+  weaknessTags,
+  crashOrFatAlert,
+  questFloorProteinG,
   estDamage,
-  activeResume,
-  workoutDoneToday,
-  changeSplitOpen,
-  onEnterGate,
-  onToggleChangeSplit,
-}: {
-  raid: DungeonRaidState;
-  armorBroken: boolean;
-  splitTitle: string;
-  estDamage: number;
-  activeResume: { checkedSets: number; totalSets: number } | null;
-  workoutDoneToday: boolean;
-  changeSplitOpen: boolean;
-  onEnterGate: () => void;
-  onToggleChangeSplit: () => void;
-}) {
-  const rankBadge = getBossRankLabel(raid.currentBoss.floor);
-  const hpFillWidth =
-    raid.currentBossHpRemaining <= 0
-      ? 0
-      : Math.max(3, Math.min(100, raid.currentBossHpPct));
+  hasActiveSession,
+  activeSessionDoneSets = 0,
+  activeSessionTotalSets = 0,
+  isRestDay,
+  survivalFloorCleared,
+  vanguardGuardArmed,
+  equippedTitleName,
+  fatigueBand,
+  todayMovements,
+  rawSteps,
+  hcStepsLive = false,
+  onClearSurvivalFloor,
+  onToggleRestDay,
+  onLogMovement,
+  onRemoveMovement,
+  onOpenStepsModal,
+  onStrike,
+}: ActiveBossCardProps) {
+  const [drawer, setDrawer] = useState<"none" | "loadout" | "move">("none");
+  const [burstKey, setBurstKey] = useState(0);
+
+  const hpScale = Math.max(0, Math.min(1, raid.currentBossHpPct / 100));
+  const pedometerActive = hcStepsLive || rawSteps >= 2500;
+  const phaseLabel =
+    raid.bossPhase === "EXECUTION_WINDOW"
+      ? "EXECUTION <=25%"
+      : raid.bossPhase === "ENRAGED"
+        ? "ENRAGED <=60%"
+        : "ARMORED";
+  const formattedWeakness =
+    weaknessTags.length > 0
+      ? weaknessTags.map(formatWeaknessTag).join(" + ")
+      : raid.currentBoss.weakness;
+
+  const phaseStyle =
+    raid.bossPhase === "EXECUTION_WINDOW"
+      ? "border-yellow-400/50 bg-yellow-500/18 text-yellow-200"
+      : raid.bossPhase === "ENRAGED"
+        ? "border-rose-400/45 bg-rose-500/18 text-rose-200"
+        : "border-white/15 bg-white/[0.06] text-[var(--text-2)]";
+
+  const handleSigilClick = () => {
+    haptic("tap");
+    dispatchCue("system_ping");
+    setBurstKey((prev) => prev + 1);
+    emitVfx({
+      kind: "set_lock_spark",
+      tone: armorBreak.tier === "SHATTERED" ? "emerald" : "crimson",
+      intensity: 0.55,
+    });
+  };
+
+  const toggleDrawer = (next: "loadout" | "move") => {
+    haptic("tap");
+    setDrawer((cur) => (cur === next ? "none" : next));
+  };
 
   return (
     <section
-      aria-label="Active Dungeon Boss Encounter"
-      className="rounded-2xl system-window hud-corners p-4 space-y-3.5 min-w-0 max-w-full"
+      data-testid="active-boss-card"
+      className="sys-panel relative overflow-hidden rounded-2xl p-3"
     >
-      {/* Top Eyebrow & Rank Badge */}
-      <div className="flex items-center justify-between gap-2 min-w-0">
-        <span className="sys-eyebrow truncate min-w-0">
-          [ ! DEMON CASTLE · FLOOR {raid.demonCastleFloor}/100 ]
-        </span>
-        <span
-          className={`shrink-0 px-2 py-0.5 rounded border font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider ${rankBadge.toneClass}`}
-        >
-          {rankBadge.label}
-        </span>
-      </div>
-
-      {/* Boss Identity & Sigil */}
-      <div className="flex items-center gap-3 min-w-0">
-        <div className="shrink-0">
-          <BossSigil sigil={raid.currentBoss.sigil} size={52} />
-        </div>
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <h2 className="font-[family-name:var(--font-rajdhani)] text-xl font-bold tracking-wide text-[var(--text-primary)] leading-tight">
-            {raid.currentBoss.name}
-          </h2>
-          <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-[var(--text-secondary)]">
-            <span className="truncate">{raid.currentBoss.dungeon}</span>
-            <span className="text-[var(--text-muted)]">·</span>
-            <span className="font-mono tabular-nums font-semibold text-[#fbbf24] shrink-0">
-              Reward: +{raid.currentBoss.rewardGold.toLocaleString()} G
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Segmented Boss HP Bar */}
-      <div className="space-y-1.5 min-w-0">
-        <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums min-w-0">
-          <span className="text-[#fca5a5] font-semibold truncate min-w-0">
-            {raid.currentBossHpRemaining.toLocaleString()} /{" "}
-            {raid.currentBoss.hpMax.toLocaleString()} HP
-          </span>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {raid.todayDamageDealt > 0 && (
-              <span className="px-1.5 py-0.5 rounded bg-[#ef4444]/15 border border-[#ef4444]/35 text-[10px] text-[#fca5a5]">
-                Today: -{raid.todayDamageDealt.toLocaleString()} DMG
-              </span>
-            )}
-            <span className="text-[var(--text-secondary)] font-semibold">
-              {raid.currentBossHpPct}%
-            </span>
-          </div>
-        </div>
-        <div className="relative h-3 rounded-full bg-[var(--surface-0)] overflow-hidden border border-[#ef4444]/35">
-          <div
-            className="h-full boss-hp-fill transition-all duration-500"
-            style={{ width: `${hpFillWidth}%` }}
-          />
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 boss-hp-segments pointer-events-none"
-          />
-        </div>
-      </div>
-
-      {/* Weakness & Armor Break Strip */}
-      <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] min-w-0">
-        <span className="text-[var(--text-secondary)] truncate min-w-0 max-w-full">
-          <span className="text-[var(--text-muted)]">Weakness:</span>{" "}
-          <span className="text-[var(--text-primary)] font-medium">
-            {raid.currentBoss.weakness}
-          </span>
-        </span>
-        {armorBroken ? (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#22c55e]/15 border border-[#22c55e]/45 font-[family-name:var(--font-rajdhani)] text-[10px] font-bold uppercase tracking-wider text-[#4ade80] shrink-0">
-            <Sparkles size={10} />
-            <span>ARMOR BREAK +15%</span>
-          </span>
-        ) : (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--surface-0)]/80 border border-[var(--border-subtle)] font-mono text-[10px] text-[var(--text-muted)] shrink-0">
-            <ShieldAlert size={10} />
-            <span>Seal OMAD/140g P: +15%</span>
-          </span>
-        )}
-      </div>
-
-      {/* Strike Preview & Change Split Pill */}
-      <div className="space-y-2 pt-0.5 min-w-0">
-        <div className="flex items-center justify-between gap-2 text-[11px] min-w-0">
-          <span className="font-mono tabular-nums text-[var(--text-secondary)] truncate min-w-0 flex-1">
-            Loadout: <span className="text-[var(--text-primary)] font-semibold">{splitTitle}</span>
-            {" · "}
-            <span style={{ color: "var(--sys-accent)" }}>
-              ~{estDamage.toLocaleString()} DMG
-            </span>
-            {workoutDoneToday ? " · Cleared today" : ""}
-          </span>
+      <div className="space-y-2">
+        {/* Rows 1-2: Boss Identity, Sigil + Aura, Rank Badge & Phase */}
+        <div className="flex items-start justify-between gap-2.5">
           <button
             type="button"
-            onClick={onToggleChangeSplit}
-            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[10px] font-semibold transition-colors whitespace-nowrap"
-            style={{
-              backgroundColor: "rgba(var(--sys-rgb), 0.1)",
-              borderColor: "rgba(var(--sys-rgb), 0.32)",
-              color: "var(--sys-accent)",
-            }}
+            onClick={handleSigilClick}
+            aria-label="Ping Boss Sigil"
+            className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-black/35 transition active:scale-95"
           >
-            <span>Change Split</span>
-            {changeSplitOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+            <BossAuraCanvas
+              sigil={raid.currentBoss.sigil}
+              phase={raid.bossPhase}
+              armorTier={armorBreak.tier}
+              hpPct={raid.currentBossHpPct}
+              burstKey={burstKey}
+              size={44}
+              className="pointer-events-none absolute inset-0"
+            />
+            <BossSigil
+              sigil={raid.currentBoss.sigil}
+              size={30}
+              armorTier={armorBreak.tier}
+              phase={raid.bossPhase}
+              broken={armorBreak.tier !== "INTACT"}
+              className="relative z-10"
+            />
           </button>
+
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span
+                  className={`pointer-events-none shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider uppercase ${raid.floorRankBadge.toneClass}`}
+                >
+                  {raid.floorRankBadge.label}
+                </span>
+                <span className="shrink-0 font-mono text-[10px] font-bold tracking-[0.08em] uppercase text-[var(--text-2)]">
+                  F{raid.demonCastleFloor}/100
+                </span>
+              </div>
+              <span
+                className={`pointer-events-none shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider uppercase ${phaseStyle}`}
+              >
+                {phaseLabel}
+              </span>
+            </div>
+
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className="min-w-0 text-[15px] font-extrabold leading-tight text-[var(--text-1)]">
+                {raid.currentBoss.name}
+              </h2>
+              <span className="shrink-0 font-mono text-[10px] font-semibold tabular-nums text-[var(--text-2)]">
+                {raid.currentBossHpRemaining.toLocaleString()}/
+                {raid.currentBoss.hpMax.toLocaleString()} HP
+              </span>
+            </div>
+          </div>
         </div>
 
-        <motion.button
-          type="button"
-          whileTap={{ scale: 0.985 }}
-          onClick={() => {
-            haptic("tick");
-            onEnterGate();
-          }}
-          className="h-12 w-full min-w-0 max-w-full overflow-hidden rounded-xl font-[family-name:var(--font-rajdhani)] uppercase tracking-wider font-bold text-sm inline-flex items-center justify-center gap-2 px-3 transition-all border"
-          style={{
-            background:
-              "linear-gradient(90deg, rgba(var(--sys-accent-2-rgb), 0.92), rgba(var(--sys-rgb), 0.85))",
-            borderColor: "rgba(var(--sys-rgb), 0.72)",
-            color: "var(--sys-cta-fg, #ffffff)",
-            boxShadow:
-              "0 0 24px rgba(var(--sys-rgb), 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.25)",
-          }}
-        >
-          <Swords size={15} className="shrink-0" />
-          <span className="truncate min-w-0">
-            {activeResume
-              ? `RESUME STRIKE (${activeResume.checkedSets}/${activeResume.totalSets} sets)`
-              : `STRIKE · ENTER ${splitTitle} (~${estDamage.toLocaleString()} DMG)`}
+        {/* Row 3: GPU scaleX HP Bar with Theme-Aware Ghost Trail */}
+        <div>
+          <div className="boss-hp-track relative h-3 w-full overflow-hidden rounded-full border border-white/12 bg-black/55">
+            <div
+              className="boss-hp-ghost pointer-events-none absolute inset-0 origin-left transition-transform duration-[580ms] delay-[180ms] ease-out will-change-transform"
+              style={{ transform: `scaleX(${hpScale})` }}
+            />
+            <div
+              className="pointer-events-none absolute inset-0 origin-left transition-transform duration-300 ease-out will-change-transform"
+              style={{
+                background:
+                  "var(--boss-hp-gradient, linear-gradient(90deg, #dc2626, #f43f5e))",
+                transform: `scaleX(${hpScale})`,
+              }}
+            />
+            <div className="boss-hp-segments pointer-events-none" />
+          </div>
+          <div className="mt-1 flex items-center justify-between font-mono text-[10px] text-[var(--text-3)]">
+            <span>HP {Math.round(raid.currentBossHpPct)}%</span>
+            <span>
+              Today{" "}
+              {raid.todayDamageDealt > 0
+                ? `-${raid.todayDamageDealt.toLocaleString()}`
+                : "0"}{" "}
+              DMG · Slay +{raid.currentBoss.rewardGold} G
+            </span>
+          </div>
+        </div>
+
+        {/* Row 4: Two-Tier Armor Break + Weakness Chips */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {armorBreak.tier === "SHATTERED" ? (
+            <span className="pointer-events-none inline-flex items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-200">
+              <ShieldCheck className="h-3 w-3" />
+              ARMOR SHATTERED (+{Math.round(armorBreak.pctBonus * 100)}% · +{armorBreak.goldBonus} G)
+            </span>
+          ) : armorBreak.tier === "CRACKED" ? (
+            <span className="pointer-events-none inline-flex items-center gap-1 rounded-md border border-[var(--border-accent)] bg-[var(--surface-2)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--sys-accent-text,var(--sys-accent))]">
+              <Sparkles className="h-3 w-3" />
+              ARMOR CRACKED (+{Math.round(armorBreak.pctBonus * 100)}%)
+            </span>
+          ) : crashOrFatAlert ? (
+            <span className="pointer-events-none inline-flex items-center gap-1 rounded-md border border-amber-400/45 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+              <AlertTriangle className="h-3 w-3" />
+              {crashOrFatAlert}
+            </span>
+          ) : (
+            <span className="pointer-events-none inline-flex items-center gap-1 rounded-md border border-white/12 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[var(--text-2)]">
+              <ShieldAlert className="h-3 w-3 text-amber-300" />
+              Armor: P&gt;={questFloorProteinG}g or OMAD (+18%)
+            </span>
+          )}
+
+          <span className="pointer-events-none rounded-md border border-rose-400/30 bg-rose-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-200">
+            Weak: {formattedWeakness}
           </span>
-        </motion.button>
+        </div>
+
+        {/* Row 5: Full-Width 48px STRIKE CTA (opens CombatSheet directly on /) */}
+        {onStrike ? (
+          <button
+            type="button"
+            onClick={() => {
+              haptic("medium");
+              dispatchCue("system_ping");
+              onStrike();
+            }}
+            className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2 font-extrabold tracking-wide transition active:scale-[0.99]"
+            style={{
+              background: isRestDay
+                ? "rgba(var(--sys-accent-2-rgb), 0.24)"
+                : "var(--sys-cta-bg, linear-gradient(90deg, rgba(var(--sys-accent-2-rgb), 0.94), rgba(var(--sys-rgb), 0.88)))",
+              color: isRestDay ? "var(--text-1)" : "var(--sys-cta-fg, #ffffff)",
+              border: isRestDay
+                ? "1px solid rgba(var(--sys-accent-2-rgb), 0.45)"
+                : "1px solid rgba(var(--sys-rgb), 0.55)",
+            }}
+          >
+            <span className="flex min-w-0 items-center gap-2 truncate text-[14px] tracking-wider uppercase">
+              <Swords className="h-4 w-4 shrink-0" />
+              <span className="truncate">
+                {hasActiveSession
+                  ? `RESUME ${splitLabel} (${activeSessionDoneSets}/${Math.max(1, activeSessionTotalSets)})`
+                  : isRestDay
+                    ? `STRIKE ANYWAY - ${splitLabel}`
+                    : `STRIKE - ${splitLabel}`}
+              </span>
+            </span>
+            <span className="shrink-0 font-mono text-[11px] font-bold opacity-95">
+              ~{estDamage.toLocaleString()} DMG
+            </span>
+          </button>
+        ) : (
+          <Link
+            href="/?sheet=gate"
+            onClick={() => {
+              haptic("medium");
+              dispatchCue("system_ping");
+            }}
+            className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2 font-extrabold tracking-wide transition active:scale-[0.99]"
+            style={{
+              background: isRestDay
+                ? "rgba(var(--sys-accent-2-rgb), 0.24)"
+                : "var(--sys-cta-bg, linear-gradient(90deg, rgba(var(--sys-accent-2-rgb), 0.94), rgba(var(--sys-rgb), 0.88)))",
+              color: isRestDay ? "var(--text-1)" : "var(--sys-cta-fg, #ffffff)",
+              border: isRestDay
+                ? "1px solid rgba(var(--sys-accent-2-rgb), 0.45)"
+                : "1px solid rgba(var(--sys-rgb), 0.55)",
+            }}
+          >
+            <span className="flex min-w-0 items-center gap-2 truncate text-[14px] tracking-wider uppercase">
+              <Swords className="h-4 w-4 shrink-0" />
+              <span className="truncate">
+                {hasActiveSession
+                  ? `RESUME ${splitLabel} (${activeSessionDoneSets}/${Math.max(1, activeSessionTotalSets)})`
+                  : isRestDay
+                    ? `STRIKE ANYWAY - ${splitLabel}`
+                    : `STRIKE - ${splitLabel}`}
+              </span>
+            </span>
+            <span className="shrink-0 font-mono text-[11px] font-bold opacity-95">
+              ~{estDamage.toLocaleString()} DMG
+            </span>
+          </Link>
+        )}
+
+        {/* Row 6: Compact Telemetry Line (no redundant arena or Vanguard Guard) */}
+        <div className="min-w-0 truncate font-mono text-[10px] text-[var(--text-3)]">
+          {contextShortLabel} · {modeShortLabel} · {equippedTitleName}
+        </div>
+
+        {/* Row 7: 3-Slot 44px Footer */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => toggleDrawer("loadout")}
+            className={`flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-1.5 rounded-xl border px-3 py-1.5 text-left font-mono text-[11px] font-bold transition ${
+              drawer === "loadout"
+                ? "border-[var(--border-accent)] bg-[var(--surface-2)] text-[var(--text-1)]"
+                : "border-white/12 bg-white/[0.04] text-[var(--text-2)] hover:border-white/25"
+            }`}
+          >
+            <span className="truncate">
+              {arenaShortLabel} · {splitLabel}
+            </span>
+            {drawer === "loadout" ? (
+              <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              haptic("tap");
+              onClearSurvivalFloor();
+            }}
+            className={`min-h-[44px] shrink-0 rounded-xl border px-3 py-1.5 font-mono text-[11px] font-bold tracking-wider uppercase transition ${
+              survivalFloorCleared
+                ? "border-emerald-400/45 bg-emerald-500/18 text-emerald-200"
+                : "border-white/12 bg-white/[0.04] text-[var(--text-2)] hover:border-white/25"
+            }`}
+          >
+            {survivalFloorCleared ? "Floor OK" : "5m Floor"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleDrawer("move")}
+            className={`flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border px-3 py-1.5 font-mono text-[11px] font-bold tracking-wider uppercase transition ${
+              drawer === "move"
+                ? "border-[var(--border-accent)] bg-[var(--surface-2)] text-[var(--text-1)]"
+                : isRestDay
+                  ? "border-[var(--omad-accent,var(--purple))]/45 bg-[var(--surface-2)] text-[var(--omad-accent,var(--purple))]"
+                  : "border-white/12 bg-white/[0.04] text-[var(--text-2)] hover:border-white/25"
+            }`}
+          >
+            <span>{isRestDay ? "Rest ON" : "Move / Rest"}</span>
+            {drawer === "move" ? (
+              <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+            )}
+          </button>
+        </div>
       </div>
+
+      {/* Inline Loadout & Prescribed Exercises Drawer */}
+      {drawer === "loadout" && (
+        <BossLoadoutDrawer
+          vanguardGuardArmed={vanguardGuardArmed}
+          fatigueBand={fatigueBand}
+          onClose={() => setDrawer("none")}
+        />
+      )}
+
+      {/* Inline Quick Movement & Rest Drawer */}
+      {drawer === "move" && (
+        <div className="mt-2.5 space-y-2.5 border-t border-white/10 pt-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1 font-mono text-[10px] font-bold tracking-[0.14em] uppercase text-[var(--text-3)]">
+              <Footprints className="h-3 w-3" />
+              QUICK MOVEMENT & REST
+            </span>
+            {onOpenStepsModal && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptic("tap");
+                  onOpenStepsModal();
+                }}
+                className="min-h-[44px] rounded-lg border border-white/12 bg-white/[0.04] px-2.5 font-mono text-[10px] font-bold uppercase text-[var(--sys-accent-text,var(--sys-accent))]"
+              >
+                All Timers -&gt;
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                haptic("tap");
+                onLogMovement("brisk_walk");
+              }}
+              className="min-h-[44px] rounded-xl border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-left transition hover:border-white/25"
+            >
+              <div className="text-[12px] font-bold text-[var(--text-1)]">
+                Brisk Walk 30m
+              </div>
+              <div className="font-mono text-[10px] text-[var(--text-3)]">
+                {pedometerActive
+                  ? "+0 eq steps (counted in HC)"
+                  : "+3,000 eq steps - Zone 2"}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                haptic("tap");
+                onLogMovement("badminton_1h");
+              }}
+              className="min-h-[44px] rounded-xl border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-left transition hover:border-white/25"
+            >
+              <div className="text-[12px] font-bold text-[var(--text-1)]">
+                Badminton 60m
+              </div>
+              <div className="font-mono text-[10px] text-[var(--text-3)]">
+                +6,000 eq steps - Sport Flex
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                haptic("tap");
+                onLogMovement("cg_swim");
+              }}
+              className="min-h-[44px] rounded-xl border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-left transition hover:border-white/25"
+            >
+              <div className="text-[12px] font-bold text-[var(--text-1)]">
+                CG Pool Swim
+              </div>
+              <div className="font-mono text-[10px] text-[var(--text-3)]">
+                +0 eq steps (Water/Z2)
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                haptic("tap");
+                onLogMovement("zone2_jog");
+              }}
+              className="min-h-[44px] rounded-xl border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-left transition hover:border-white/25"
+            >
+              <div className="text-[12px] font-bold text-[var(--text-1)]">
+                Zone-2 Jog
+              </div>
+              <div className="font-mono text-[10px] text-[var(--text-3)]">
+                {pedometerActive
+                  ? "+0 eq steps (counted in HC)"
+                  : "+4,000 eq steps - Aerobic"}
+              </div>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              haptic("tap");
+              onToggleRestDay();
+            }}
+            className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 font-mono text-[11px] font-bold tracking-wider uppercase transition ${
+              isRestDay
+                ? "border-[var(--omad-accent,var(--purple))]/50 bg-[var(--surface-2)] text-[var(--text-1)]"
+                : "border-white/12 bg-white/[0.04] text-[var(--text-2)] hover:border-white/25"
+            }`}
+          >
+            <Moon className="h-3.5 w-3.5" />
+            {isRestDay
+              ? "Rest Day Active (Tap to Cancel)"
+              : "Mark Today as Planned Rest Day"}
+          </button>
+
+          {todayMovements.length > 0 && (
+            <div className="space-y-1.5 border-t border-white/8 pt-2">
+              <div className="font-mono text-[10px] tracking-wider uppercase text-[var(--text-3)]">
+                LOGGED TODAY ({todayMovements.length})
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {todayMovements.map((mv) => (
+                  <div
+                    key={mv.id}
+                    className="flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] pl-3 pr-1"
+                  >
+                    <span className="text-[11px] font-semibold text-[var(--text-1)]">
+                      {mv.label}
+                      {typeof mv.durationMin === "number"
+                        ? ` (${mv.durationMin}m)`
+                        : ""}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptic("tap");
+                        onRemoveMovement(mv.id);
+                      }}
+                      aria-label={`Undo ${mv.label}`}
+                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 font-mono text-[10px] font-bold text-amber-300 hover:border-amber-400/45"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Undo
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

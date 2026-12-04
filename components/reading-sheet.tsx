@@ -1,630 +1,744 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  X,
   BookOpen,
-  Check,
-  Edit3,
   Plus,
   Trash2,
-  X,
+  RotateCcw,
+  Check,
+  Sparkles,
+  KeyRound,
+  Library,
 } from "lucide-react";
-import { useSystemFxStore } from "@/components/ui/system-fx";
-import { useToastStore } from "@/components/ui/system-toast";
+import { useModalBackDismiss } from "@/lib/use-modal-back";
+import { useMonarchStore } from "@/lib/monarch-store";
 import {
+  EPOCH_START_DATE,
   computeReadingStreak,
   createEmptyDay,
-  getDailyReadingPages,
-  useMonarchStore,
-  type BookItem,
-} from "@/lib/monarch-store";
-import { useModalBackDismiss } from "@/lib/use-modal-back";
-import { useTodayKey } from "@/lib/use-today-key";
-import { playQuestComplete, playShadowArise, playSystemPing } from "@/lib/sounds";
+} from "@/lib/store/selectors";
+import { getSuggestedLateNightDateKey, useTodayKey } from "@/lib/use-today-key";
+import type { BookItem } from "@/lib/store/types";
+import { dispatchCue, haptic, playOmadSeal, playSystemPing } from "@/lib/sounds";
+import { emitVfx } from "@/lib/vfx-bus";
+import { useToastStore } from "@/components/ui/system-toast";
+
+export interface ReadingSheetProps {
+  open: boolean;
+  onClose: () => void;
+  initialMode?: "update" | "add" | "log" | "books";
+  dateKey?: string;
+}
 
 export function ReadingSheet({
   open,
   onClose,
   initialMode = "update",
-}: {
-  open: boolean;
-  onClose: () => void;
-  initialMode?: "update" | "add";
-}) {
+  dateKey,
+}: ReadingSheetProps) {
+  useModalBackDismiss(open, onClose);
+
   return (
     <AnimatePresence>
       {open && (
-        <ReadingSheetBody
-          key={initialMode}
-          onClose={onClose}
-          initialMode={initialMode}
-        />
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
+          className="sys-modal-scrim fixed inset-0 z-50 flex items-end justify-center bg-[rgba(4,7,15,0.82)] p-3 sm:items-center"
+          onClick={onClose}
+        >
+          <motion.div
+            initial={{ y: 24, opacity: 0, scale: 0.98 }}
+            animate={{ y: 0, opacity: 1, scale: 1 }}
+            exit={{ y: 24, opacity: 0, scale: 0.98 }}
+            transition={{ duration: 0.18 }}
+            onClick={(e) => e.stopPropagation()}
+            className="sys-panel-modal sys-panel max-h-[88vh] w-full max-w-md overflow-y-auto rounded-2xl border border-white/15 bg-[var(--surface-1,#0d1323)] p-4 shadow-2xl"
+          >
+            <ReadingSheetBody
+              key={`${initialMode}-${dateKey ?? "today"}`}
+              initialMode={initialMode}
+              propDateKey={dateKey}
+              onClose={onClose}
+            />
+          </motion.div>
+        </motion.div>
       )}
     </AnimatePresence>
   );
 }
 
 function ReadingSheetBody({
-  onClose,
   initialMode,
+  propDateKey,
+  onClose,
 }: {
+  initialMode: "update" | "add" | "log" | "books";
+  propDateKey?: string;
   onClose: () => void;
-  initialMode: "update" | "add";
 }) {
   const store = useMonarchStore();
   const addToast = useToastStore((s) => s.add);
-
-  useModalBackDismiss(true, onClose);
-
-  const books = store.books ?? [];
-  const activeBook =
-    books.find((b) => b.id === store.activeBookId) ??
-    books.find((b) => b.status === "reading") ??
-    books[0] ??
-    null;
-
   const todayKey = useTodayKey();
-  const today = store.days[todayKey] ?? createEmptyDay(todayKey);
-  const readingLogs = today.readingLogs ?? [];
-  const readingMin = store.readingMinPages || 5;
-  const todayPages = getDailyReadingPages(today);
-  const streak = useMemo(
-    () => computeReadingStreak(store.days, readingMin),
-    [store.days, readingMin]
+
+  const lateNightInfo = useMemo(() => getSuggestedLateNightDateKey(), []);
+  const canTogglePriorNight =
+    !propDateKey &&
+    lateNightInfo.isLateNightGrace &&
+    lateNightInfo.suggestedKey >= EPOCH_START_DATE;
+
+  const [targetDateKey, setTargetDateKey] = useState<string>(
+    propDateKey ??
+      (canTogglePriorNight ? lateNightInfo.suggestedKey : todayKey)
+  );
+  const [tab, setTab] = useState<"log" | "books" | "add">(
+    initialMode === "add"
+      ? "add"
+      : initialMode === "books"
+        ? "books"
+        : "log"
   );
 
-  const [showAddForm, setShowAddForm] = useState(
-    () => initialMode === "add" || !activeBook
+  const activeBook = useMemo<BookItem | null>(() => {
+    const found = store.books.find((b) => b.id === store.activeBookId);
+    return found ?? store.books[0] ?? null;
+  }, [store.books, store.activeBookId]);
+
+  const [pageInput, setPageInput] = useState<number>(
+    activeBook?.currentPage ?? 0
+  );
+  const [addTitle, setAddTitle] = useState("");
+  const [addAuthor, setAddAuthor] = useState("");
+  const [addTotalPages, setAddTotalPages] = useState("320");
+  const [confirmFinishId, setConfirmFinishId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!confirmFinishId) return;
+    const t = setTimeout(() => setConfirmFinishId(null), 3000);
+    return () => clearTimeout(t);
+  }, [confirmFinishId]);
+
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    const t = setTimeout(() => setConfirmDeleteId(null), 3000);
+    return () => clearTimeout(t);
+  }, [confirmDeleteId]);
+
+  const targetDay = store.days[targetDateKey] ?? createEmptyDay(targetDateKey);
+  const todayLogs = targetDay.readingLogs ?? [];
+  const todayPages = todayLogs.reduce(
+    (sum, r) => sum + Math.max(0, r.pagesDelta),
+    0
+  );
+  const readingStreak = useMemo(
+    () => computeReadingStreak(store.days, store.readingMinPages, new Date()),
+    [store.days, store.readingMinPages]
   );
 
-  // Add book form state
-  const [newTitle, setNewTitle] = useState("");
-  const [newAuthor, setNewAuthor] = useState("");
-  const [newStartPage, setNewStartPage] = useState("0");
-  const [newTotalPages, setNewTotalPages] = useState("");
+  const currentHour = new Date().getHours();
+  const isLateNightAudio = currentHour >= 22 || currentHour < 4;
+  const isHistoricalBackfill =
+    targetDateKey !== todayKey && targetDateKey !== lateNightInfo.suggestedKey;
 
-  function handleAddBook(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newTitle.trim()) return;
-    const created = store.addBook({
-      title: newTitle.trim(),
-      author: newAuthor.trim() || undefined,
-      currentPage: Math.max(0, Math.round(Number(newStartPage) || 0)),
-      totalPages:
-        Number(newTotalPages) > 0 ? Math.round(Number(newTotalPages)) : undefined,
+  const arcaneDmg =
+    todayPages >= store.readingMinPages
+      ? Math.min(1000, 500 + (todayPages - store.readingMinPages) * 25)
+      : 500;
+
+  const bookPct =
+    activeBook && activeBook.totalPages && activeBook.totalPages > 0
+      ? Math.max(0, Math.min(1, activeBook.currentPage / activeBook.totalPages))
+      : Math.max(0, Math.min(1, todayPages / Math.max(1, store.readingMinPages)));
+
+  const negativeDeltaWarning =
+    tab === "log" &&
+    activeBook !== null &&
+    !isHistoricalBackfill &&
+    pageInput < activeBook.currentPage;
+
+  const logReadingForTargetDate = (
+    book: BookItem,
+    deltaPages: number,
+    isBackfillPreservePage: boolean
+  ) => {
+    if (deltaPages <= 0) return;
+
+    const res = store.logBookPagesDelta(book.id, deltaPages, targetDateKey, {
+      preserveCurrentPage: isBackfillPreservePage,
     });
-    playQuestComplete();
-    addToast({
-      title: "BOOK ADDED & SELECTED",
-      message: `${created.title} · starting on p. ${created.currentPage}`,
-      variant: "success",
-      duration: 2200,
-    });
-    setNewTitle("");
-    setNewAuthor("");
-    setNewStartPage("0");
-    setNewTotalPages("");
-    setShowAddForm(false);
-  }
-
-  return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.18 }}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs p-0 sm:p-4"
-      onClick={onClose}
-    >
-      <motion.div
-        initial={{ y: 40, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        exit={{ y: 36, opacity: 0 }}
-        transition={{ type: "spring", stiffness: 360, damping: 32 }}
-        className="w-full max-w-lg rounded-t-3xl sm:rounded-2xl bg-[var(--surface-1)] border border-[var(--border-accent)] flex flex-col max-h-[88vh] overflow-hidden shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="px-5 pt-5 pb-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-          <div>
-            <h3 className="text-base font-semibold text-[var(--text-primary)]">
-              Book tracker
-            </h3>
-            <p className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
-              Today: {todayPages}/{readingMin} pages
-              {streak > 0 ? ` · ${streak}d streak` : ""}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setShowAddForm((v) => !v)}
-              className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition-colors ${
-                showAddForm
-                  ? ""
-                  : "bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-              style={
-                showAddForm
-                  ? {
-                      backgroundColor: "var(--sys-accent-2)",
-                      color: "var(--sys-cta-fg, #ffffff)",
-                    }
-                  : undefined
-              }
-            >
-              <Plus size={13} />
-              <span>Add book</span>
-            </button>
-            <button
-              onClick={onClose}
-              className="w-8 h-8 rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              aria-label="Close book tracker"
-            >
-              <X size={16} />
-            </button>
-          </div>
-        </div>
-
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-          {/* Add New Book Form */}
-          {showAddForm && (
-            <form
-              onSubmit={handleAddBook}
-              className="p-3.5 rounded-2xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-2.5"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  Add a book to track
-                </span>
-                {activeBook && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAddForm(false)}
-                    className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                  >
-                    Cancel
-                  </button>
-                )}
-              </div>
-              <input
-                type="text"
-                placeholder="Book title (e.g. Atomic Habits)"
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                required
-                className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-accent)]"
-              />
-              <input
-                type="text"
-                placeholder="Author (optional)"
-                value={newAuthor}
-                onChange={(e) => setNewAuthor(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[11px] text-[var(--text-muted)] mb-1">
-                    Current page
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={newStartPage}
-                    onChange={(e) => setNewStartPage(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--text-primary)]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-[var(--text-muted)] mb-1">
-                    Total pages (opt.)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    placeholder="320"
-                    value={newTotalPages}
-                    onChange={(e) => setNewTotalPages(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--text-primary)]"
-                  />
-                </div>
-              </div>
-              <button
-                type="submit"
-                disabled={!newTitle.trim()}
-                className="w-full h-10 rounded-xl disabled:opacity-40 text-xs font-semibold transition-opacity hover:opacity-90"
-                style={{
-                  backgroundColor: "var(--sys-accent-2)",
-                  color: "var(--sys-cta-fg, #ffffff)",
-                }}
-              >
-                Save &amp; start tracking
-              </button>
-            </form>
-          )}
-
-          {/* Active Book & Multi-Update Page Panel */}
-          {activeBook ? (
-            <ActiveBookPanel
-              key={`${activeBook.id}:${activeBook.currentPage}:${activeBook.status}:${activeBook.title}:${activeBook.author ?? ""}:${activeBook.totalPages ?? ""}`}
-              activeBook={activeBook}
-              readingMin={readingMin}
-            />
-          ) : !showAddForm ? (
-            <div className="p-6 rounded-2xl bg-[var(--surface-0)] border border-[var(--border-subtle)] text-center space-y-2.5">
-              <p className="text-sm font-medium text-[var(--text-primary)]">
-                No active book yet
-              </p>
-              <p className="text-xs text-[var(--text-muted)]">
-                Add your current read to track exact page progress and hit your 5-page daily minimum.
-              </p>
-            </div>
-          ) : null}
-
-          {/* Today's Reading Updates */}
-          {readingLogs.length > 0 && (
-            <div className="space-y-2">
-              <p className="text-xs font-medium text-[var(--text-secondary)]">
-                Today&apos;s updates ({todayPages}p net)
-              </p>
-              <div className="space-y-1.5">
-                {[...readingLogs].reverse().map((entry) => (
-                  <div
-                    key={entry.id}
-                    className="p-2.5 rounded-xl bg-[var(--surface-2)] flex items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <span className="font-medium text-[var(--text-primary)] truncate block">
-                        {entry.bookTitle}
-                      </span>
-                      <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                        p. {entry.fromPage} -&gt; {entry.toPage} (
-                        {entry.pagesDelta > 0 ? `+${entry.pagesDelta}` : entry.pagesDelta}p)
-                      </span>
-                    </div>
-                    <button
-                      onClick={() => store.removeReadingEntry(todayKey, entry.id)}
-                      className="text-[var(--text-muted)] hover:text-[#ef4444] p-1 shrink-0"
-                      aria-label={`Undo update p. ${entry.toPage}`}
-                    >
-                      <X size={13} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Book Shelf / Switcher */}
-          {books.length > 0 && (
-            <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
-              <p className="text-xs font-medium text-[var(--text-secondary)]">
-                My books ({books.length})
-              </p>
-              <div className="space-y-1.5">
-                {books.map((book) => {
-                  const isActive = activeBook?.id === book.id;
-                  return (
-                    <div
-                      key={book.id}
-                      className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
-                        isActive
-                          ? "bg-[var(--surface-1)] border-[var(--border-accent)]"
-                          : "bg-[var(--surface-2)] border-transparent"
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium text-[var(--text-primary)] truncate">
-                          {book.title}
-                        </p>
-                        <p className="text-[11px] font-mono text-[var(--text-muted)] truncate">
-                          p. {book.currentPage}
-                          {book.totalPages ? ` / ${book.totalPages}` : ""} ·{" "}
-                          {book.status}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {!isActive && (
-                          <button
-                            onClick={() => store.setActiveBook(book.id)}
-                            className="h-7 px-2.5 rounded-lg bg-[var(--surface-0)] hover:bg-[var(--surface-3)] text-[11px] font-medium text-[var(--text-primary)] transition-colors"
-                          >
-                            Switch
-                          </button>
-                        )}
-                        <button
-                          onClick={() => store.deleteBook(book.id)}
-                          className="p-1.5 text-[var(--text-muted)] hover:text-[#ef4444]"
-                          aria-label={`Delete ${book.title}`}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      </motion.div>
-    </motion.div>
-  );
-}
-
-function ActiveBookPanel({
-  activeBook,
-  readingMin,
-}: {
-  activeBook: BookItem;
-  readingMin: number;
-}) {
-  const store = useMonarchStore();
-  const addToast = useToastStore((s) => s.add);
-  const spawnFloat = useSystemFxStore((s) => s.spawnFloat);
-
-  const [draftPageInput, setDraftPageInput] = useState(() =>
-    String(activeBook.currentPage)
-  );
-  const [editingMeta, setEditingMeta] = useState(false);
-  const [metaTitle, setMetaTitle] = useState(() => activeBook.title);
-  const [metaAuthor, setMetaAuthor] = useState(() => activeBook.author ?? "");
-  const [metaTotalPages, setMetaTotalPages] = useState(() =>
-    activeBook.totalPages ? String(activeBook.totalPages) : ""
-  );
-
-  const draftPageNum = Math.max(0, Math.round(Number(draftPageInput) || 0));
-  const draftDelta = draftPageNum - activeBook.currentPage;
-
-  function stepDraftPage(delta: number) {
-    const next = Math.max(0, draftPageNum + delta);
-    setDraftPageInput(String(next));
-  }
-
-  function handleUpdatePage() {
-    if (draftDelta === 0) return;
-    const prevPage = activeBook.currentPage;
-    const res = store.logBookPage(activeBook.id, draftPageNum);
-    if (res.floorJustCleared) {
-      playShadowArise();
-      spawnFloat({ text: `+${res.pagesDelta}p · +${res.xpAwarded} XP`, tone: "violet" });
-      addToast({
-        title: "DAILY READING FLOOR CLEARED (+25 XP)",
-        message: `${activeBook.title} · p. ${prevPage} -> ${draftPageNum} (${res.todayPages}/${readingMin}p today)`,
-        variant: "quest",
-        duration: 2600,
-      });
-    } else if (res.finishedBook) {
-      playShadowArise();
-      spawnFloat({ text: "TOME CLEARED!", tone: "gold" });
-      addToast({
-        title: `FINISHED: ${activeBook.title.toUpperCase()}`,
-        message: `Reached p. ${draftPageNum} · ${res.todayPages}p logged today`,
-        variant: "success",
-        duration: 2800,
-      });
-    } else {
-      playQuestComplete();
-      const sign = res.pagesDelta > 0 ? `+${res.pagesDelta}` : `${res.pagesDelta}`;
-      spawnFloat({ text: `${sign}p`, tone: "blue" });
-      addToast({
-        title: `PAGE UPDATED (${sign}P)`,
-        message: `${activeBook.title} · now on p. ${draftPageNum} (${res.todayPages}/${readingMin}p today)`,
-        variant: "success",
-        duration: 2200,
-      });
+    if (!isBackfillPreservePage) {
+      setPageInput(book.currentPage + deltaPages);
     }
-  }
-
-  function handleSaveMeta(e: React.FormEvent) {
-    e.preventDefault();
-    if (!metaTitle.trim()) return;
-    store.updateBookMeta(activeBook.id, {
-      title: metaTitle.trim(),
-      author: metaAuthor.trim(),
-      totalPages: Number(metaTotalPages) > 0 ? Math.round(Number(metaTotalPages)) : 0,
-    });
-    playSystemPing();
-    setEditingMeta(false);
+    haptic(res.floorJustCleared ? "victory" : "tap");
+    if (res.floorJustCleared) {
+      if (isLateNightAudio) playOmadSeal();
+      else dispatchCue("quest_complete");
+      emitVfx({ kind: "set_lock_spark", tone: "violet", intensity: 0.6 });
+    } else {
+      playSystemPing();
+    }
+    const dayPrefix = targetDateKey === todayKey ? "Today" : targetDateKey.slice(5);
     addToast({
-      title: "BOOK DETAILS UPDATED",
-      variant: "info",
-      duration: 1800,
+      title: `+${res.pagesDelta}p logged (${book.title})`,
+      message: res.floorJustCleared
+        ? `Reading Floor Cleared! +${res.xpAwarded} XP · +15 G · +${arcaneDmg} DMG`
+        : `${dayPrefix}: ${res.todayPages}/${store.readingMinPages}p`,
+      variant: res.floorJustCleared ? "xp" : "system",
     });
-  }
+  };
 
-  function handleToggleFinished() {
-    const nextStatus = activeBook.status === "finished" ? "reading" : "finished";
-    store.updateBookMeta(activeBook.id, { status: nextStatus });
+  const handleSaveAbsolutePage = () => {
+    if (!activeBook) return;
+    if (isHistoricalBackfill) {
+      const delta = Math.max(1, Math.round(pageInput));
+      logReadingForTargetDate(activeBook, delta, true);
+      return;
+    }
+    const delta = pageInput - activeBook.currentPage;
+    if (delta <= 0) return;
+    logReadingForTargetDate(activeBook, delta, false);
+  };
+
+  const handleCreateBook = () => {
+    const cleanTitle = addTitle.trim();
+    if (!cleanTitle) {
+      addToast({
+        title: "Title required",
+        message: "Enter the book title to start tracking.",
+        variant: "system",
+      });
+      return;
+    }
+    const total = Math.max(0, Math.round(Number(addTotalPages) || 0));
+    const created = store.addBook({
+      title: cleanTitle,
+      author: addAuthor.trim() || undefined,
+      currentPage: 0,
+      totalPages: total > 0 ? total : undefined,
+    });
+    setAddTitle("");
+    setAddAuthor("");
+    setPageInput(0);
+    setTab("log");
+    haptic("tap");
     playSystemPing();
     addToast({
-      title: nextStatus === "finished" ? "BOOK MARKED FINISHED" : "BOOK REOPENED",
-      message: activeBook.title,
-      variant: "info",
-      duration: 2000,
+      title: "Tome Added",
+      message: `${created.title} set as active tome.`,
+      variant: "system",
     });
-  }
-
-  const pct =
-    activeBook.totalPages && activeBook.totalPages > 0
-      ? Math.min(100, Math.round((activeBook.currentPage / activeBook.totalPages) * 100))
-      : null;
+  };
 
   return (
-    <div className="p-4 rounded-2xl bg-[var(--surface-0)] border border-[var(--border-subtle)] space-y-3.5">
-      <div className="flex items-start justify-between gap-2">
+    <div className="space-y-3">
+      {/* Header + 44x44 Close */}
+      <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-2.5">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <BookOpen size={14} className="shrink-0" style={{ color: "var(--sys-accent)" }} />
-            <h4 className="text-sm font-semibold text-[var(--text-primary)] truncate">
-              {activeBook.title}
-            </h4>
-          </div>
-          <p className="text-xs text-[var(--text-muted)] mt-0.5 truncate">
-            {activeBook.author ? `${activeBook.author} · ` : ""}
-            Currently at{" "}
-            <span className="font-mono text-[var(--text-primary)]">
-              p. {activeBook.currentPage}
-            </span>
-            {activeBook.totalPages ? ` / ${activeBook.totalPages}` : ""}
-            {pct !== null ? ` (${pct}%)` : ""}
+          <h2 className="flex items-center gap-2 truncate text-[16px] font-extrabold text-[var(--text-1)]">
+            <BookOpen className="h-4 w-4 text-[var(--sys-accent-text,var(--sys-accent))]" />
+            Arcane Tome &amp; Reading
+          </h2>
+          <p className="mt-0.5 font-mono text-[10px] text-[var(--text-3)]">
+            Min {store.readingMinPages}p/day · +{arcaneDmg} DMG · +15 G · +5%
+            Focus
           </p>
         </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            onClick={() => setEditingMeta((v) => !v)}
-            className="h-7 px-2 rounded-lg bg-[var(--surface-2)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1"
-          >
-            <Edit3 size={11} />
-            <span>Edit</span>
-          </button>
-          <button
-            onClick={handleToggleFinished}
-            className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 ${
-              activeBook.status === "finished"
-                ? "bg-[#22c55e]/15 text-[#4ade80] border border-[#22c55e]/35"
-                : "bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            <Check size={11} />
-            <span>{activeBook.status === "finished" ? "Finished" : "Finish"}</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            haptic("tap");
+            onClose();
+          }}
+          aria-label="Close Reading Sheet"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-white/[0.04] text-[var(--text-2)]"
+        >
+          <X className="h-4 w-4" />
+        </button>
       </div>
 
-      {pct !== null && (
-        <div className="h-1.5 rounded-full bg-[var(--surface-2)] overflow-hidden">
-          <div
-            className="h-full progress-blue transition-all duration-300"
-            style={{ width: `${pct}%` }}
-          />
+      {/* 00:00-03:59 Tonight Toggle */}
+      {canTogglePriorNight && (
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              haptic("tap");
+              setTargetDateKey(lateNightInfo.suggestedKey);
+            }}
+            className={`min-h-[44px] rounded-xl border px-3 font-mono text-[11px] font-bold uppercase ${
+              targetDateKey === lateNightInfo.suggestedKey
+                ? "border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.16)] text-[var(--text-1)]"
+                : "border-white/12 bg-white/[0.03] text-[var(--text-3)]"
+            }`}
+          >
+            Tonight ({lateNightInfo.suggestedKey.slice(5)})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              haptic("tap");
+              setTargetDateKey(todayKey);
+            }}
+            className={`min-h-[44px] rounded-xl border px-3 font-mono text-[11px] font-bold uppercase ${
+              targetDateKey === todayKey
+                ? "border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.16)] text-[var(--text-1)]"
+                : "border-white/12 bg-white/[0.03] text-[var(--text-3)]"
+            }`}
+          >
+            Today ({todayKey.slice(5)})
+          </button>
         </div>
       )}
 
-      {editingMeta && (
-        <form
-          onSubmit={handleSaveMeta}
-          className="p-3 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] space-y-2"
-        >
+      {/* Mode Tabs */}
+      <div className="grid grid-cols-3 gap-2">
+        {(
+          [
+            { id: "log", label: "Log Pages", icon: BookOpen },
+            { id: "books", label: `Books (${store.books.length})`, icon: Library },
+            { id: "add", label: "Add Tome", icon: Plus },
+          ] as const
+        ).map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                haptic("tap");
+                setTab(item.id);
+              }}
+              className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-2 font-mono text-[11px] font-bold uppercase transition ${
+                active
+                  ? "border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.16)] text-[var(--text-1)]"
+                  : "border-white/12 bg-white/[0.03] text-[var(--text-2)]"
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Arcane Surge & Red Gate Key Badges */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="pointer-events-none inline-flex items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/12 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-200">
+          <Sparkles className="h-3 w-3" />
+          {targetDateKey === todayKey ? "Today" : `Date ${targetDateKey.slice(5)}`}:{" "}
+          {todayPages}/{store.readingMinPages}p · +25 XP · +15 G · +
+          {arcaneDmg} DMG
+        </span>
+        {readingStreak > 0 && (
+          <span className="pointer-events-none rounded-md border border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.14)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--text-1)]">
+            Streak: {readingStreak}d
+          </span>
+        )}
+        {store.activeRedGateKeyChallenge &&
+          !store.activeRedGateKeyChallenge.expired &&
+          !store.activeRedGateKeyChallenge.cleared && (
+            <span className="pointer-events-none inline-flex items-center gap-1 rounded-md border border-rose-400/35 bg-rose-500/12 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-200">
+              <KeyRound className="h-3 w-3" />
+              Red Gate Key: {store.activeRedGateKeyChallenge.completedWorkouts}/
+              {store.activeRedGateKeyChallenge.setsRequired}
+            </span>
+          )}
+      </div>
+
+      {/* Tab 1: Log Pages */}
+      {tab === "log" && (
+        <div className="space-y-3">
+          {!activeBook ? (
+            <button
+              type="button"
+              onClick={() => setTab("add")}
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.14)] font-mono text-[11px] font-bold uppercase text-[var(--text-1)]"
+            >
+              <Plus className="h-4 w-4" />
+              Add Your First Tome
+            </button>
+          ) : (
+            <>
+              <div className="rounded-xl border border-white/10 bg-black/30 p-3 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[14px] font-bold text-[var(--text-1)]">
+                      {activeBook.title}
+                    </div>
+                    <div className="font-mono text-[10px] text-[var(--text-3)]">
+                      Page {activeBook.currentPage}
+                      {activeBook.totalPages ? ` / ${activeBook.totalPages}` : ""}
+                      {activeBook.author ? ` · ${activeBook.author}` : ""}
+                    </div>
+                  </div>
+                  <span
+                    className={`pointer-events-none shrink-0 rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                      activeBook.status === "finished"
+                        ? "bg-emerald-500/20 text-emerald-200"
+                        : "bg-[rgba(var(--sys-rgb),0.16)] text-[var(--sys-accent-text,var(--sys-accent))]"
+                    }`}
+                  >
+                    {activeBook.status === "finished" ? "Finished (+4 INT)" : "Reading"}
+                  </span>
+                </div>
+
+                <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full w-full origin-left rounded-full transition-transform duration-300 will-change-transform"
+                    style={{
+                      transform: `scaleX(${bookPct})`,
+                      background:
+                        activeBook.status === "finished"
+                          ? "var(--success, #10b981)"
+                          : "var(--sys-accent-text, var(--sys-accent))",
+                    }}
+                  />
+                </div>
+              </div>
+
+              {activeBook.status === "finished" ? (
+                <div className="space-y-2 rounded-xl border border-emerald-400/35 bg-emerald-500/12 p-3">
+                  <div className="text-[12px] font-semibold text-emerald-100">
+                    This tome is locked as Finished (+4 INT earned). Reopen it
+                    if counting extra pages, or switch to a new tome.
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        store.updateBookMeta(activeBook.id, { status: "reading" });
+                        haptic("tap");
+                      }}
+                      className="min-h-[44px] rounded-xl border border-emerald-400/45 bg-emerald-500/20 font-mono text-[11px] font-bold uppercase text-emerald-100"
+                    >
+                      Reopen Tome
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTab("books")}
+                      className="min-h-[44px] rounded-xl border border-white/15 bg-white/[0.06] font-mono text-[11px] font-bold uppercase text-[var(--text-1)]"
+                    >
+                      Switch / Add
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* 2-Row 44px Stepper */}
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptic("tap");
+                          setPageInput((p) => Math.max(0, p - 1));
+                        }}
+                        className="min-h-[44px] min-w-[56px] rounded-xl border border-white/12 bg-white/[0.04] font-mono text-[13px] font-bold text-[var(--text-1)]"
+                      >
+                        -1
+                      </button>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        value={pageInput}
+                        onChange={(e) =>
+                          setPageInput(Math.max(0, Math.round(Number(e.target.value) || 0)))
+                        }
+                        aria-label="Current page or backfill pages"
+                        className="min-h-[44px] min-w-[84px] flex-1 rounded-xl border border-[var(--border-accent)] bg-[var(--surface-0)] px-3 text-center font-mono text-[16px] font-extrabold text-[var(--text-1)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptic("tap");
+                          setPageInput((p) => p + 1);
+                        }}
+                        className="min-h-[44px] min-w-[56px] rounded-xl border border-white/12 bg-white/[0.04] font-mono text-[13px] font-bold text-[var(--text-1)]"
+                      >
+                        +1
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptic("tap");
+                          setPageInput((p) => Math.max(0, p - 5));
+                        }}
+                        className="min-h-[44px] rounded-xl border border-white/12 bg-white/[0.03] font-mono text-[11px] font-bold text-[var(--text-2)]"
+                      >
+                        -5p
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          logReadingForTargetDate(activeBook, 5, isHistoricalBackfill)
+                        }
+                        className="min-h-[44px] rounded-xl border border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.12)] font-mono text-[11px] font-bold text-[var(--text-1)]"
+                      >
+                        +5p Log
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          logReadingForTargetDate(activeBook, 10, isHistoricalBackfill)
+                        }
+                        className="min-h-[44px] rounded-xl border border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.12)] font-mono text-[11px] font-bold text-[var(--text-1)]"
+                      >
+                        +10p Log
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          logReadingForTargetDate(activeBook, 20, isHistoricalBackfill)
+                        }
+                        className="min-h-[44px] rounded-xl border border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.12)] font-mono text-[11px] font-bold text-[var(--text-1)]"
+                      >
+                        +20p Log
+                      </button>
+                    </div>
+                  </div>
+
+                  {negativeDeltaWarning && (
+                    <div className="flex items-start gap-2 rounded-xl border border-amber-400/40 bg-amber-500/12 px-3 py-2 text-[11px] text-amber-100">
+                      <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                      <span>
+                        Page {pageInput} is behind current bookmark (p.
+                        {activeBook.currentPage}). Use Undo below to revert an
+                        entry, or bump above p.{activeBook.currentPage}.
+                      </span>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={
+                      isHistoricalBackfill
+                        ? pageInput <= 0
+                        : pageInput <= activeBook.currentPage
+                    }
+                    onClick={handleSaveAbsolutePage}
+                    className={`flex min-h-[48px] w-full items-center justify-center rounded-xl font-mono text-[12px] font-extrabold tracking-wider uppercase ${
+                      (
+                        isHistoricalBackfill
+                          ? pageInput <= 0
+                          : pageInput <= activeBook.currentPage
+                      )
+                        ? "border border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--text-muted)] cursor-not-allowed"
+                        : ""
+                    }`}
+                    style={
+                      (
+                        isHistoricalBackfill
+                          ? pageInput <= 0
+                          : pageInput <= activeBook.currentPage
+                      )
+                        ? undefined
+                        : {
+                            background:
+                              "var(--sys-cta-bg, linear-gradient(90deg, rgba(var(--sys-accent-2-rgb), 0.94), rgba(var(--sys-rgb), 0.88)))",
+                            color: "var(--sys-cta-fg, #ffffff)",
+                          }
+                    }
+                  >
+                    {isHistoricalBackfill
+                      ? `Backfill +${pageInput} Pages (${targetDateKey.slice(5)})`
+                      : `Log to Page ${pageInput} (+${Math.max(
+                          0,
+                          pageInput - activeBook.currentPage
+                        )}p)`}
+                  </button>
+                </>
+              )}
+            </>
+          )}
+
+          {/* Reading Logs with 44px Undo */}
+          {todayLogs.length > 0 && (
+            <div className="space-y-2 border-t border-white/10 pt-2.5">
+              <div className="font-mono text-[10px] font-bold uppercase text-[var(--text-3)]">
+                LOGGED SESSIONS ({targetDateKey.slice(5)})
+              </div>
+              {todayLogs.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-1.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[12px] font-semibold text-[var(--text-1)]">
+                      {entry.bookTitle}
+                    </div>
+                    <div className="font-mono text-[10px] text-[var(--text-3)]">
+                      +{entry.pagesDelta}p (p.{entry.fromPage} -&gt; p.
+                      {entry.toPage})
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptic("tap");
+                      store.removeReadingEntry(targetDateKey, entry.id);
+                    }}
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 rounded-xl border border-amber-400/35 bg-amber-500/12 px-2.5 font-mono text-[10px] font-bold text-amber-200"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Undo
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab 2: Books Shelf */}
+      {tab === "books" && (
+        <div className="space-y-2">
+          {store.books.map((bk) => {
+            const isActive = bk.id === store.activeBookId;
+            return (
+              <div
+                key={bk.id}
+                className={`space-y-2 rounded-xl border p-3 ${
+                  isActive
+                    ? "border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.1)]"
+                    : "border-white/10 bg-white/[0.02]"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] font-bold text-[var(--text-1)]">
+                      {bk.title}
+                    </div>
+                    <div className="font-mono text-[10px] text-[var(--text-3)]">
+                      p.{bk.currentPage}
+                      {bk.totalPages ? `/${bk.totalPages}` : ""} ·{" "}
+                      {bk.status.toUpperCase()}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {!isActive && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          store.setActiveBook(bk.id);
+                          setPageInput(bk.currentPage);
+                          setTab("log");
+                          haptic("tap");
+                        }}
+                        className="min-h-[44px] rounded-xl border border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.16)] px-3 font-mono text-[10px] font-bold uppercase text-[var(--text-1)]"
+                      >
+                        Activate
+                      </button>
+                    )}
+                    {bk.status !== "finished" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (confirmFinishId === bk.id) {
+                            store.updateBookMeta(bk.id, { status: "finished" });
+                            setConfirmFinishId(null);
+                            haptic("victory");
+                            playOmadSeal();
+                          } else {
+                            setConfirmFinishId(bk.id);
+                            haptic("tap");
+                          }
+                        }}
+                        className="min-h-[44px] rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-2.5 font-mono text-[10px] font-bold text-emerald-200"
+                      >
+                        {confirmFinishId === bk.id ? (
+                          <span className="flex items-center gap-1">
+                            <Check className="h-3 w-3" /> Confirm?
+                          </span>
+                        ) : (
+                          "Finish early?"
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (confirmDeleteId === bk.id) {
+                          store.deleteBook(bk.id);
+                          setConfirmDeleteId(null);
+                          haptic("tap");
+                        } else {
+                          setConfirmDeleteId(bk.id);
+                          haptic("tap");
+                        }
+                      }}
+                      aria-label={`Delete ${bk.title}`}
+                      className={`flex min-h-[44px] items-center justify-center rounded-xl border px-2.5 font-mono text-[10px] font-bold ${
+                        confirmDeleteId === bk.id
+                          ? "border-rose-400/60 bg-rose-500/25 text-rose-100"
+                          : "min-w-[44px] border-white/12 bg-white/[0.04] text-[var(--text-3)]"
+                      }`}
+                    >
+                      {confirmDeleteId === bk.id ? (
+                        "Confirm?"
+                      ) : (
+                        <Trash2 className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Tab 3: Add New Tome */}
+      {tab === "add" && (
+        <div className="space-y-2.5">
           <input
             type="text"
-            value={metaTitle}
-            onChange={(e) => setMetaTitle(e.target.value)}
-            placeholder="Title"
-            className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--surface-0)] border border-[var(--border-subtle)] text-xs"
+            value={addTitle}
+            onChange={(e) => setAddTitle(e.target.value)}
+            placeholder="Book title (e.g., Almanack of Naval)"
+            className="min-h-[44px] w-full rounded-xl border border-white/15 bg-black/35 px-3 text-[13px] text-[var(--text-1)]"
           />
           <div className="grid grid-cols-2 gap-2">
             <input
               type="text"
-              value={metaAuthor}
-              onChange={(e) => setMetaAuthor(e.target.value)}
-              placeholder="Author"
-              className="px-2.5 py-1.5 rounded-lg bg-[var(--surface-0)] border border-[var(--border-subtle)] text-xs"
+              value={addAuthor}
+              onChange={(e) => setAddAuthor(e.target.value)}
+              placeholder="Author (optional)"
+              className="min-h-[44px] rounded-xl border border-white/15 bg-black/35 px-3 text-[13px] text-[var(--text-1)]"
             />
             <input
               type="number"
-              min={0}
-              value={metaTotalPages}
-              onChange={(e) => setMetaTotalPages(e.target.value)}
+              inputMode="numeric"
+              value={addTotalPages}
+              onChange={(e) => setAddTotalPages(e.target.value)}
               placeholder="Total pages"
-              className="px-2.5 py-1.5 rounded-lg bg-[var(--surface-0)] border border-[var(--border-subtle)] text-xs font-mono"
+              className="min-h-[44px] rounded-xl border border-white/15 bg-black/35 px-3 font-mono text-[13px] text-[var(--text-1)]"
             />
           </div>
           <button
-            type="submit"
-            className="w-full h-8 rounded-lg text-xs font-semibold"
+            type="button"
+            onClick={handleCreateBook}
+            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl font-mono text-[12px] font-extrabold uppercase"
             style={{
-              backgroundColor: "var(--sys-accent-2)",
+              background:
+                "var(--sys-cta-bg, linear-gradient(90deg, rgba(var(--sys-accent-2-rgb), 0.94), rgba(var(--sys-rgb), 0.88)))",
               color: "var(--sys-cta-fg, #ffffff)",
             }}
           >
-            Save changes
+            <Plus className="h-4 w-4" />
+            Add &amp; Set Active Tome
           </button>
-        </form>
+        </div>
       )}
-
-      {/* Set New Page Controls */}
-      <div className="space-y-2.5 pt-1 border-t border-[var(--border-subtle)]">
-        <div className="flex items-center justify-between text-xs">
-          <span className="text-[var(--text-secondary)]">Now on page</span>
-          <span
-            className={`font-mono text-[11px] ${
-              draftDelta > 0
-                ? "text-[#4ade80]"
-                : draftDelta < 0
-                  ? "text-[#fbbf24]"
-                  : "text-[var(--text-muted)]"
-            }`}
-          >
-            {draftDelta === 0
-              ? "No change yet"
-              : draftDelta > 0
-                ? `p. ${activeBook.currentPage} -> p. ${draftPageNum} (+${draftDelta}p)`
-                : `Correction: p. ${activeBook.currentPage} -> p. ${draftPageNum} (${draftDelta}p)`}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => stepDraftPage(-5)}
-            className="h-9 px-2 rounded-lg bg-[var(--surface-2)] font-mono text-xs text-[var(--text-secondary)] hover:text-white"
-          >
-            -5
-          </button>
-          <button
-            type="button"
-            onClick={() => stepDraftPage(-1)}
-            className="h-9 px-2 rounded-lg bg-[var(--surface-2)] font-mono text-xs text-[var(--text-secondary)] hover:text-white"
-          >
-            -1
-          </button>
-          <input
-            type="number"
-            min={0}
-            aria-label="Current page number"
-            value={draftPageInput}
-            onChange={(e) => setDraftPageInput(e.target.value)}
-            className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] text-center font-mono text-sm font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--sys-accent)]"
-          />
-          <button
-            type="button"
-            onClick={() => stepDraftPage(1)}
-            className="h-9 px-2 rounded-lg bg-[var(--surface-2)] font-mono text-xs text-[var(--text-secondary)] hover:text-white"
-          >
-            +1
-          </button>
-          <button
-            type="button"
-            onClick={() => stepDraftPage(5)}
-            className="h-9 px-2 rounded-lg bg-[var(--surface-2)] font-mono text-xs text-[var(--text-secondary)] hover:text-white"
-          >
-            +5
-          </button>
-          <button
-            type="button"
-            onClick={() => stepDraftPage(10)}
-            className="h-9 px-2 rounded-lg bg-[var(--surface-2)] font-mono text-xs text-[var(--text-secondary)] hover:text-white"
-          >
-            +10
-          </button>
-        </div>
-
-        <button
-          type="button"
-          onClick={handleUpdatePage}
-          disabled={draftDelta === 0}
-          className="w-full h-10 rounded-xl disabled:opacity-40 text-xs font-semibold transition-opacity hover:opacity-90"
-          style={{
-            backgroundColor: "var(--sys-accent-2)",
-            color: "var(--sys-cta-fg, #ffffff)",
-          }}
-        >
-          Update page
-        </button>
-      </div>
     </div>
   );
 }

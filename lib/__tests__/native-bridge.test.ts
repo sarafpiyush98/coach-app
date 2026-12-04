@@ -14,6 +14,14 @@ import {
   setNativeKeepScreenOn,
   setNativeOpenModalCount,
   syncNativeHealthConnect,
+  checkNativeOtaUpdateWithNotify,
+  canScheduleNativeExactAlarms,
+  openNativeExactAlarmSettings,
+  notifyNativeAppBooted,
+  reportNativeBootCrash,
+  setNativeSystemThemeColor,
+  getNativeBridgeErrors,
+  resetNativeBridgeErrors,
   type MonarchNativeBridge,
 } from "@/lib/native-bridge";
 
@@ -37,7 +45,7 @@ describe("native-bridge", () => {
       available: false,
       allGranted: false,
       grantedCount: 0,
-      requiredCount: 5,
+      requiredCount: 7,
     });
     expect(() => requestNativeHealthConnectPermissions()).not.toThrow();
     expect(() => syncNativeHealthConnect(14)).not.toThrow();
@@ -47,8 +55,8 @@ describe("native-bridge", () => {
     expect(parseNativeAppInfo("")).toBeNull();
     expect(parseNativeAppInfo("{bad-json")).toBeNull();
     expect(parseNativeAppInfo("{}")).toEqual({
-      versionName: "3.6.4",
-      versionCode: 30604,
+      versionName: "4.0.0",
+      versionCode: 40000,
       activeOtaVersion: null,
       pendingOtaVersion: null,
     });
@@ -92,13 +100,21 @@ describe("native-bridge", () => {
           available: true,
           allGranted: false,
           grantedCount: 3,
-          requiredCount: 5,
+          requiredCount: 7,
         })
       ),
       requestHealthConnectPermissions: vi.fn(),
       syncHealthConnect: vi.fn(),
+      setAudioPrefs: vi.fn(),
+      setSystemThemeColor: vi.fn(),
+      canScheduleExactAlarms: vi.fn(() => true),
+      openExactAlarmSettings: vi.fn(),
+      notifyAppBooted: vi.fn(),
+      reportBootCrash: vi.fn(),
+      checkOtaUpdateWithNotify: vi.fn(),
     };
     vi.stubGlobal("window", { MonarchNative: mockBridge });
+    resetNativeBridgeErrors();
 
     expect(isNativeApk()).toBe(true);
     expect(getNativeAppInfo()).toEqual({
@@ -139,15 +155,17 @@ describe("native-bridge", () => {
       available: true,
       allGranted: false,
       grantedCount: 3,
-      requiredCount: 5,
+      requiredCount: 7,
     });
     expect(parseNativeHealthConnectStatus("{bad")).toEqual({
       sdkStatus: "unavailable",
       available: false,
       allGranted: false,
       grantedCount: 0,
-      requiredCount: 5,
+      requiredCount: 7,
     });
+    expect(getNativeBridgeErrors()).toHaveLength(1);
+    resetNativeBridgeErrors();
 
     requestNativeHealthConnectPermissions();
     expect(mockBridge.requestHealthConnectPermissions).toHaveBeenCalledTimes(1);
@@ -156,6 +174,18 @@ describe("native-bridge", () => {
     syncNativeHealthConnect(99);
     expect(mockBridge.syncHealthConnect).toHaveBeenNthCalledWith(1, 14);
     expect(mockBridge.syncHealthConnect).toHaveBeenNthCalledWith(2, 30);
+
+    setNativeSystemThemeColor("#05070b");
+    expect(mockBridge.setSystemThemeColor).toHaveBeenCalledWith("#05070b");
+    expect(canScheduleNativeExactAlarms()).toBe(true);
+    openNativeExactAlarmSettings();
+    notifyNativeAppBooted();
+    reportNativeBootCrash("test error");
+    checkNativeOtaUpdateWithNotify();
+    expect(mockBridge.notifyAppBooted).toHaveBeenCalledTimes(1);
+    expect(mockBridge.reportBootCrash).toHaveBeenCalledWith("test error");
+    expect(mockBridge.checkOtaUpdateWithNotify).toHaveBeenCalledTimes(1);
+    expect(getNativeBridgeErrors()).toEqual([]);
   });
 
   it("reports apk_update_required when pre-3.6 APK shell runs OTA bundle", () => {
@@ -177,7 +207,7 @@ describe("native-bridge", () => {
       available: false,
       allGranted: false,
       grantedCount: 0,
-      requiredCount: 5,
+      requiredCount: 7,
     });
   });
 });

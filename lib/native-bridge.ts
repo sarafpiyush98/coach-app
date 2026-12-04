@@ -33,6 +33,8 @@ export interface NativeHealthConnectSport {
   label: string;
   durationMin: number;
   startIso: string;
+  dataOrigin?: string;
+  isSamsungOrigin?: boolean;
 }
 
 export interface NativeHealthConnectDay {
@@ -41,6 +43,10 @@ export interface NativeHealthConnectDay {
   weightKg: number | null;
   bodyFatPct: number | null;
   sleepHours: number | null;
+  sleepUnionHours?: number | null;
+  napMinutes?: number;
+  restingHrBpm?: number | null;
+  avgCardioHrBpm?: number | null;
   swimSportMin: number;
   sports: NativeHealthConnectSport[];
 }
@@ -65,12 +71,43 @@ export interface MonarchNativeBridge {
   getHealthConnectStatus?(): string;
   requestHealthConnectPermissions?(): void;
   syncHealthConnect?(daysBack: number): void;
+  setAudioPrefs?(audioMuted: boolean, hapticMode: string): void;
+  setSystemThemeColor?(surface0Hex: string): void;
+  canScheduleExactAlarms?(): boolean;
+  openExactAlarmSettings?(): void;
+  notifyAppBooted?(): void;
+  reportBootCrash?(reason: string): void;
+  checkOtaUpdateWithNotify?(manual: boolean): void;
 }
 
 declare global {
   interface Window {
     MonarchNative?: Partial<MonarchNativeBridge>;
   }
+}
+
+export interface NativeBridgeErrorRecord {
+  method: string;
+  message: string;
+  atIso: string;
+}
+
+const bridgeErrors: NativeBridgeErrorRecord[] = [];
+
+function recordBridgeError(method: string, err: unknown): void {
+  const message = err instanceof Error ? err.message : String(err ?? "Native error");
+  bridgeErrors.push({ method, message, atIso: new Date().toISOString() });
+  if (bridgeErrors.length > 25) {
+    bridgeErrors.shift();
+  }
+}
+
+export function getNativeBridgeErrors(): NativeBridgeErrorRecord[] {
+  return [...bridgeErrors];
+}
+
+export function resetNativeBridgeErrors(): void {
+  bridgeErrors.length = 0;
 }
 
 export function isNativeApk(): boolean {
@@ -84,7 +121,8 @@ export function getRawNativeAppInfo(): string {
   try {
     const raw = window.MonarchNative.getAppInfo();
     return typeof raw === "string" ? raw : "";
-  } catch {
+  } catch (err) {
+    recordBridgeError("getAppInfo", err);
     return "";
   }
 }
@@ -97,11 +135,11 @@ export function parseNativeAppInfo(raw: string): NativeAppInfo | null {
       versionName:
         typeof parsed.versionName === "string" && parsed.versionName.trim()
           ? parsed.versionName.trim()
-          : "3.6.4",
+          : "4.0.0",
       versionCode:
         typeof parsed.versionCode === "number" && Number.isFinite(parsed.versionCode)
           ? parsed.versionCode
-          : 30604,
+          : 40000,
       activeOtaVersion:
         typeof parsed.activeOtaVersion === "string" && parsed.activeOtaVersion.trim()
           ? parsed.activeOtaVersion.trim()
@@ -215,7 +253,7 @@ const DEFAULT_HEALTH_CONNECT_STATUS: NativeHealthConnectStatus = {
   available: false,
   allGranted: false,
   grantedCount: 0,
-  requiredCount: 5,
+  requiredCount: 7,
 };
 
 const APK_UPDATE_REQUIRED_STATUS: NativeHealthConnectStatus = {
@@ -223,7 +261,7 @@ const APK_UPDATE_REQUIRED_STATUS: NativeHealthConnectStatus = {
   available: false,
   allGranted: false,
   grantedCount: 0,
-  requiredCount: 5,
+  requiredCount: 7,
 };
 
 export function getRawNativeHealthConnectStatus(): string {
@@ -236,7 +274,8 @@ export function getRawNativeHealthConnectStatus(): string {
   try {
     const raw = window.MonarchNative.getHealthConnectStatus();
     return typeof raw === "string" ? raw : "";
-  } catch {
+  } catch (err) {
+    recordBridgeError("getHealthConnectStatus", err);
     return "";
   }
 }
@@ -259,7 +298,7 @@ export function parseNativeHealthConnectStatus(
       Number.isFinite(parsed.requiredCount) &&
       parsed.requiredCount > 0
         ? Math.round(parsed.requiredCount)
-        : 5;
+        : 7;
     const grantedCount =
       typeof parsed.grantedCount === "number" &&
       Number.isFinite(parsed.grantedCount)
@@ -280,7 +319,8 @@ export function parseNativeHealthConnectStatus(
       grantedCount,
       requiredCount,
     };
-  } catch {
+  } catch (err) {
+    recordBridgeError("parseNativeHealthConnectStatus", err);
     return DEFAULT_HEALTH_CONNECT_STATUS;
   }
 }
@@ -298,8 +338,8 @@ export function requestNativeHealthConnectPermissions(): void {
   }
   try {
     window.MonarchNative.requestHealthConnectPermissions();
-  } catch {
-    // native bridge optional
+  } catch (err) {
+    recordBridgeError("requestHealthConnectPermissions", err);
   }
 }
 
@@ -315,7 +355,93 @@ export function syncNativeHealthConnect(daysBack = 14): void {
       ? Math.max(1, Math.min(30, Math.round(daysBack)))
       : 14;
     window.MonarchNative.syncHealthConnect(safeDays);
-  } catch {
-    // native bridge optional
+  } catch (err) {
+    recordBridgeError("syncHealthConnect", err);
+  }
+}
+
+export function setNativeAudioPrefs(audioMuted: boolean, hapticMode: string): void {
+  if (typeof window === "undefined" || !window.MonarchNative?.setAudioPrefs) {
+    return;
+  }
+  try {
+    window.MonarchNative.setAudioPrefs(Boolean(audioMuted), hapticMode);
+  } catch (err) {
+    recordBridgeError("setAudioPrefs", err);
+  }
+}
+
+export function setNativeSystemThemeColor(surface0Hex: string): void {
+  if (typeof window === "undefined" || !window.MonarchNative?.setSystemThemeColor) {
+    return;
+  }
+  try {
+    if (typeof surface0Hex === "string" && surface0Hex.trim()) {
+      window.MonarchNative.setSystemThemeColor(surface0Hex.trim());
+    }
+  } catch (err) {
+    recordBridgeError("setSystemThemeColor", err);
+  }
+}
+
+export function canScheduleNativeExactAlarms(): boolean {
+  if (typeof window === "undefined" || !window.MonarchNative?.canScheduleExactAlarms) {
+    return true;
+  }
+  try {
+    return Boolean(window.MonarchNative.canScheduleExactAlarms());
+  } catch (err) {
+    recordBridgeError("canScheduleExactAlarms", err);
+    return false;
+  }
+}
+
+export function openNativeExactAlarmSettings(): void {
+  if (typeof window === "undefined" || !window.MonarchNative?.openExactAlarmSettings) {
+    return;
+  }
+  try {
+    window.MonarchNative.openExactAlarmSettings();
+  } catch (err) {
+    recordBridgeError("openExactAlarmSettings", err);
+  }
+}
+
+export function notifyNativeAppBooted(): void {
+  if (typeof window === "undefined" || !window.MonarchNative?.notifyAppBooted) {
+    return;
+  }
+  try {
+    window.MonarchNative.notifyAppBooted();
+  } catch (err) {
+    recordBridgeError("notifyAppBooted", err);
+  }
+}
+
+export function reportNativeBootCrash(reason: string): void {
+  if (typeof window === "undefined" || !window.MonarchNative?.reportBootCrash) {
+    return;
+  }
+  try {
+    window.MonarchNative.reportBootCrash(String(reason || "Unknown boot crash"));
+  } catch (err) {
+    recordBridgeError("reportBootCrash", err);
+  }
+}
+
+export function checkNativeOtaUpdateWithNotify(manual = true): void {
+  if (typeof window === "undefined" || !window.MonarchNative) {
+    return;
+  }
+  try {
+    if (typeof window.MonarchNative.checkOtaUpdateWithNotify === "function") {
+      window.MonarchNative.checkOtaUpdateWithNotify(Boolean(manual));
+      return;
+    }
+    if (typeof window.MonarchNative.checkOtaUpdate === "function") {
+      window.MonarchNative.checkOtaUpdate();
+    }
+  } catch (err) {
+    recordBridgeError("checkOtaUpdateWithNotify", err);
   }
 }

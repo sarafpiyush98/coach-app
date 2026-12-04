@@ -6,29 +6,32 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
-import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
 class RestTimerReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
+        // Suppress notification when the user is actively viewing the app;
+        // JS plays the Web Audio chime + synchronized LRA haptic in-app.
+        if (MainActivity.isAppInForeground.get()) {
+            return
+        }
+
         val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
             ?: "READY TO STRIKE"
         val body = intent?.getStringExtra(EXTRA_BODY)?.takeIf { it.isNotBlank() }
             ?: "Rest timer finished. Next set awaits."
 
         ensureChannel(context)
-        vibrateBurst(context)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -36,6 +39,21 @@ class RestTimerReceiver : BroadcastReceiver() {
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) return
+        }
+
+        val prefs = context.applicationContext.getSharedPreferences(
+            MainActivity.PREFS_NAME,
+            Context.MODE_PRIVATE
+        )
+        val audioMuted = prefs.getBoolean(MainActivity.KEY_AUDIO_MUTED, false)
+        val hapticMode = prefs.getString(MainActivity.KEY_HAPTIC_MODE, "full") ?: "full"
+        val vibeOff = hapticMode == "off"
+
+        val selectedChannelId = when {
+            !audioMuted && !vibeOff -> CHANNEL_DEFAULT_V2
+            !audioMuted && vibeOff -> CHANNEL_TONE_V2
+            audioMuted && !vibeOff -> CHANNEL_VIBE_V2
+            else -> CHANNEL_SILENT_V2
         }
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
@@ -48,52 +66,137 @@ class RestTimerReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, selectedChannelId)
             .setSmallIcon(R.drawable.ic_monarch_notif)
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setAutoCancel(true)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setContentIntent(contentPendingIntent)
-            .build()
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            if (!audioMuted) {
+                builder.setSound(chimeUri(context))
+            } else {
+                builder.setSound(null)
+            }
+            if (!vibeOff) {
+                builder.setVibrate(VIBE_PATTERN)
+            } else {
+                builder.setVibrate(longArrayOf(0L))
+            }
+        }
 
         val manager = context.getSystemService(NotificationManager::class.java)
         try {
-            manager?.notify(NOTIFICATION_ID, notification)
+            manager?.notify(NOTIFICATION_ID, builder.build())
         } catch (_: SecurityException) {
             // Notification permission revoked by user
         }
     }
 
     companion object {
-        const val CHANNEL_ID = "monarch_rest_timer"
+        const val CHANNEL_DEFAULT_V2 = "monarch_rest_timer_v2"
+        const val CHANNEL_TONE_V2 = "monarch_rest_timer_tone_v2"
+        const val CHANNEL_VIBE_V2 = "monarch_rest_timer_vibe_v2"
+        const val CHANNEL_SILENT_V2 = "monarch_rest_timer_silent_v2"
+        const val CHANNEL_ID = CHANNEL_DEFAULT_V2
         const val NOTIFICATION_ID = 1001
+        private const val LEGACY_CHANNEL_ID = "monarch_rest_timer"
         private const val REQUEST_CODE = 4001
         private const val EXTRA_TITLE = "extra_title"
         private const val EXTRA_BODY = "extra_body"
+        private val VIBE_PATTERN = longArrayOf(0L, 45L, 55L, 95L)
+
+        private fun chimeUri(context: Context): Uri =
+            Uri.parse(
+                "${ContentResolver.SCHEME_ANDROID_RESOURCE}://${context.packageName}/${R.raw.monarch_rest_chime}"
+            )
 
         fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+            try {
+                if (manager.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {
+                    manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+                }
+            } catch (_: Exception) {
+                // Non-fatal cleanup
+            }
 
-            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             val audioAttrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
+            val sound = chimeUri(context)
+            val desc = context.getString(R.string.rest_channel_desc)
 
+            ensureSingleChannel(
+                manager = manager,
+                id = CHANNEL_DEFAULT_V2,
+                name = context.getString(R.string.rest_channel_name),
+                desc = desc,
+                sound = sound,
+                audioAttrs = audioAttrs,
+                vibrate = true
+            )
+            ensureSingleChannel(
+                manager = manager,
+                id = CHANNEL_TONE_V2,
+                name = context.getString(R.string.rest_channel_tone_name),
+                desc = desc,
+                sound = sound,
+                audioAttrs = audioAttrs,
+                vibrate = false
+            )
+            ensureSingleChannel(
+                manager = manager,
+                id = CHANNEL_VIBE_V2,
+                name = context.getString(R.string.rest_channel_vibe_name),
+                desc = desc,
+                sound = null,
+                audioAttrs = null,
+                vibrate = true
+            )
+            ensureSingleChannel(
+                manager = manager,
+                id = CHANNEL_SILENT_V2,
+                name = context.getString(R.string.rest_channel_silent_name),
+                desc = desc,
+                sound = null,
+                audioAttrs = null,
+                vibrate = false
+            )
+        }
+
+        private fun ensureSingleChannel(
+            manager: NotificationManager,
+            id: String,
+            name: String,
+            desc: String,
+            sound: Uri?,
+            audioAttrs: AudioAttributes?,
+            vibrate: Boolean,
+        ) {
+            if (manager.getNotificationChannel(id) != null) return
             val channel = NotificationChannel(
-                CHANNEL_ID,
-                context.getString(R.string.rest_channel_name),
+                id,
+                name,
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = context.getString(R.string.rest_channel_desc)
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 140, 80, 180)
-                setSound(soundUri, audioAttrs)
+                description = desc
+                if (vibrate) {
+                    enableVibration(true)
+                    vibrationPattern = VIBE_PATTERN
+                } else {
+                    enableVibration(false)
+                }
+                if (sound != null && audioAttrs != null) {
+                    setSound(sound, audioAttrs)
+                } else {
+                    setSound(null, null)
+                }
             }
             manager.createNotificationChannel(channel)
         }
@@ -154,22 +257,6 @@ class RestTimerReceiver : BroadcastReceiver() {
             }
             val manager = appContext.getSystemService(NotificationManager::class.java)
             manager?.cancel(NOTIFICATION_ID)
-        }
-
-        private fun vibrateBurst(context: Context) {
-            val pattern = longArrayOf(0, 120, 70, 160)
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val vm = context.getSystemService(VibratorManager::class.java)
-                    vm?.defaultVibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1))
-                } else {
-                    @Suppress("DEPRECATION")
-                    val vibrator = context.getSystemService(Vibrator::class.java)
-                    vibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1))
-                }
-            } catch (_: Exception) {
-                // Haptics optional
-            }
         }
     }
 }

@@ -1668,11 +1668,11 @@ function OmadUnlockIntentBody({
         type="button"
         onClick={() => {
           store.unlockDinnerSkip(dateKey);
-          store.setTodayDinnerOutMode(true);
+          store.setTodayDinnerOutMode(true, dateKey);
           haptic("tap");
           addToast({
-            title: "Dinner Out (0 G) Activated",
-            message: "Window unlocked for social dining without streak loss.",
+            title: "Party / Outing Flex Activated",
+            message: "Window unlocked for 2-Meal Flex without streak loss.",
             variant: "system",
           });
           onClose();
@@ -1681,10 +1681,10 @@ function OmadUnlockIntentBody({
       >
         <div>
           <div className="text-[13px] font-bold text-amber-100">
-            Dinner Out (0 G) / Logged By Mistake
+            Party / Outing Flex / Logged By Mistake
           </div>
           <div className="font-mono text-[10px] text-amber-200/80">
-            Reverts seal and activates 0 G Dinner Out flex
+            Reverts seal and switches window to 2-Meal Flex
           </div>
         </div>
         <Utensils className="h-4 w-4 shrink-0 text-amber-300" />

@@ -24,13 +24,17 @@ import {
 import { useSystemFxStore } from "@/components/ui/system-fx";
 import { useToastStore } from "@/components/ui/system-toast";
 import {
+  DEFAULT_HEBE_ORDER,
   evaluateFoodViability,
   FOOD_PRESETS,
   getPresetsForContext,
+  resolveHebeOrderPresets,
   type FoodPreset,
   type FoodTier,
   type MealSlot,
 } from "@/lib/monarch-catalog";
+import type { HebeOrderPrefs } from "@/lib/store/types";
+import { estimateDefaultFatG, parseFoodInput } from "@/lib/food-parser";
 import {
   createEmptyDay,
   EPOCH_START_DATE,
@@ -51,12 +55,13 @@ import { emitVfx } from "@/lib/vfx-bus";
 
 export type FuelTab = "quick" | "bridge" | "saved" | "custom";
 
-type CatalogFilter = "All" | "Huel" | "Hebe's" | "Whey" | "Eggs" | "Tandoori";
+type CatalogFilter = "All" | "Huel" | "Hebe's" | "Leon's" | "Whey" | "Eggs" | "Tandoori";
 
 const CATALOG_FILTERS: CatalogFilter[] = [
   "All",
   "Huel",
   "Hebe's",
+  "Leon's",
   "Whey",
   "Eggs",
   "Tandoori",
@@ -65,10 +70,10 @@ const CATALOG_FILTERS: CatalogFilter[] = [
 const QUICK_STAPLE_CARDS: Array<{ id: string; title: string }> = [
   { id: "huel_black", title: "Huel Black" },
   { id: "whey_skyr_seal", title: "2x Whey + Skyr" },
-  { id: "whey_1x", title: "1x Whey" },
   { id: "eggs_4_whole", title: "4 Whole Eggs" },
   { id: "skyr_200g", title: "Skyr 200g" },
   { id: "chicken_breast_200g", title: "Grilled Chicken" },
+  { id: "whey_1_5x", title: "1.5x Whey (Opt)" },
 ];
 
 const ROUGH_LOG_PRESETS: Array<{
@@ -80,32 +85,143 @@ const ROUGH_LOG_PRESETS: Array<{
   isSeal?: boolean;
 }> = [
   { key: "rough:snack", label: "Light Snack (~250)", kcal: 250, proteinG: 6, fatG: 10 },
-  { key: "rough:normal", label: "Normal Meal (~650)", kcal: 650, proteinG: 28, fatG: 22 },
-  { key: "rough:heavy", label: "Heavy / Out (~1050)", kcal: 1050, proteinG: 35, fatG: 38 },
+  { key: "rough:clean", label: "Clean Plate (~600)", kcal: 600, proteinG: 45, fatG: 20 },
+  { key: "rough:outing", label: "High-P Outing (~800)", kcal: 800, proteinG: 55, fatG: 32 },
+  { key: "rough:party", label: "Party Night (~1100)", kcal: 1100, proteinG: 45, fatG: 44 },
   {
     key: "rough:protein",
-    label: "Protein Hit (~150)",
-    kcal: 150,
-    proteinG: 25,
+    label: "Protein Hit (~180)",
+    kcal: 180,
+    proteinG: 35,
     fatG: 3,
     isSeal: true,
   },
 ];
 
-const HEBE_BASE_IDS = [
-  { id: "hebe_salsa_chicken", short: "Salsa + Chkn" },
-  { id: "hebe_salsa_shrimps", short: "Salsa + Shrimps" },
-  { id: "hebe_chicken_bowl", short: "Chkn Bowl" },
-  { id: "hebe_chicken_omelette", short: "Chkn Omelette" },
-  { id: "hebe_egg_inside_egg", short: "Egg-in-Egg" },
-  { id: "hebe_salsa_solo", short: "Salsa Solo" },
-];
+type HomeProteinId =
+  | "chicken_boneless"
+  | "chicken_bone_in"
+  | "fish"
+  | "prawns"
+  | "paneer"
+  | "eggs";
 
-const HEBE_ADDON_IDS = [
-  { id: "hebe_addon_chicken", short: "+Chicken (30P)" },
-  { id: "hebe_addon_shrimps", short: "+Shrimps (22P)" },
-  { id: "hebe_addon_egg", short: "+Egg (6P)" },
-];
+type HomeGravyId = "dry" | "light_oil" | "rich";
+type HomeCarbId = "none" | "rice_half" | "rice_1c" | "roti_2" | "roti_3";
+
+const HOME_PROTEIN_OPTIONS: Record<
+  HomeProteinId,
+  {
+    label: string;
+    short: string;
+    kcalPer100: number;
+    pPer100: number;
+    cPer100: number;
+    fPer100: number;
+    cookedDensityMult: number;
+    isEggCount?: boolean;
+  }
+> = {
+  chicken_boneless: {
+    label: "Chicken Boneless",
+    short: "Chkn Boneless",
+    kcalPer100: 115,
+    pPer100: 22.5,
+    cPer100: 0,
+    fPer100: 2.5,
+    cookedDensityMult: 1.33,
+  },
+  chicken_bone_in: {
+    label: "Chicken Curry Cut",
+    short: "Curry Cut",
+    kcalPer100: 105,
+    pPer100: 17.5,
+    cPer100: 0,
+    fPer100: 3.8,
+    cookedDensityMult: 1.33,
+  },
+  fish: {
+    label: "Fish Fillet",
+    short: "Fish",
+    kcalPer100: 105,
+    pPer100: 20,
+    cPer100: 0,
+    fPer100: 2.5,
+    cookedDensityMult: 1.33,
+  },
+  prawns: {
+    label: "Prawns",
+    short: "Prawns",
+    kcalPer100: 85,
+    pPer100: 19,
+    cPer100: 0.5,
+    fPer100: 0.8,
+    cookedDensityMult: 1.33,
+  },
+  paneer: {
+    label: "Paneer",
+    short: "Paneer",
+    kcalPer100: 265,
+    pPer100: 18,
+    cPer100: 3,
+    fPer100: 20,
+    cookedDensityMult: 1.0,
+  },
+  eggs: {
+    label: "Eggs",
+    short: "Eggs",
+    kcalPer100: 75,
+    pPer100: 6.3,
+    cPer100: 0.5,
+    fPer100: 5.2,
+    cookedDensityMult: 1.0,
+    isEggCount: true,
+  },
+};
+
+const HOME_GRAVY_OPTIONS: Record<
+  HomeGravyId,
+  { label: string; kcal: number; p: number; c: number; f: number; fb: number }
+> = {
+  dry: { label: "Dry / Tawa", kcal: 65, p: 1, c: 4, f: 5, fb: 1 },
+  light_oil: { label: "Light-Oil Gravy", kcal: 170, p: 2, c: 12, f: 13, fb: 3 },
+  rich: { label: "Rich / Butter", kcal: 340, p: 4, c: 16, f: 28, fb: 3 },
+};
+
+const HOME_CARB_OPTIONS: Record<
+  HomeCarbId,
+  {
+    label: string;
+    presetId?: string;
+    kcal: number;
+    p: number;
+    c: number;
+    f: number;
+    fb: number;
+  }
+> = {
+  none: { label: "No Carb", kcal: 0, p: 0, c: 0, f: 0, fb: 0 },
+  rice_half: {
+    label: "Rice 0.5 cup",
+    presetId: "cooked_rice_half_cup",
+    kcal: 105,
+    p: 2,
+    c: 23,
+    f: 0,
+    fb: 1,
+  },
+  rice_1c: {
+    label: "Rice 1 cup",
+    presetId: "cooked_rice_1_cup",
+    kcal: 210,
+    p: 4,
+    c: 45,
+    f: 1,
+    fb: 1,
+  },
+  roti_2: { label: "2 Rotis", kcal: 210, p: 6, c: 42, f: 2, fb: 5 },
+  roti_3: { label: "3 Rotis", kcal: 315, p: 9, c: 63, f: 3, fb: 8 },
+};
 
 const ABS_COUNTER_STATIONS = [
   {
@@ -168,80 +284,6 @@ const DAILY_STAPLE_RANK_IDS = new Set([
   "chicken_breast_200g",
 ]);
 
-const PHRASE_HEURISTICS: Array<{
-  re: RegExp;
-  kcal: number;
-  protein: number;
-  fat: number;
-}> = [
-  { re: /\bsamosa\b/i, kcal: 180, protein: 4, fat: 9 },
-  { re: /\b(chai|tea)\b/i, kcal: 90, protein: 2, fat: 3 },
-  { re: /\b(coffee|latte|cappuccino)\b/i, kcal: 110, protein: 4, fat: 4 },
-  { re: /\b(black coffee|espresso|americano)\b/i, kcal: 5, protein: 0, fat: 0 },
-  { re: /\b(tandoori|tikka|kebab|grill(?:ed)? chicken)\b/i, kcal: 380, protein: 46, fat: 14 },
-  { re: /\b(roti|chapati|phulka|naan)\b/i, kcal: 120, protein: 3, fat: 3 },
-  { re: /\b(biryani)\b/i, kcal: 680, protein: 28, fat: 24 },
-  { re: /\b(dosa)\b/i, kcal: 240, protein: 6, fat: 8 },
-  { re: /\b(idli)\b/i, kcal: 130, protein: 4, fat: 1 },
-  { re: /\b(omelette|omlette|egg)\b/i, kcal: 220, protein: 16, fat: 15 },
-  { re: /\b(whey|protein shake|shake)\b/i, kcal: 180, protein: 26, fat: 4 },
-  { re: /\b(skyr|curd|yogurt|dahi)\b/i, kcal: 130, protein: 14, fat: 3 },
-  { re: /\b(sandwich|burger|wrap)\b/i, kcal: 460, protein: 20, fat: 18 },
-  { re: /\b(pizza)\b/i, kcal: 580, protein: 22, fat: 24 },
-  { re: /\b(dal|rice|bowl|thali|curry)\b/i, kcal: 450, protein: 18, fat: 14 },
-  { re: /\b(snack|biscuit|chips|namkeen|bite)\b/i, kcal: 250, protein: 5, fat: 11 },
-];
-
-function estimateDefaultFatG(kcal: number, proteinG: number): number {
-  if (kcal <= 0) return 0;
-  return Math.round(Math.min(45, Math.max(2, ((kcal - proteinG * 4) * 0.3) / 9)));
-}
-
-function estimatePhraseMacros(raw: string): {
-  label: string;
-  kcal: string;
-  protein: string;
-  fat: string;
-} | null {
-  const parts = raw
-    .split(/[+,&]|\band\b/i)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  if (parts.length === 0) return null;
-
-  let totalKcal = 0;
-  let totalP = 0;
-  let totalF = 0;
-  let hits = 0;
-
-  for (const part of parts) {
-    const qtyMatch = part.match(/\b(\d+)\b/);
-    const isHalf = /\bhalf\b/i.test(part);
-    const qty = qtyMatch ? Math.min(6, Math.max(1, Number(qtyMatch[1]))) : 1;
-    let partMatched = false;
-    for (const h of PHRASE_HEURISTICS) {
-      if (h.re.test(part)) {
-        const mult = isHalf && qty === 1 ? 1 : qty;
-        totalKcal += h.kcal * mult;
-        totalP += h.protein * mult;
-        totalF += h.fat * mult;
-        hits++;
-        partMatched = true;
-        break;
-      }
-    }
-    if (!partMatched) continue;
-  }
-
-  if (hits === 0) return null;
-  return {
-    label: raw.trim(),
-    kcal: String(Math.round(totalKcal)),
-    protein: String(Math.round(totalP)),
-    fat: String(Math.round(totalF)),
-  };
-}
-
 function parseMacroLineText(raw: string): {
   label: string;
   kcal: string;
@@ -249,44 +291,15 @@ function parseMacroLineText(raw: string): {
   fat?: string;
   fiber?: string;
 } | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-
-  if (trimmed.includes("|")) {
-    const parts = trimmed
-      .split("|")
-      .map((p) => p.trim())
-      .filter(Boolean);
-    if (parts.length >= 3) {
-      const kcalMatch = parts[1].match(/\d+/);
-      const pMatch = parts[2].match(/\d+/);
-      const fMatch = parts[3]?.match(/\d+/);
-      const fbMatch = parts[4]?.match(/\d+/);
-      if (kcalMatch && pMatch) {
-        return {
-          label: parts[0],
-          kcal: kcalMatch[0],
-          protein: pMatch[0],
-          ...(fMatch ? { fat: fMatch[0] } : {}),
-          ...(fbMatch ? { fiber: fbMatch[0] } : {}),
-        };
-      }
-    }
-  }
-
-  const inlineMatch = trimmed.match(
-    /^(.*?)\s+(\d{2,4})\s*(?:kcal|cal)?[\s,/-]+(\d{1,3})\s*(?:g\s*p|p|g)?(?:\s*[\s,/-]+(\d{1,3})\s*(?:g\s*f|f))?(?:\s*[\s,/-]+(\d{1,2})\s*(?:g\s*fib|fib|fb))?\b/i
-  );
-  if (inlineMatch) {
-    return {
-      label: inlineMatch[1].trim() || "Custom Dish",
-      kcal: inlineMatch[2],
-      protein: inlineMatch[3],
-      ...(inlineMatch[4] ? { fat: inlineMatch[4] } : {}),
-      ...(inlineMatch[5] ? { fiber: inlineMatch[5] } : {}),
-    };
-  }
-  return estimatePhraseMacros(trimmed);
+  const res = parseFoodInput(raw);
+  if (res.items.length === 0) return null;
+  return {
+    label: res.items.length === 1 ? res.items[0].label : raw.trim(),
+    kcal: String(res.totals.kcal),
+    protein: String(res.totals.proteinG),
+    fat: String(res.totals.fatG),
+    ...(res.totals.fiberG > 0 ? { fiber: String(res.totals.fiberG) } : {}),
+  };
 }
 
 export function tierBadgeStyle(tier: FoodTier): string {
@@ -383,18 +396,21 @@ export function FuelSheet({
   open,
   onClose,
   initialTab = "quick",
+  initialDateKey = null,
 }: {
   open: boolean;
   onClose: () => void;
   initialTab?: FuelTab;
+  initialDateKey?: string | null;
 }) {
   return (
     <AnimatePresence>
       {open && (
         <FuelSheetBody
-          key={initialTab}
+          key={`${initialTab}-${initialDateKey ?? "auto"}`}
           onClose={onClose}
           initialTab={initialTab}
+          initialDateKey={initialDateKey}
         />
       )}
     </AnimatePresence>
@@ -404,9 +420,11 @@ export function FuelSheet({
 function FuelSheetBody({
   onClose,
   initialTab,
+  initialDateKey,
 }: {
   onClose: () => void;
   initialTab: FuelTab;
+  initialDateKey?: string | null;
 }) {
   const store = useMonarchStore();
   const addToast = useToastStore((s) => s.add);
@@ -418,8 +436,8 @@ function FuelSheetBody({
   const yesterdayKey = shiftDateKey(todayKey, -1);
   const canPickYesterday = yesterdayKey >= EPOCH_START_DATE;
 
-  const [targetDateKey, setTargetDateKey] = useState<string>(() =>
-    resolvePriorNightDateKey()
+  const [targetDateKey, setTargetDateKey] = useState<string>(
+    () => initialDateKey || resolvePriorNightDateKey()
   );
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const isBackfill = targetDateKey !== todayKey;
@@ -475,10 +493,20 @@ function FuelSheetBody({
   // Quick Type / Voice-Paste Bar on Tab 1
   const [quickPasteText, setQuickPasteText] = useState("");
 
-  // Composable HSR Builder state (collapsed by default so Quick Buckets & Combos sit above fold)
-  const [hsrOpen, setHsrOpen] = useState(false);
-  const [hsrBaseId, setHsrBaseId] = useState<string>("hebe_salsa_shrimps");
-  const [hsrAddonIds, setHsrAddonIds] = useState<string[]>([]);
+  // 4-Slot Hebe's Builder state (persisted via store.lastHebeOrder)
+  const [hsrOpen, setHsrOpen] = useState(() => store.context === "hsr_office");
+  const [hebeOrder, setHebeOrder] = useState<HebeOrderPrefs>(
+    () => store.lastHebeOrder ?? DEFAULT_HEBE_ORDER
+  );
+
+  // Home-Cooked Indian Meal Builder state
+  const [homeOpen, setHomeOpen] = useState(() => store.context === "cg_home");
+  const [homeProtein, setHomeProtein] = useState<HomeProteinId>("chicken_boneless");
+  const [homeGrams, setHomeGrams] = useState<number>(350);
+  const [homeEggCount, setHomeEggCount] = useState<number>(4);
+  const [homeBasis, setHomeBasis] = useState<"raw" | "cooked">("raw");
+  const [homeGravy, setHomeGravy] = useState<HomeGravyId>("light_oil");
+  const [homeCarb, setHomeCarb] = useState<HomeCarbId>("rice_1c");
 
   // AB's 4-Counter Live Drawer + Hold 0.5s Seal state
   const [absDrawerOpen, setAbsDrawerOpen] = useState(false);
@@ -564,7 +592,9 @@ function FuelSheetBody({
         ? "egg"
         : catalogFilter === "Hebe's"
           ? "hebe"
-          : catalogFilter.toLowerCase();
+          : catalogFilter === "Leon's"
+            ? "leon"
+            : catalogFilter.toLowerCase();
     return orderedBase.filter(
       (p) =>
         p.shortLabel.toLowerCase().includes(token) ||
@@ -890,15 +920,17 @@ function FuelSheetBody({
     playSystemPing();
   }
 
+  function updateHebeOrder(next: HebeOrderPrefs) {
+    setHebeOrder(next);
+    store.setLastHebeOrder(next);
+  }
+
   function handleLogHsrBuilder(coords?: { x?: number; y?: number }) {
-    const base = FOOD_PRESETS.find((p) => p.id === hsrBaseId);
-    if (!base) return;
-    const addons = hsrAddonIds
-      .map((id) => FOOD_PRESETS.find((p) => p.id === id))
-      .filter((p): p is FoodPreset => Boolean(p));
+    const resolved = resolveHebeOrderPresets(hebeOrder);
+    if (resolved.presets.length === 0) return;
 
     const mult = isBackfill ? preLogMult : 1;
-    const batch = [base, ...addons].map((item) => ({
+    const batch = resolved.presets.map((item) => ({
       presetId: item.id,
       label: item.shortLabel,
       kcal: item.kcal,
@@ -913,6 +945,7 @@ function FuelSheetBody({
       isSeal: false,
     }));
     const res = store.logFoodBatch(batch, "lunch", targetDateKey);
+    store.setLastHebeOrder(hebeOrder);
     playQuestComplete();
     dispatchCue("quest_complete");
     spawnFloat({
@@ -921,9 +954,147 @@ function FuelSheetBody({
       x: coords?.x,
       y: coords?.y,
     });
-    setHsrAddonIds([]);
     addToast({
-      title: "HEBE'S PLATE LOGGED",
+      title: "HEBE'S ORDER LOGGED",
+      message: `${res.totalProteinG}g P · ${res.totalKcal} kcal`,
+      variant: "success",
+      duration: 2200,
+    });
+  }
+
+  function handlePartyPreGame(coords?: { x?: number; y?: number }) {
+    const bowlId =
+      hebeOrder.bowlId === "hebe_garlic_chicken_bowl"
+        ? "hebe_garlic_chicken_bowl"
+        : "hebe_paprika_chicken_bowl";
+    const bowl = FOOD_PRESETS.find((p) => p.id === bowlId);
+    const extraChkn = FOOD_PRESETS.find((p) => p.id === "hebe_addon_chicken");
+    const items = [bowl, extraChkn].filter((p): p is FoodPreset => Boolean(p));
+    if (items.length === 0) return;
+    const res = store.logFoodBatch(
+      items.map((item) => ({
+        presetId: item.id,
+        label: item.shortLabel,
+        kcal: item.kcal,
+        proteinG: item.proteinG,
+        carbsG: item.carbsG,
+        fatG: item.fatG,
+        fiberG: item.fiberG,
+        multiplier: 1,
+        slot: "lunch" as MealSlot,
+        spot: item.spot,
+      })),
+      "lunch",
+      targetDateKey
+    );
+    store.setTodayDinnerOutMode(true, targetDateKey);
+    playQuestComplete();
+    spawnFloat({
+      text: `+${res.xpAwarded} XP`,
+      tone: "green",
+      x: coords?.x,
+      y: coords?.y,
+    });
+    const budgetLeft = Math.max(0, totals.targetKcal - (totals.kcal + res.totalKcal));
+    addToast({
+      title: "PARTY PRE-GAME LOGGED",
+      message: `${res.totalKcal} kcal (${res.totalProteinG}P) · ~${budgetLeft} kcal left tonight`,
+      variant: "quest",
+      duration: 2600,
+    });
+  }
+
+  const homeSpec = HOME_PROTEIN_OPTIONS[homeProtein];
+  const homeGravySpec = HOME_GRAVY_OPTIONS[homeGravy];
+  const homeCarbSpec = HOME_CARB_OPTIONS[homeCarb];
+  const homePreview = useMemo(() => {
+    const qtyUnits = homeSpec.isEggCount ? homeEggCount : homeGrams / 100;
+    const basisMult = homeBasis === "cooked" ? homeSpec.cookedDensityMult : 1;
+    const gravyScale = homeSpec.isEggCount
+      ? Math.max(0.5, homeEggCount / 4)
+      : Math.max(0.7, homeGrams / 300);
+
+    const dishKcal = Math.round(
+      homeSpec.kcalPer100 * qtyUnits * basisMult + homeGravySpec.kcal * gravyScale
+    );
+    const dishP = Math.round(
+      homeSpec.pPer100 * qtyUnits * basisMult + homeGravySpec.p * gravyScale
+    );
+    const dishC = Math.round(
+      homeSpec.cPer100 * qtyUnits * basisMult + homeGravySpec.c * gravyScale
+    );
+    const dishF = Math.round(
+      homeSpec.fPer100 * qtyUnits * basisMult + homeGravySpec.f * gravyScale
+    );
+    const dishFb = Math.round(homeGravySpec.fb * gravyScale);
+
+    return {
+      dishLabel: homeSpec.isEggCount
+        ? `${homeEggCount} Eggs (${homeGravySpec.label})`
+        : `${homeSpec.short} ${homeGrams}g ${homeBasis} (${homeGravySpec.label})`,
+      dishKcal,
+      dishP,
+      dishC,
+      dishF,
+      dishFb,
+      totalKcal: dishKcal + homeCarbSpec.kcal,
+      totalP: dishP + homeCarbSpec.p,
+      totalC: dishC + homeCarbSpec.c,
+      totalF: dishF + homeCarbSpec.f,
+      totalFb: dishFb + homeCarbSpec.fb,
+    };
+  }, [homeSpec, homeEggCount, homeGrams, homeBasis, homeGravySpec, homeCarbSpec]);
+
+  function handleLogHomeMeal(coords?: { x?: number; y?: number }) {
+    const batch: Array<{
+      presetId?: string;
+      label: string;
+      kcal: number;
+      proteinG: number;
+      carbsG?: number;
+      fatG?: number;
+      fiberG?: number;
+      multiplier: number;
+      slot: MealSlot;
+      spot: string;
+    }> = [
+      {
+        label: homePreview.dishLabel,
+        kcal: homePreview.dishKcal,
+        proteinG: homePreview.dishP,
+        carbsG: homePreview.dishC,
+        fatG: homePreview.dishF,
+        fiberG: homePreview.dishFb,
+        multiplier: 1,
+        slot: inferMealSlot({ dinnerOutMode: targetDay.dinnerOutMode }),
+        spot: "Home-Cooked Indian",
+      },
+    ];
+    if (homeCarb !== "none") {
+      batch.push({
+        presetId: homeCarbSpec.presetId,
+        label: homeCarbSpec.label,
+        kcal: homeCarbSpec.kcal,
+        proteinG: homeCarbSpec.p,
+        carbsG: homeCarbSpec.c,
+        fatG: homeCarbSpec.f,
+        fiberG: homeCarbSpec.fb,
+        multiplier: 1,
+        slot: inferMealSlot({ dinnerOutMode: targetDay.dinnerOutMode }),
+        spot: "Home Carb Anchor",
+      });
+    }
+    const res = store.logFoodBatch(batch, undefined, targetDateKey);
+    playQuestComplete();
+    dispatchCue("quest_complete");
+    spawnFloat({
+      text: `+${res.xpAwarded} XP`,
+      tone: "green",
+      x: coords?.x,
+      y: coords?.y,
+    });
+    addToast({
+      title: "HOME MEAL LOGGED",
       message: `${res.totalProteinG}g P · ${res.totalKcal} kcal`,
       variant: "success",
       duration: 2200,
@@ -1008,18 +1179,17 @@ function FuelSheetBody({
   const effectiveFallbackProtein = fallbackProtein ?? 30;
   const effectiveFallbackFat = fallbackFat ?? 15;
 
-  const hsrBasePreset = FOOD_PRESETS.find((p) => p.id === hsrBaseId);
-  const hsrSelectedAddons = hsrAddonIds
-    .map((id) => FOOD_PRESETS.find((p) => p.id === id))
-    .filter((p): p is FoodPreset => Boolean(p));
-  const hsrPreviewKcal =
-    (hsrBasePreset?.kcal ?? 0) + hsrSelectedAddons.reduce((s, a) => s + a.kcal, 0);
-  const hsrPreviewProtein =
-    (hsrBasePreset?.proteinG ?? 0) +
-    hsrSelectedAddons.reduce((s, a) => s + a.proteinG, 0);
-  const hsrPreviewFat =
-    (hsrBasePreset?.fatG ?? 0) +
-    hsrSelectedAddons.reduce((s, a) => s + (a.fatG ?? 0), 0);
+  const hsrResolved = useMemo(() => resolveHebeOrderPresets(hebeOrder), [hebeOrder]);
+  const hsrPreviewKcal = hsrResolved.kcal;
+  const hsrPreviewProtein = hsrResolved.proteinG;
+  const hsrPreviewFat = hsrResolved.fatG;
+  const hsrGapP = Math.max(0, 150 - hsrPreviewProtein);
+  const hsrBridgeHint =
+    hsrPreviewProtein >= 145
+      ? "Clears 150g protein floor in 1 sitting - rest of day pure optional."
+      : hsrGapP <= 30
+        ? `Only ${hsrGapP}g P short of floor - 2-4 whole eggs or Skyr closes cleanly.`
+        : `Add +Extra Chicken or Chicken Omelette to hit floor cleanly without whey.`;
 
   const absLoggedTotals = targetDay.foods
     .filter((f) => f.isAbsRaid)
@@ -1959,63 +2129,109 @@ function FuelSheetBody({
           {/* Tab 1: Quick */}
           {!isSearching && tab === "quick" && (
             <div className="space-y-4">
-              {/* Top 1: Quick Type / Voice-Paste Bar */}
+              {/* Top 1: Multi-Item Natural-Language Quick Type / Voice-Paste Bar */}
               <div className="p-2.5 rounded-2xl border border-[var(--border-accent)] bg-[var(--surface-0)] space-y-2">
                 <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--sys-accent)]">
-                  Quick Type or Voice-Paste
+                  Quick Type or Voice-Paste (Multi-Item)
                 </p>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    placeholder='e.g. "2 samosas + chai" or "Bowl | 650 | 45P"'
-                    value={quickPasteText}
-                    onChange={(e) => setQuickPasteText(e.target.value)}
-                    className="flex-1 min-w-0 h-11 px-3 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-accent)]"
-                  />
-                  {(() => {
-                    const parsedQuick = parseMacroLineText(quickPasteText);
-                    return (
-                      <button
-                        type="button"
-                        disabled={!parsedQuick}
-                        onClick={(e) => {
-                          if (!parsedQuick) return;
-                          const k = Number(parsedQuick.kcal);
-                          const p = Number(parsedQuick.protein);
-                          const f =
-                            parsedQuick.fat !== undefined
-                              ? Number(parsedQuick.fat)
-                              : estimateDefaultFatG(k, p);
-                          logCustomInstant(parsedQuick.label, k, p, {
-                            fatG: f,
-                            fiberG: parsedQuick.fiber ? Number(parsedQuick.fiber) : undefined,
-                            coords: { x: e.clientX, y: e.clientY },
-                          });
-                          setQuickPasteText("");
-                        }}
-                        className="h-11 px-3.5 rounded-xl text-xs font-semibold border disabled:opacity-40 shrink-0"
-                        style={{
-                          background: "var(--sys-cta-bg, var(--sys-accent-2))",
-                          borderColor: "rgba(var(--sys-rgb), 0.55)",
-                          color: "var(--sys-cta-fg, #ffffff)",
-                        }}
-                      >
-                        Log
-                      </button>
-                    );
-                  })()}
-                </div>
-                {quickPasteText.trim() && (() => {
-                  const preview = parseMacroLineText(quickPasteText);
-                  return preview ? (
-                    <p className="text-[11px] font-mono text-[var(--text-secondary)]">
-                      Ready: {preview.label} ({preview.kcal} kcal · {preview.protein}g P ·{" "}
-                      {preview.fat ?? estimateDefaultFatG(Number(preview.kcal), Number(preview.protein))}g F)
-                    </p>
-                  ) : (
-                    <p className="text-[11px] text-[var(--text-muted)]">
-                      Tap a Quick Bucket below or add kcal/protein numbers (e.g. &quot;Plate 600 40p&quot;).
-                    </p>
+                {(() => {
+                  const parsedMulti = parseFoodInput(quickPasteText);
+                  return (
+                    <>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          placeholder='e.g. "350g chicken gravy + 1 cup rice" or "southwest salad + 4 peri peri wings"'
+                          value={quickPasteText}
+                          onChange={(e) => setQuickPasteText(e.target.value)}
+                          className="flex-1 min-w-0 h-11 px-3 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-accent)]"
+                        />
+                        <button
+                          type="button"
+                          disabled={parsedMulti.items.length === 0}
+                          onClick={(e) => {
+                            if (parsedMulti.items.length === 0) return;
+                            const slot = inferMealSlot({
+                              dinnerOutMode: targetDay.dinnerOutMode,
+                            });
+                            const res = store.logFoodBatch(
+                              parsedMulti.items.map((item) => ({
+                                presetId: item.presetId,
+                                label: item.label,
+                                kcal: item.kcal,
+                                proteinG: item.proteinG,
+                                carbsG: item.carbsG,
+                                fatG: item.fatG,
+                                fiberG: item.fiberG,
+                                multiplier: 1,
+                                slot,
+                                spot:
+                                  item.confidence === "catalog"
+                                    ? "Quick Parse"
+                                    : "NL Portion Estimate",
+                              })),
+                              slot,
+                              targetDateKey
+                            );
+                            playQuestComplete();
+                            dispatchCue("quest_complete");
+                            spawnFloat({
+                              text: `+${res.xpAwarded} XP`,
+                              tone: "green",
+                              x: e.clientX,
+                              y: e.clientY,
+                            });
+                            addToast({
+                              title: `LOGGED ${res.count} ITEM${res.count === 1 ? "" : "S"}`,
+                              message: `${res.totalProteinG}g P · ${res.totalKcal} kcal`,
+                              variant: "success",
+                              duration: 2200,
+                            });
+                            setQuickPasteText("");
+                          }}
+                          className="h-11 px-3.5 rounded-xl text-xs font-semibold border disabled:opacity-40 shrink-0"
+                          style={{
+                            background: "var(--sys-cta-bg, var(--sys-accent-2))",
+                            borderColor: "rgba(var(--sys-rgb), 0.55)",
+                            color: "var(--sys-cta-fg, #ffffff)",
+                          }}
+                        >
+                          Log
+                        </button>
+                      </div>
+                      {quickPasteText.trim() && (
+                        <div className="space-y-1.5">
+                          {parsedMulti.items.length > 0 ? (
+                            <>
+                              <div className="flex flex-wrap gap-1.5">
+                                {parsedMulti.items.map((it, idx) => (
+                                  <span
+                                    key={`${it.label}-${idx}`}
+                                    className="rounded-lg border border-emerald-400/35 bg-emerald-500/12 px-2 py-0.5 font-mono text-[10px] text-emerald-100"
+                                  >
+                                    {it.label} ({it.kcal} · {it.proteinG}P)
+                                  </span>
+                                ))}
+                              </div>
+                              <p className="text-[11px] font-mono text-[var(--text-secondary)]">
+                                Total: {parsedMulti.totals.kcal} kcal · {parsedMulti.totals.proteinG}g P ·{" "}
+                                {parsedMulti.totals.fatG}g F
+                              </p>
+                            </>
+                          ) : (
+                            <p className="text-[11px] text-[var(--text-muted)]">
+                              Tap a Quick Bucket / Builder below or add kcal + protein (e.g. &quot;Plate 600 40p&quot;).
+                            </p>
+                          )}
+                          {parsedMulti.unmatched.length > 0 && (
+                            <p className="text-[10px] font-mono text-amber-300">
+                              Unmatched token{parsedMulti.unmatched.length > 1 ? "s" : ""}:{" "}
+                              {parsedMulti.unmatched.join(", ")} (edit or log separately)
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </>
                   );
                 })()}
               </div>
@@ -2290,7 +2506,7 @@ function FuelSheetBody({
                 </div>
               )}
 
-              {/* 3. Composable 6-Base HSR Builder (Hebe's + Shrimps + Add-Ons) */}
+              {/* 3. 4-Slot Hebe's Office Order Builder (Remembers Last Combo) */}
               <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-0)] overflow-hidden">
                 <button
                   type="button"
@@ -2300,29 +2516,249 @@ function FuelSheetBody({
                   <div className="flex items-center gap-2 min-w-0">
                     <UtensilsCrossed size={14} style={{ color: "var(--sys-accent)" }} />
                     <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                      HSR Hebe&apos;s Builder (6 Bases + Add-Ons)
+                      Hebe&apos;s Order Builder (Bowls + Eggs + Shake)
                     </span>
                   </div>
-                  {hsrOpen ? (
-                    <ChevronUp size={15} className="text-[var(--text-muted)] shrink-0" />
-                  ) : (
-                    <ChevronDown size={15} className="text-[var(--text-muted)] shrink-0" />
-                  )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                      {hsrPreviewKcal} · {hsrPreviewProtein}P
+                    </span>
+                    {hsrOpen ? (
+                      <ChevronUp size={15} className="text-[var(--text-muted)] shrink-0" />
+                    ) : (
+                      <ChevronDown size={15} className="text-[var(--text-muted)] shrink-0" />
+                    )}
+                  </div>
                 </button>
 
                 {hsrOpen && (
                   <div className="px-3 pb-3 pt-2 border-t border-[var(--border-subtle)] space-y-2.5">
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {HEBE_BASE_IDS.map((b) => {
-                        const preset = FOOD_PRESETS.find((p) => p.id === b.id);
-                        if (!preset) return null;
-                        const active = hsrBaseId === b.id;
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-mono uppercase text-[var(--text-muted)]">
+                        1. Rice Bowl Base
+                      </span>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: "hebe_paprika_chicken_bowl", short: "Paprika Bowl", sub: "560 · 44P" },
+                            { id: "hebe_garlic_chicken_bowl", short: "Garlic Bowl", sub: "570 · 44P" },
+                            { id: "none", short: "No Bowl", sub: "0 kcal" },
+                          ] as const
+                        ).map((b) => {
+                          const active = hebeOrder.bowlId === b.id;
+                          return (
+                            <button
+                              key={b.id}
+                              type="button"
+                              onClick={() => updateHebeOrder({ ...hebeOrder, bowlId: b.id })}
+                              className="h-11 px-2 rounded-xl border text-left text-xs transition-colors"
+                              style={
+                                active
+                                  ? {
+                                      backgroundColor: "rgba(var(--sys-rgb), 0.16)",
+                                      borderColor: "rgba(var(--sys-rgb), 0.5)",
+                                      color: "var(--sys-accent)",
+                                    }
+                                  : {
+                                      backgroundColor: "var(--surface-1)",
+                                      borderColor: "var(--border-subtle)",
+                                      color: "var(--text-secondary)",
+                                    }
+                              }
+                            >
+                              <div className="font-semibold truncate">{b.short}</div>
+                              <div className="text-[10px] font-mono opacity-80">{b.sub}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-mono uppercase text-[var(--text-muted)]">
+                        2. Extra Chicken Add-On (+165 kcal / +30P each)
+                      </span>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {([0, 1, 2] as const).map((qty) => {
+                          const active = hebeOrder.extraChickenQty === qty;
+                          return (
+                            <button
+                              key={qty}
+                              type="button"
+                              onClick={() =>
+                                updateHebeOrder({ ...hebeOrder, extraChickenQty: qty })
+                              }
+                              className={`h-10 px-2 rounded-xl border text-[11px] font-semibold transition-colors ${
+                                active
+                                  ? "bg-[#22c55e]/16 border-[#22c55e]/45 text-[#4ade80]"
+                                  : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                              }`}
+                            >
+                              {qty === 0 ? "No Extra" : `${qty}x Chicken (+${qty * 30}P)`}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-mono uppercase text-[var(--text-muted)]">
+                          3. Egg Side
+                        </span>
+                        {hebeOrder.eggSide !== "none" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateHebeOrder({
+                                ...hebeOrder,
+                                holdBread: !hebeOrder.holdBread,
+                              })
+                            }
+                            className={`px-2 py-0.5 rounded-lg border font-mono text-[10px] font-bold ${
+                              hebeOrder.holdBread
+                                ? "bg-[#f59e0b]/18 border-[#f59e0b]/45 text-[#fcd34d]"
+                                : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-muted)]"
+                            }`}
+                          >
+                            {hebeOrder.holdBread ? "No Bread ON (-160)" : "Hold Bread / Toast"}
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: "omelette", short: "Chkn Omelette", sub: hebeOrder.holdBread ? "410 · 41P" : "560 · 45P" },
+                            { id: "salsa", short: "Salsa Egg", sub: hebeOrder.holdBread ? "300 · 20P" : "470 · 24P" },
+                            { id: "none", short: "No Egg", sub: "0 kcal" },
+                          ] as const
+                        ).map((e) => {
+                          const active = hebeOrder.eggSide === e.id;
+                          return (
+                            <button
+                              key={e.id}
+                              type="button"
+                              onClick={() => updateHebeOrder({ ...hebeOrder, eggSide: e.id })}
+                              className="h-11 px-2 rounded-xl border text-left text-xs transition-colors"
+                              style={
+                                active
+                                  ? {
+                                      backgroundColor: "rgba(var(--sys-rgb), 0.16)",
+                                      borderColor: "rgba(var(--sys-rgb), 0.5)",
+                                      color: "var(--sys-accent)",
+                                    }
+                                  : {
+                                      backgroundColor: "var(--surface-1)",
+                                      borderColor: "var(--border-subtle)",
+                                      color: "var(--text-secondary)",
+                                    }
+                              }
+                            >
+                              <div className="font-semibold truncate">{e.short}</div>
+                              <div className="text-[10px] font-mono opacity-80">{e.sub}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-mono uppercase text-[var(--text-muted)]">
+                        4. Occasional Treat Drink (Default OFF)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateHebeOrder({ ...hebeOrder, withShake: !hebeOrder.withShake })
+                        }
+                        className={`w-full h-10 px-3 rounded-xl border text-left text-xs flex items-center justify-between transition-colors ${
+                          hebeOrder.withShake
+                            ? "bg-[rgba(var(--sys-rgb),0.16)] border-[var(--border-accent)] text-[var(--text-primary)]"
+                            : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        <span className="font-semibold">
+                          Banana Almond Milkshake (Zero Added Sugar)
+                        </span>
+                        <span className="font-mono text-[10px]">
+                          {hebeOrder.withShake ? "ON · +295 / 11P" : "OFF"}
+                        </span>
+                      </button>
+                    </div>
+
+                    <p className="text-[11px] font-mono text-[var(--text-muted)]">
+                      {hsrBridgeHint}
+                    </p>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={hsrResolved.presets.length === 0}
+                        onClick={(e) =>
+                          handleLogHsrBuilder({ x: e.clientX, y: e.clientY })
+                        }
+                        className="flex-1 h-11 px-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 disabled:opacity-40"
+                        style={{
+                          background: "var(--sys-cta-bg, var(--sys-accent-2))",
+                          borderColor: "rgba(var(--sys-rgb), 0.55)",
+                          color: "var(--sys-cta-fg, #ffffff)",
+                        }}
+                      >
+                        <span>Log Hebe&apos;s Order</span>
+                        <span className="font-mono text-[11px]">
+                          {hsrPreviewProtein}g P · {hsrPreviewKcal} kcal · {hsrPreviewFat}F
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) =>
+                          handlePartyPreGame({ x: e.clientX, y: e.clientY })
+                        }
+                        className="h-11 px-2.5 rounded-xl border border-[#f59e0b]/45 bg-[#f59e0b]/14 text-[11px] font-mono font-bold text-[#fcd34d] shrink-0"
+                      >
+                        Party Pre-Game
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 3B. Home-Cooked Indian Meal Builder */}
+              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-0)] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setHomeOpen((v) => !v)}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <UtensilsCrossed size={14} style={{ color: "var(--sys-accent)" }} />
+                    <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                      Home Indian Meal Builder (Grams + Gravy + Rice/Roti)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                      {homePreview.totalKcal} · {homePreview.totalP}P
+                    </span>
+                    {homeOpen ? (
+                      <ChevronUp size={15} className="text-[var(--text-muted)] shrink-0" />
+                    ) : (
+                      <ChevronDown size={15} className="text-[var(--text-muted)] shrink-0" />
+                    )}
+                  </div>
+                </button>
+
+                {homeOpen && (
+                  <div className="px-3 pb-3 pt-2 border-t border-[var(--border-subtle)] space-y-2.5">
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(Object.keys(HOME_PROTEIN_OPTIONS) as HomeProteinId[]).map((pid) => {
+                        const active = homeProtein === pid;
                         return (
                           <button
-                            key={b.id}
+                            key={pid}
                             type="button"
-                            onClick={() => setHsrBaseId(b.id)}
-                            className="h-11 px-2.5 rounded-xl border text-left text-xs transition-colors"
+                            onClick={() => setHomeProtein(pid)}
+                            className="h-10 px-2 rounded-xl border text-[11px] font-semibold truncate"
                             style={
                               active
                                 ? {
@@ -2337,45 +2773,104 @@ function FuelSheetBody({
                                   }
                             }
                           >
-                            <div className="font-semibold truncate">{b.short}</div>
-                            <div className="text-[10px] font-mono opacity-80">
-                              {preset.kcal} kcal · {preset.proteinG}P · {preset.fatG ?? 0}F
-                            </div>
+                            {HOME_PROTEIN_OPTIONS[pid].short}
                           </button>
                         );
                       })}
                     </div>
 
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {HEBE_ADDON_IDS.map((a) => {
-                        const active = hsrAddonIds.includes(a.id);
-                        return (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {homeSpec.isEggCount ? (
+                        [2, 3, 4, 6].map((cnt) => (
                           <button
-                            key={a.id}
+                            key={cnt}
                             type="button"
-                            onClick={() =>
-                              setHsrAddonIds((cur) =>
-                                cur.includes(a.id)
-                                  ? cur.filter((x) => x !== a.id)
-                                  : [...cur, a.id]
-                              )
-                            }
-                            className={`h-11 px-1.5 rounded-xl border text-[11px] font-medium transition-colors ${
-                              active
-                                ? "bg-[#22c55e]/16 border-[#22c55e]/45 text-[#4ade80]"
+                            onClick={() => setHomeEggCount(cnt)}
+                            className={`h-9 px-2.5 rounded-lg border font-mono text-[11px] font-bold ${
+                              homeEggCount === cnt
+                                ? "bg-[rgba(var(--sys-rgb),0.18)] border-[var(--border-accent)] text-[var(--text-primary)]"
                                 : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
                             }`}
                           >
-                            {a.short}
+                            {cnt} eggs
                           </button>
-                        );
-                      })}
+                        ))
+                      ) : (
+                        <>
+                          {[150, 250, 350, 400].map((g) => (
+                            <button
+                              key={g}
+                              type="button"
+                              onClick={() => setHomeGrams(g)}
+                              className={`h-9 px-2.5 rounded-lg border font-mono text-[11px] font-bold ${
+                                homeGrams === g
+                                  ? "bg-[rgba(var(--sys-rgb),0.18)] border-[var(--border-accent)] text-[var(--text-primary)]"
+                                  : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                              }`}
+                            >
+                              {g}g
+                            </button>
+                          ))}
+                          {homeSpec.cookedDensityMult > 1 && (
+                            <div className="ml-auto flex rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-1)] p-0.5">
+                              {(["raw", "cooked"] as const).map((b) => (
+                                <button
+                                  key={b}
+                                  type="button"
+                                  onClick={() => setHomeBasis(b)}
+                                  className={`h-8 px-2 rounded-md font-mono text-[10px] font-bold uppercase ${
+                                    homeBasis === b
+                                      ? "bg-[rgba(var(--sys-rgb),0.22)] text-[var(--text-primary)]"
+                                      : "text-[var(--text-muted)]"
+                                  }`}
+                                >
+                                  {b}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(Object.keys(HOME_GRAVY_OPTIONS) as HomeGravyId[]).map((gid) => (
+                        <button
+                          key={gid}
+                          type="button"
+                          onClick={() => setHomeGravy(gid)}
+                          className={`h-10 px-2 rounded-xl border text-[11px] font-semibold ${
+                            homeGravy === gid
+                              ? "bg-[#22c55e]/16 border-[#22c55e]/45 text-[#4ade80]"
+                              : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          {HOME_GRAVY_OPTIONS[gid].label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {(Object.keys(HOME_CARB_OPTIONS) as HomeCarbId[]).map((cid) => (
+                        <button
+                          key={cid}
+                          type="button"
+                          onClick={() => setHomeCarb(cid)}
+                          className={`h-9 px-2.5 rounded-lg border font-mono text-[10px] font-bold ${
+                            homeCarb === cid
+                              ? "bg-[rgba(var(--sys-rgb),0.18)] border-[var(--border-accent)] text-[var(--text-primary)]"
+                              : "bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          {HOME_CARB_OPTIONS[cid].label}
+                        </button>
+                      ))}
                     </div>
 
                     <button
                       type="button"
                       onClick={(e) =>
-                        handleLogHsrBuilder({ x: e.clientX, y: e.clientY })
+                        handleLogHomeMeal({ x: e.clientX, y: e.clientY })
                       }
                       className="w-full h-11 px-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2"
                       style={{
@@ -2384,9 +2879,9 @@ function FuelSheetBody({
                         color: "var(--sys-cta-fg, #ffffff)",
                       }}
                     >
-                      <span>Log Hebe&apos;s Plate</span>
+                      <span>Log Home Meal</span>
                       <span className="font-mono text-[11px]">
-                        {hsrPreviewProtein}g P · {hsrPreviewKcal} kcal · {hsrPreviewFat}F
+                        {homePreview.totalP}g P · {homePreview.totalKcal} kcal · {homePreview.totalF}F
                       </span>
                     </button>
                   </div>

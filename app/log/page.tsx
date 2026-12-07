@@ -1264,7 +1264,7 @@ export default function ChronicleLogPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    store.setTodayDinnerOutMode(!selectedDay.dinnerOutMode);
+                    store.setTodayDinnerOutMode(!selectedDay.dinnerOutMode, selectedDate);
                     haptic("tick");
                   }}
                   className={`min-h-[44px] px-3 rounded-xl border text-xs font-mono font-bold ${
@@ -1273,7 +1273,7 @@ export default function ChronicleLogPage() {
                       : "bg-[var(--surface-0)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
                   }`}
                 >
-                  {selectedDay.dinnerOutMode ? "Dinner Out ON" : "Dinner Out"}
+                  {selectedDay.dinnerOutMode ? "Party / Out ON" : "Party / Out"}
                 </button>
               </div>
             )

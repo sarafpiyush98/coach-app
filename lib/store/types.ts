@@ -51,6 +51,14 @@ export interface ArisePayload {
 export type FiveMinFloorTrackId = "bw_circuit" | "mobility_5m" | "walk_5m";
 export type IntakeConfidence = "partial" | "complete" | "estimated" | "unlogged";
 
+export interface HebeOrderPrefs {
+  bowlId: "hebe_paprika_chicken_bowl" | "hebe_garlic_chicken_bowl" | "none";
+  extraChickenQty: 0 | 1 | 2;
+  eggSide: "none" | "salsa" | "omelette";
+  holdBread: boolean;
+  withShake: boolean;
+}
+
 export interface SavedMealComboItem {
   presetId?: string;
   label: string;
@@ -308,6 +316,8 @@ export interface DayRecord {
   readingFloorXpAwarded?: boolean;
   dinnerSkipped: boolean;
   omadSealedAtIso?: string;
+  flexWindowSealed?: boolean;
+  flexSealedAtIso?: string;
   dailyQuestSweepXpAwarded?: boolean;
   dinnerOutMode?: boolean;
   restDay?: boolean;
@@ -478,6 +488,7 @@ export interface MonarchPersistedState {
   activeSession: ActiveWorkoutSession | null;
   savedFoods: SavedFoodItem[];
   savedCombos?: SavedMealCombo[];
+  lastHebeOrder?: HebeOrderPrefs;
   weeklyMealPlan: Record<WeekdayKey, DayMealPlan>;
   weeklyMealPlanCustomized: boolean;
   mealPlanVersion?: number;
@@ -781,7 +792,8 @@ export interface MonarchActions {
     targetDateKey?: string
   ) => { count: number; xpAwarded: number };
   setDayIntakeConfidence: (dateKey: string, status: IntakeConfidence) => void;
-  setTodayDinnerOutMode: (enabled: boolean) => void;
+  setLastHebeOrder: (prefs: HebeOrderPrefs) => void;
+  setTodayDinnerOutMode: (enabled: boolean, targetDateKey?: string) => void;
   updateWeeklyPlanDay: (day: WeekdayKey, patch: Partial<DayMealPlan>) => void;
   resetWeeklyMealPlan: () => void;
   addBook: (input: {
@@ -823,6 +835,11 @@ export interface MonarchActions {
   removeReadingEntry: (dateKey: string, entryId: string) => void;
   removeFoodEntry: (dateKey: string, entryId: string) => void;
   lockDinnerSkip: () => { xpAwarded: number; alreadyLocked: boolean };
+  lockFuelWindow: (targetDateKey?: string) => {
+    xpAwarded: number;
+    alreadyLocked: boolean;
+    mode: "omad" | "flex";
+  };
   unsealOmad: (targetDateKey?: string) => void;
   unlockDinnerSkip: (targetDateKey?: string) => void;
   claimDailyQuestSweep: () => { xpAwarded: number; alreadyClaimed: boolean };

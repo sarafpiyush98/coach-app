@@ -561,9 +561,13 @@ export function getDailyTotals(
   const crashFloorKcal = effectiveCrashFloor(day);
   const targetProteinG = Math.max(100, proteinTargetG);
   const hasSealOrAbs = foods.some((f) => f.isAbsRaid || f.isSeal);
-  const sealCutoff = Math.max(110, targetProteinG - 55);
+  const sealCutoff = questFloorProteinG(targetProteinG);
   const needsProteinSeal =
-    proteinG >= 1 && proteinG < sealCutoff && !day?.dinnerSkipped && !hasSealOrAbs;
+    proteinG >= 1 &&
+    proteinG < sealCutoff &&
+    !day?.dinnerSkipped &&
+    !day?.flexWindowSealed &&
+    !hasSealOrAbs;
   const omadAdhered = isOmadWindowAdhered(day, kcalTarget);
   const omadSealReady =
     foods.length > 0 &&
@@ -724,8 +728,16 @@ export function computeDailyQuestStatus(
     },
     {
       id: "omad",
-      label: "Seal OMAD Window",
-      progress: omadDone ? "SEALED" : omadSubFloor ? "SUB-FLOOR" : "OPEN",
+      label: "Seal Fuel Window",
+      progress: safeDay?.flexWindowSealed
+        ? "2-MEAL SEALED"
+        : omadDone
+          ? safeDay?.dinnerOutMode
+            ? "FLEX OK"
+            : "SEALED"
+          : omadSubFloor
+            ? "SUB-FLOOR"
+            : "OPEN",
       done: omadDone,
     },
     {
@@ -1128,7 +1140,7 @@ export function summarizeIntakeWindow(
     const dayBudget = safeTarget + Math.min(600, Math.max(0, rec?.activeFlexKcal ?? 0));
     const isToday = dt === refDateKey;
     const isFinalized = isToday
-      ? Boolean(rec?.dinnerSkipped && sum > 0)
+      ? Boolean((rec?.dinnerSkipped || rec?.flexWindowSealed) && sum > 0)
       : sum >= 800 || (isOmadWindowAdhered(rec, safeTarget) && sum > 0);
 
     if (isFinalized) {
@@ -1934,23 +1946,30 @@ export function getAmbientShadow(
   }
 
   if (totals.needsProteinSeal) {
+    const pFloor = questFloorProteinG(state.proteinTargetG || 165);
     return {
       soldier: "Greed",
       color: "#f59e0b",
-      title: "GREED · PROTEIN SEAL GUARD",
-      message: `${totals.proteinG}g P logged so far. Add 5 PM 2x Whey+Skyr (+70g P) before closing OMAD.`,
-      actionLabel: "LOG 5 PM WHEY+SKYR",
+      title: "GREED · PROTEIN BRIDGE",
+      message: `${totals.proteinG}g P logged so far. Add extra chicken, eggs, Skyr, or optional whey to clear ${pFloor}g P.`,
+      actionLabel: "ADD PROTEIN",
       actionKind: "seal_whey",
     };
   }
 
-  if (hour >= 17 && totals.omadSealReady && !day?.dinnerSkipped) {
+  if (
+    hour >= 17 &&
+    totals.omadSealReady &&
+    !day?.dinnerSkipped &&
+    !day?.flexWindowSealed &&
+    !(day?.dinnerOutMode && hour < 21)
+  ) {
     return {
       soldier: "Greed",
       color: "#8b5cf6",
-      title: "GREED · OMAD SEAL READY",
-      message: `${totals.proteinG}g P and >=${totals.crashFloorKcal} kcal cleared. Close OMAD window now (+30 XP).`,
-      actionLabel: "CLOSE OMAD",
+      title: day?.dinnerOutMode ? "GREED · 2-MEAL FLEX READY" : "GREED · FUEL SEAL READY",
+      message: `${totals.proteinG}g P and >=${totals.crashFloorKcal} kcal cleared. Seal fuel window now (+30 XP).`,
+      actionLabel: "SEAL WINDOW",
       actionKind: "lock_skip",
     };
   }

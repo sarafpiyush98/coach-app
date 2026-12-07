@@ -64,6 +64,12 @@ const WeeklyDebriefModal = dynamic(
 );
 
 import {
+  DEFAULT_HEBE_ORDER,
+  FOOD_PRESETS,
+  resolveHebeOrderPresets,
+  type MealSlot,
+} from "@/lib/catalog/foods";
+import {
   ARENAS,
   CONTEXTS,
   SPLITS,
@@ -176,6 +182,7 @@ export default function CommandDeckPage() {
   const [briefFallbackText, setBriefFallbackText] = useState("");
   const [combatOpen, setCombatOpen] = useState(false);
   const [fuelSheetOpen, setFuelSheetOpen] = useState(false);
+  const [fuelSheetDateOverride, setFuelSheetDateOverride] = useState<string | null>(null);
   const [mealPlanOpen, setMealPlanOpen] = useState(false);
   const [readingSheetOpen, setReadingSheetOpen] = useState(false);
   const [readingSheetMode, setReadingSheetMode] = useState<
@@ -243,6 +250,17 @@ export default function CommandDeckPage() {
 
   const yesterdayKey = useMemo(() => shiftDateKey(fuelDateKey, -1), [fuelDateKey]);
   const yesterdayRec = store.days[yesterdayKey];
+  const yesterdayKcal = useMemo(
+    () => (yesterdayRec?.foods ?? []).reduce((s, f) => s + (f.kcal || 0), 0),
+    [yesterdayRec]
+  );
+  const yesterdayNeedsCloseout = Boolean(
+    yesterdayKey >= EPOCH_START_DATE &&
+      !yesterdayRec?.dinnerSkipped &&
+      !yesterdayRec?.flexWindowSealed &&
+      !yesterdayRec?.intakeConfidence &&
+      yesterdayKcal < 1200
+  );
   const priorCalendarDayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
   const priorCalendarRec = store.days[priorCalendarDayKey];
   const supercompensationArmed = Boolean(
@@ -895,8 +913,8 @@ export default function CommandDeckPage() {
         setQueueOpen(true);
         break;
       case "seal_whey":
-        store.logFoodPreset("whey_skyr_seal", 1, "seal", todayKey);
-        playQuestComplete();
+        setFuelSheetDateOverride(todayKey);
+        setFuelSheetOpen(true);
         break;
       case "debloat_walk":
         setDeckModal("steps");
@@ -1321,7 +1339,10 @@ export default function CommandDeckPage() {
         onSelectFuelDateKey={(nextKey) =>
           setFuelDateOverride(nextKey === todayKey ? null : nextKey)
         }
-        onOpenFuelModal={() => setFuelSheetOpen(true)}
+        onOpenFuelModal={() => {
+          setFuelSheetDateOverride(fuelDateKey);
+          setFuelSheetOpen(true);
+        }}
         onOpenMealPlan={() => setMealPlanOpen(true)}
         onLogFoodPreset={(presetId, mult, slot, dateKey) => {
           const res = store.logFoodPreset(presetId, mult, slot, dateKey);
@@ -1348,13 +1369,15 @@ export default function CommandDeckPage() {
             variant: "success",
           });
         }}
-        onToggleDinnerOut={(enabled) => store.setTodayDinnerOutMode(enabled)}
-        onLockDinnerSkip={() => {
-          const res = store.lockDinnerSkip();
+        onToggleDinnerOut={(enabled, dateKey) =>
+          store.setTodayDinnerOutMode(enabled, dateKey ?? fuelDateKey)
+        }
+        onLockDinnerSkip={(dateKey) => {
+          const res = store.lockFuelWindow(dateKey ?? fuelDateKey);
           if (!res.alreadyLocked) {
             addToast({
-              title: "OMAD Window Sealed",
-              message: `+${res.xpAwarded} XP · Swiggy intercepted`,
+              title: res.mode === "flex" ? "2-Meal Window Sealed" : "OMAD Window Sealed",
+              message: `+${res.xpAwarded} XP · Fuel window locked`,
               variant: "quest",
             });
           }
@@ -1362,6 +1385,107 @@ export default function CommandDeckPage() {
         onRequestUnlockIntent={() => setDeckModal("omad_unlock")}
         currentHour={currentHour}
         savedCombos={store.savedCombos ?? []}
+        hebeOrder={store.lastHebeOrder ?? DEFAULT_HEBE_ORDER}
+        onChangeHebeOrder={(next) => store.setLastHebeOrder(next)}
+        onLogHebeOrder={(prefs, dateKey) => {
+          const resolved = resolveHebeOrderPresets(prefs);
+          if (resolved.presets.length === 0) return;
+          const res = store.logFoodBatch(
+            resolved.presets.map((item) => ({
+              presetId: item.id,
+              label: item.shortLabel,
+              kcal: item.kcal,
+              proteinG: item.proteinG,
+              carbsG: item.carbsG,
+              fatG: item.fatG,
+              fiberG: item.fiberG,
+              multiplier: 1,
+              slot: "lunch" as MealSlot,
+              spot: item.spot,
+            })),
+            "lunch",
+            dateKey
+          );
+          store.setLastHebeOrder(prefs);
+          playQuestComplete();
+          addToast({
+            title: "HEBE'S ORDER LOGGED",
+            message: `${res.totalProteinG}g P · ${res.totalKcal} kcal · +${res.xpAwarded} XP`,
+            variant: "success",
+            duration: 2200,
+          });
+        }}
+        onPartyPreGame={(bowlId, dateKey) => {
+          const bowl = FOOD_PRESETS.find((p) => p.id === bowlId);
+          const extra = FOOD_PRESETS.find((p) => p.id === "hebe_addon_chicken");
+          const items = [bowl, extra].filter((p): p is NonNullable<typeof p> => Boolean(p));
+          if (items.length === 0) return;
+          const res = store.logFoodBatch(
+            items.map((item) => ({
+              presetId: item.id,
+              label: item.shortLabel,
+              kcal: item.kcal,
+              proteinG: item.proteinG,
+              carbsG: item.carbsG,
+              fatG: item.fatG,
+              fiberG: item.fiberG,
+              multiplier: 1,
+              slot: "lunch" as MealSlot,
+              spot: item.spot,
+            })),
+            "lunch",
+            dateKey
+          );
+          store.setTodayDinnerOutMode(true, dateKey);
+          playQuestComplete();
+          const left = Math.max(0, fuelTotals.targetKcal - (fuelTotals.kcal + res.totalKcal));
+          addToast({
+            title: "PARTY PRE-GAME LOGGED",
+            message: `${res.totalKcal} kcal (${res.totalProteinG}P) · ~${left} kcal left tonight`,
+            variant: "quest",
+            duration: 2600,
+          });
+        }}
+        yesterdayKey={yesterdayKey}
+        yesterdayKcal={yesterdayKcal}
+        yesterdayNeedsCloseout={yesterdayNeedsCloseout}
+        onQuickCloseYesterday={(action) => {
+          if (action === "open_sheet") {
+            setFuelSheetDateOverride(yesterdayKey);
+            setFuelSheetOpen(true);
+            return;
+          }
+          if (action === "all_logged") {
+            store.setDayIntakeConfidence(yesterdayKey, "complete");
+            playSystemPing();
+            addToast({
+              title: "YESTERDAY MARKED COMPLETE",
+              message: `${yesterdayKey} finalized.`,
+              variant: "info",
+              duration: 2000,
+            });
+            return;
+          }
+          const kcal = action === "party" ? 1100 : 800;
+          const proteinG = action === "party" ? 45 : 55;
+          const fatG = action === "party" ? 44 : 32;
+          const label =
+            action === "party" ? "Party Night (~1100)" : "High-P Outing (~800)";
+          const res = store.logCustomFood(label, kcal, proteinG, "dinner", yesterdayKey, {
+            fatG,
+          });
+          store.setTodayDinnerOutMode(true, yesterdayKey);
+          store.setDayIntakeConfidence(yesterdayKey, "estimated");
+          playQuestComplete();
+          addToast({
+            title: `${label} LOGGED`,
+            message: `${yesterdayKey} · +${res.xpAwarded} XP`,
+            variant: "success",
+            duration: 2200,
+          });
+        }}
+        hasLiftedToday={(fuelDay.workouts?.length ?? 0) > 0}
+        isRestDay={Boolean(fuelDay.restDay)}
         onLogQuickBucket={(label, kcal, proteinG, fatG, slot, dateKey) => {
           const res = store.logCustomFood(label, kcal, proteinG, slot, dateKey, { fatG });
           playQuestComplete();
@@ -1471,8 +1595,12 @@ export default function CommandDeckPage() {
       <CombatSheet open={combatOpen} onClose={() => setCombatOpen(false)} />
       <FuelSheet
         open={fuelSheetOpen}
-        onClose={() => setFuelSheetOpen(false)}
+        onClose={() => {
+          setFuelSheetOpen(false);
+          setFuelSheetDateOverride(null);
+        }}
         initialTab="quick"
+        initialDateKey={fuelSheetDateOverride}
       />
       <MealPlanSheet
         open={mealPlanOpen}

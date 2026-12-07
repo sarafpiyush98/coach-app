@@ -1,4 +1,57 @@
 import type { ContextId } from "./workouts";
+import type { HebeOrderPrefs } from "../store/types";
+
+export const DEFAULT_HEBE_ORDER: HebeOrderPrefs = {
+  bowlId: "hebe_paprika_chicken_bowl",
+  extraChickenQty: 1,
+  eggSide: "omelette",
+  holdBread: false,
+  withShake: false,
+};
+
+export function resolveHebeOrderPresets(prefs: HebeOrderPrefs): {
+  presets: FoodPreset[];
+  kcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  fiberG: number;
+} {
+  const byId = new Map(FOOD_PRESETS.map((p) => [p.id, p]));
+  const presets: FoodPreset[] = [];
+  if (prefs.bowlId !== "none") {
+    const bowl = byId.get(prefs.bowlId);
+    if (bowl) presets.push(bowl);
+  }
+  const extraChkn = byId.get("hebe_addon_chicken");
+  if (extraChkn && prefs.extraChickenQty > 0) {
+    for (let i = 0; i < prefs.extraChickenQty; i++) {
+      presets.push(extraChkn);
+    }
+  }
+  if (prefs.eggSide === "omelette") {
+    const egg = byId.get(prefs.holdBread ? "hebe_chicken_omelette" : "hebe_chicken_omelette_toast");
+    if (egg) presets.push(egg);
+  } else if (prefs.eggSide === "salsa") {
+    const egg = byId.get(prefs.holdBread ? "hebe_salsa_solo" : "hebe_salsa_toast");
+    if (egg) presets.push(egg);
+  }
+  if (prefs.withShake) {
+    const shake = byId.get("hebe_banana_almond");
+    if (shake) presets.push(shake);
+  }
+  const totals = presets.reduce(
+    (acc, p) => ({
+      kcal: acc.kcal + p.kcal,
+      proteinG: acc.proteinG + p.proteinG,
+      carbsG: acc.carbsG + (p.carbsG ?? 0),
+      fatG: acc.fatG + (p.fatG ?? 0),
+      fiberG: acc.fiberG + (p.fiberG ?? 0),
+    }),
+    { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0, fiberG: 0 }
+  );
+  return { presets, ...totals };
+}
 
 export type FoodTag =
   | "high_protein"
@@ -249,6 +302,7 @@ export const FOOD_PRESETS: FoodPreset[] = [
     proteinG: 41,
     carbsG: 7,
     fatG: 23,
+    fiberG: 2,
     macroSource: "estimated",
     portionNote: "Rs 270: 3-egg omelette w/ garlic chicken, onion, tomato, bell pepper (toast skipped)",
     contexts: ["hsr_office"],
@@ -264,6 +318,7 @@ export const FOOD_PRESETS: FoodPreset[] = [
     proteinG: 45,
     carbsG: 36,
     fatG: 25,
+    fiberG: 4,
     macroSource: "estimated",
     portionNote: "Rs 270: 3-egg chicken omelette + homemade toast as served",
     contexts: ["hsr_office"],
@@ -294,6 +349,7 @@ export const FOOD_PRESETS: FoodPreset[] = [
     proteinG: 24,
     carbsG: 40,
     fatG: 22,
+    fiberG: 4,
     macroSource: "estimated",
     portionNote: "Rs 222: 3 scrambled eggs in spicy tomato-jalapeno salsa + homemade flatbread",
     contexts: ["hsr_office"],
@@ -309,10 +365,11 @@ export const FOOD_PRESETS: FoodPreset[] = [
     proteinG: 20,
     carbsG: 8,
     fatG: 20,
+    fiberG: 3,
     macroSource: "estimated",
     portionNote: "Rs 222: 3 scrambled eggs in tomato-jalapeno salsa (flatbread skipped)",
     contexts: ["hsr_office"],
-    note: "Clean ~300 kcal base - pair with Extra Chicken add-on or 5 PM Whey+Skyr Seal",
+    note: "Clean ~300 kcal base - pair with Extra Chicken add-on or evening protein hit",
     tags: ["salsa_solo"],
     category: "spot",
   },
@@ -339,10 +396,11 @@ export const FOOD_PRESETS: FoodPreset[] = [
     proteinG: 44,
     carbsG: 54,
     fatG: 17,
+    fiberG: 5,
     macroSource: "estimated",
     portionNote: "Rs 342 Zomato (Classic Bowls): paprika-spiced chicken, spinach & seasoned rice",
     contexts: ["hsr_office"],
-    note: "One of Hebe's cleanest Classic Rice Bowls; pair w/ 5 PM Whey+Skyr Seal",
+    note: "Clean Classic Rice Bowl; add Extra Chicken (+30g P) + Chicken Omelette (+45g P)",
     tags: ["high_protein"],
     category: "spot",
   },
@@ -354,10 +412,11 @@ export const FOOD_PRESETS: FoodPreset[] = [
     proteinG: 44,
     carbsG: 54,
     fatG: 18,
+    fiberG: 4,
     macroSource: "estimated",
     portionNote: "Rs 342 Zomato (Classic Bowls): garlic herb chicken + rice + veggies",
     contexts: ["hsr_office"],
-    note: "Solid daily office lunch; add Extra Chicken (+30g P) if skipping 5 PM eggs",
+    note: "Solid daily office lunch; add Extra Chicken (+30g P) or 2x Extra Chicken for 1-meal OMAD",
     tags: ["high_protein"],
     category: "spot",
   },
@@ -693,16 +752,17 @@ export const FOOD_PRESETS: FoodPreset[] = [
   },
   {
     id: "hebe_banana_almond",
-    shortLabel: "Hebe's Banana Almond Shake",
+    shortLabel: "Hebe's Banana Almond Shake (Zero Sugar)",
     spot: "Hebe's Cafe, HSR Sec 3",
-    kcal: 320,
+    kcal: 295,
     proteinG: 11,
-    carbsG: 42,
+    carbsG: 36,
     fatG: 12,
+    fiberG: 4,
     macroSource: "estimated",
-    portionNote: "Rs 138 Zomato: thick creamy blend of banana + roasted almonds + milk",
+    portionNote: "Rs 138 dine-in: banana + roasted almonds + milk (zero added sugar)",
     contexts: ["hsr_office"],
-    note: "Pre-workout carb treat - ask zero extra sugar; Watermelon/Cucumber Coolers are lighter",
+    note: "Zero-sugar treat - fits cleanly alongside Chicken Omelette on lift days",
     tags: ["training_carb"],
     category: "spot",
   },
@@ -907,6 +967,133 @@ export const FOOD_PRESETS: FoodPreset[] = [
     note: "Prawns/Grilled Fish OR Single Smash/Wings w/ Diet Coke (zero fries)",
     tags: ["social"],
     category: "spot",
+  },
+  {
+    id: "leons_southwest_salad",
+    shortLabel: "Leon's Spicy Southwest Chicken Salad",
+    spot: "Leon's Burgers & Wings",
+    kcal: 345,
+    proteinG: 28,
+    carbsG: 20,
+    fatG: 16,
+    fiberG: 5,
+    macroSource: "verified",
+    portionNote: "FSSAI menu label: 343 kcal / 324g - grilled southwest chicken, greens, veggies & spicy dressing",
+    contexts: ["cg_home", "raid_social", "hsr_office"],
+    note: "8.1g P / 100 kcal (A-Tier) - high-volume outing base; pair w/ 4-pc Peri-Peri Wings",
+    tags: ["high_protein", "social", "fiber_micro"],
+    category: "spot",
+  },
+  {
+    id: "leons_peri_wings_4",
+    shortLabel: "Leon's Peri-Peri Wings (4 pcs)",
+    spot: "Leon's Burgers & Wings",
+    kcal: 317,
+    proteinG: 28,
+    carbsG: 6,
+    fatG: 20,
+    fiberG: 0,
+    macroSource: "verified",
+    portionNote: "FSSAI menu label: 317 kcal / 155g - grilled peri-peri marinated wings (not deep-fried)",
+    contexts: ["cg_home", "raid_social", "hsr_office"],
+    note: "8.8g P / 100 kcal (A-Tier) - clean grilled wings; skip mayo dips & fries",
+    tags: ["high_protein", "social"],
+    category: "spot",
+  },
+  {
+    id: "leons_peri_wings_6",
+    shortLabel: "Leon's Peri-Peri Wings (6 pcs)",
+    spot: "Leon's Burgers & Wings",
+    kcal: 475,
+    proteinG: 42,
+    carbsG: 9,
+    fatG: 30,
+    fiberG: 0,
+    macroSource: "verified",
+    portionNote: "Scaled 1.5x from FSSAI 4-pc label (~233g grilled wings @ 204 kcal / 100g)",
+    contexts: ["cg_home", "raid_social", "hsr_office"],
+    note: "42g P grilled wing plate - pair w/ Southwest Spicy Salad for 820 kcal / 70g P",
+    tags: ["high_protein", "social"],
+    category: "spot",
+  },
+  {
+    id: "home_chicken_gravy_200g",
+    shortLabel: "Home Chicken Light-Oil Gravy (200g raw)",
+    spot: "Home-Cooked Indian",
+    kcal: 365,
+    proteinG: 46,
+    carbsG: 9,
+    fatG: 16,
+    fiberG: 2,
+    macroSource: "estimated",
+    portionNote: "200g raw boneless chicken (~150g cooked) + light onion-tomato gravy (~2 tsp oil)",
+    contexts: ["cg_home", "travel"],
+    note: "12.6g P / 100 kcal (S-Tier) - everyday home protein anchor",
+    tags: ["high_protein"],
+    category: "staple",
+  },
+  {
+    id: "home_chicken_gravy_350g",
+    shortLabel: "Home Chicken Light-Oil Gravy (350g raw)",
+    spot: "Home-Cooked Indian",
+    kcal: 600,
+    proteinG: 81,
+    carbsG: 14,
+    fatG: 24,
+    fiberG: 3,
+    macroSource: "estimated",
+    portionNote: "350g raw boneless chicken (~260g cooked) + light onion-tomato gravy (~1 tbsp oil)",
+    contexts: ["cg_home", "travel"],
+    note: "13.5g P / 100 kcal (S-Tier) - big home lunch anchor; pair w/ 0.5-1 cup cooked rice",
+    tags: ["high_protein"],
+    category: "staple",
+  },
+  {
+    id: "cooked_rice_half_cup",
+    shortLabel: "Cooked White Rice (0.5 cup / 80g)",
+    spot: "Home Carb Anchor",
+    kcal: 105,
+    proteinG: 2,
+    carbsG: 23,
+    fatG: 0,
+    fiberG: 1,
+    macroSource: "verified",
+    portionNote: "0.5 standard cup (~80g cooked steamed white rice)",
+    contexts: ["cg_home", "hsr_office", "travel"],
+    note: "Light glycogen side alongside home chicken gravy",
+    tags: ["training_carb"],
+    category: "staple",
+  },
+  {
+    id: "cooked_rice_1_cup",
+    shortLabel: "Cooked White Rice (1 cup / 160g)",
+    spot: "Home Carb Anchor",
+    kcal: 210,
+    proteinG: 4,
+    carbsG: 45,
+    fatG: 1,
+    fiberG: 1,
+    macroSource: "verified",
+    portionNote: "1 standard cup (~160g cooked steamed white rice)",
+    contexts: ["cg_home", "hsr_office", "travel"],
+    note: "Clean 1-cup rice side for home gravy or heavy lift days",
+    tags: ["training_carb"],
+    category: "staple",
+  },
+  {
+    id: "psyllium_husk_1tbsp",
+    shortLabel: "Psyllium Husk / Isabgol (1 tbsp)",
+    spot: "Daily Fiber Floor Fix",
+    kcal: 20,
+    proteinG: 0,
+    carbsG: 8,
+    fatG: 0,
+    fiberG: 7,
+    macroSource: "verified",
+    contexts: ["cg_home", "hsr_office", "travel"],
+    note: "+7g soluble fiber for 20 kcal - closes the Hebe's fiber gap & supports satiety/lipids",
+    tags: ["fiber_micro", "debloat"],
+    category: "staple",
   },
   {
     id: "taaza_whey",
@@ -1214,7 +1401,7 @@ export const FOOD_PRESETS: FoodPreset[] = [
     carbsG: 0,
     fatG: 0,
     macroSource: "verified",
-    contexts: ["raid_social"],
+    contexts: ["raid_social", "cg_home", "hsr_office"],
     note: "Mix with soda or Diet Coke only; skip bar fries",
     tags: ["social", "alcohol"],
     category: "dinner_dish",
@@ -1228,7 +1415,7 @@ export const FOOD_PRESETS: FoodPreset[] = [
     carbsG: 13,
     fatG: 0,
     macroSource: "verified",
-    contexts: ["raid_social"],
+    contexts: ["raid_social", "cg_home", "hsr_office"],
     note: "Log each pint honestly so the week stays on track",
     tags: ["social", "alcohol"],
     category: "dinner_dish",

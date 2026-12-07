@@ -29,6 +29,7 @@ import {
   recomputeWeightTrend,
   shiftDateKey,
 } from "./weight-engine";
+import { DEFAULT_HEBE_ORDER } from "./catalog/foods";
 import { isNativeApk, setNativeAudioPrefs } from "./native-bridge";
 import {
   clearStorageError,
@@ -66,6 +67,7 @@ import type {
   FiveMinFloorTrackId,
   FoodLogEntry,
   HapticMode,
+  HebeOrderPrefs,
   IntakeConfidence,
   LoggedExerciseDetail,
   LoggedSetDetail,
@@ -229,6 +231,8 @@ function buildUnsealOmadPatch(
       ...existing,
       dinnerSkipped: false,
       omadSealedAtIso: undefined,
+      flexWindowSealed: false,
+      flexSealedAtIso: undefined,
       earlySealXpAwarded: false,
       ...(opts?.dinnerOutMode !== undefined ? { dinnerOutMode: opts.dinnerOutMode } : {}),
       xpLedger: {
@@ -361,6 +365,7 @@ const INITIAL_PERSISTED_STATE: MonarchPersistedState = {
   activeSession: null,
   savedFoods: [],
   savedCombos: [],
+  lastHebeOrder: DEFAULT_HEBE_ORDER,
   weeklyMealPlan: DEFAULT_WEEKLY_MEAL_PLAN,
   weeklyMealPlanCustomized: false,
   mealPlanVersion: 4,
@@ -521,7 +526,7 @@ export function applyNov30CleanStart(state: MonarchPersistedState): MonarchPersi
         totalPrs += 1;
       }
     }
-    if (d.dinnerSkipped) lateNightsSaved += 1;
+    if (d.dinnerSkipped || d.flexWindowSealed) lateNightsSaved += 1;
   }
 
   const trend = recomputeWeightTrend(
@@ -1439,7 +1444,10 @@ export function reconcileDailySweepAndStreaks(
 
   if (target) {
     let workingDay = target;
-    if (workingDay.dinnerSkipped && !isOmadWindowAdhered(workingDay, state.kcalTarget)) {
+    if (
+      (workingDay.dinnerSkipped || workingDay.flexWindowSealed) &&
+      !isOmadWindowAdhered(workingDay, state.kcalTarget)
+    ) {
       const sealRevoke =
         workingDay.xpLedger?.omadEarlySealXp ??
         (workingDay.earlySealXpAwarded ? 30 : 0);
@@ -1448,6 +1456,8 @@ export function reconcileDailySweepAndStreaks(
         ...workingDay,
         dinnerSkipped: false,
         omadSealedAtIso: undefined,
+        flexWindowSealed: false,
+        flexSealedAtIso: undefined,
         earlySealXpAwarded: false,
         xpLedger: workingDay.xpLedger
           ? { ...workingDay.xpLedger, omadEarlySealXp: 0 }
@@ -1539,7 +1549,9 @@ export function reconcileDailySweepAndStreaks(
   const minXp = computeMinimumEarnedXpFromDays(nextDays);
   const clampedXp = Math.max(minXp, adjustedXp);
   const bestHist = computeBestHistoricalStreaks(nextDays);
-  const omadCount = Object.values(nextDays).filter((d) => Boolean(d?.dinnerSkipped)).length;
+  const omadCount = Object.values(nextDays).filter((d) =>
+    Boolean(d?.dinnerSkipped || d?.flexWindowSealed)
+  ).length;
   const candidateIdentity = computePlayerIdentity({
     ...state,
     days: nextDays,
@@ -4656,8 +4668,13 @@ export const useMonarchStore = create<MonarchStore>()(
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
       },
 
-      setTodayDinnerOutMode: (enabled) => {
-        const key = getTodayKey();
+      setLastHebeOrder: (prefs: HebeOrderPrefs) => {
+        set({ lastHebeOrder: prefs });
+        flushPendingStorageWrites();
+      },
+
+      setTodayDinnerOutMode: (enabled, targetDateKey) => {
+        const key = targetDateKey ? resolveTargetDateKey(targetDateKey) : getTodayKey();
         const state = get();
         const existing = state.days[key] ?? createEmptyDay(key);
         if (enabled && existing.dinnerSkipped) {
@@ -4684,9 +4701,12 @@ export const useMonarchStore = create<MonarchStore>()(
               ...existing,
               dinnerOutMode: enabled,
               dinnerSkipped: enabled ? false : existing.dinnerSkipped,
+              flexWindowSealed: enabled ? existing.flexWindowSealed : false,
+              flexSealedAtIso: enabled ? existing.flexSealedAtIso : undefined,
             }),
           },
         });
+        flushPendingStorageWrites();
         fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
       },
 
@@ -5146,11 +5166,87 @@ export const useMonarchStore = create<MonarchStore>()(
         return { xpAwarded, alreadyLocked: false };
       },
 
+      lockFuelWindow: (targetDateKey) => {
+        const key = targetDateKey ? resolveTargetDateKey(targetDateKey) : getTodayKey();
+        const state = get();
+        const existing = state.days[key] ?? createEmptyDay(key);
+        const mode: "omad" | "flex" = existing.dinnerOutMode ? "flex" : "omad";
+        const alreadyLocked =
+          mode === "flex"
+            ? Boolean(existing.flexWindowSealed)
+            : Boolean(existing.dinnerSkipped && !existing.dinnerOutMode);
+        if (alreadyLocked) {
+          return { xpAwarded: 0, alreadyLocked: true, mode };
+        }
+        const totals = getDailyTotals(existing, state.kcalTarget, state.proteinTargetG);
+        const floor = effectiveCrashFloor(existing);
+        if (totals.kcal < floor || totals.fatG < FAT_FLOOR_G) {
+          return { xpAwarded: 0, alreadyLocked: false, mode };
+        }
+
+        const xpAwarded = existing.earlySealXpAwarded ? 0 : applyMonarchXpBonus(30, state);
+        const nextOmadEarlySealXp = existing.earlySealXpAwarded
+          ? existing.xpLedger?.omadEarlySealXp ?? 30
+          : xpAwarded;
+        const wasCounted = Boolean(existing.dinnerSkipped || existing.flexWindowSealed);
+        const lateNightsDelta = wasCounted ? 0 : 1;
+        const nowIso = new Date().toISOString();
+
+        const updatedDays = {
+          ...state.days,
+          [key]: bumpDayRevision({
+            ...existing,
+            dinnerSkipped: mode === "omad",
+            omadSealedAtIso: mode === "omad" ? existing.omadSealedAtIso ?? nowIso : existing.omadSealedAtIso,
+            dinnerOutMode: mode === "flex",
+            flexWindowSealed: mode === "flex",
+            flexSealedAtIso: mode === "flex" ? existing.flexSealedAtIso ?? nowIso : existing.flexSealedAtIso,
+            earlySealXpAwarded: true,
+            xpLedger: {
+              ...(existing.xpLedger ?? {}),
+              omadEarlySealXp: nextOmadEarlySealXp,
+            },
+          }),
+        };
+        const streak = computeStreakAndCombo(updatedDays);
+        const bestHist = computeBestHistoricalStreaks(updatedDays);
+        const nextEarnedXp = state.earnedXp + xpAwarded;
+        const nextGoldDebt = computeSyncedGoldDebt({
+          ...state,
+          earnedXp: nextEarnedXp,
+          lateNightsSaved: state.lateNightsSaved + lateNightsDelta,
+          days: updatedDays,
+        });
+        set({
+          earnedXp: nextEarnedXp,
+          goldDebt: nextGoldDebt,
+          lateNightsSaved: state.lateNightsSaved + lateNightsDelta,
+          bestActiveStreak: Math.max(
+            state.bestActiveStreak ?? 0,
+            streak.activeStreak,
+            bestHist.bestActiveStreak
+          ),
+          bestFastingStreak: Math.max(
+            state.bestFastingStreak ?? 0,
+            streak.fastingStreak,
+            bestHist.bestFastingStreak
+          ),
+          bestCombo: Math.max(state.bestCombo ?? 0, streak.comboDay, bestHist.bestCombo),
+          pendingSyncDates: enqueuePending(state.pendingSyncDates, key),
+          days: updatedDays,
+        });
+        flushPendingStorageWrites();
+        playOmadSeal();
+        emitVfx({ kind: "omad_seal", tone: mode === "flex" ? "violet" : "cyan" });
+        fireWebhookIfConfigured(state.webhookUrl, get().syncWithLedger);
+        return { xpAwarded, alreadyLocked: false, mode };
+      },
+
       unlockDinnerSkip: (targetDateKey) => {
         const key = resolveTargetDateKey(targetDateKey);
         const state = get();
         const existing = state.days[key];
-        if (!existing || !existing.dinnerSkipped) return;
+        if (!existing || (!existing.dinnerSkipped && !existing.flexWindowSealed)) return;
         const patch = buildUnsealOmadPatch(state, key);
         if (!patch) return;
         set(patch);

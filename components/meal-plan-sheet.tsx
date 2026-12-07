@@ -294,7 +294,7 @@ function MealPlanSheetBody({ onClose }: { onClose: () => void }) {
     if (todayIsSealed && unsealHoldProgress > 0 && unsealHoldProgress < 1 && !unsealTriggeredRef.current) {
       addToast({
         title: "HOLD 1.2S TO UNSEAL",
-        message: "Keep holding Dinner Out for 1.2s to unseal Today safely.",
+        message: "Keep holding Party / Outing for 1.2s to unseal Today safely.",
         variant: "warning",
         duration: 2000,
       });
@@ -632,8 +632,8 @@ function MealPlanSheetBody({ onClose }: { onClose: () => void }) {
                   {todayIsSealed
                     ? unsealHoldProgress > 0
                       ? "Hold 1.2s: Unsealing..."
-                      : "Hold 1.2s: Dinner Out (0 G)"
-                    : "OMAD · Dinner Out (0 G)"}
+                      : "Hold 1.2s: Party / Outing"
+                    : "OMAD · Party / Outing"}
                 </span>
               </button>
             </div>

@@ -22,6 +22,7 @@ import {
   isOmadWindowAdhered,
   levelFromMonarchXp,
   normalizeSplitId,
+  questFloorProteinG,
 } from "./store/selectors";
 import type {
   DayRecord,
@@ -1140,15 +1141,22 @@ export function computeSystemTacticalDirective(
 
   // Priority 96: Shadow Guard pinned across full 22:00-03:59 night window (even after OMAD seal/workout)
   if (isLateWindow) {
+    const postLiftLowP =
+      (day?.workouts?.length ?? 0) > 0 &&
+      totals.proteinG < 140 &&
+      !day?.dinnerSkipped &&
+      !day?.flexWindowSealed;
     return {
       id: "shadow_guard",
       priority: 96,
       sentinel: "Igris",
       tone: "violet",
       title: "IGRIS · SHADOW GUARD",
-      body: totals.isActive
-        ? "Window held (22:00-03:59). 90s Urge Surf or <=250 kcal bridge if hungry."
-        : "Night perimeter armed. 90s Urge Surf or <=250 kcal Night Bridge.",
+      body: postLiftLowP
+        ? `Post-lift night perimeter: ${totals.proteinG}g P logged. Clean <=250 kcal protein top-up (eggs/Skyr/chicken/optional whey) allowed before sleep.`
+        : totals.isActive
+          ? "Window held (22:00-03:59). 90s Urge Surf or <=250 kcal bridge if hungry."
+          : "Night perimeter armed. 90s Urge Surf or <=250 kcal Night Bridge.",
       actionLabel: "NIGHT BRIDGE",
       actionKind: "night_bridge",
     };
@@ -1182,6 +1190,27 @@ export function computeSystemTacticalDirective(
     };
   }
 
+  // Priority 78: Post-Lift Protein Bridge (recovery safeguard before fat/seal alerts)
+  if (
+    !isLateWindow &&
+    (day?.workouts?.length ?? 0) > 0 &&
+    totals.proteinG < 140 &&
+    !day?.dinnerSkipped &&
+    !day?.flexWindowSealed
+  ) {
+    const pFloor = questFloorProteinG(state.proteinTargetG || 165);
+    return {
+      id: "post_lift_protein_bridge",
+      priority: 78,
+      sentinel: "Greed",
+      tone: "amber",
+      title: "POST-LIFT PROTEIN BRIDGE",
+      body: `Lifted today with ${totals.proteinG}g P logged. Add extra chicken, eggs, Skyr, or optional whey to clear ${pFloor}g P and speed recovery.`,
+      actionLabel: "ADD PROTEIN",
+      actionKind: "open_fuel",
+    };
+  }
+
   // Priority 75: Protein Seal or Fat Floor Warning
   if (totals.kcal >= 800 && totals.fatG < FAT_FLOOR_G) {
     return {
@@ -1197,15 +1226,16 @@ export function computeSystemTacticalDirective(
   }
 
   if (totals.needsProteinSeal) {
+    const pFloor = questFloorProteinG(state.proteinTargetG || 165);
     return {
       id: "protein_seal_guard",
       priority: 74,
       sentinel: "Greed",
       tone: "amber",
-      title: "PROTEIN SEAL WINDOW",
-      body: `${totals.proteinG}g P logged. Add 5 PM 2x Whey + Skyr (+70g P) before closing OMAD.`,
-      actionLabel: "LOG SEAL",
-      actionKind: "seal_whey",
+      title: "PROTEIN BRIDGE WINDOW",
+      body: `${totals.proteinG}g P logged (floor ${pFloor}g). Top up w/ extra chicken, eggs, Skyr, or optional whey.`,
+      actionLabel: "ADD PROTEIN",
+      actionKind: "open_fuel",
     };
   }
 

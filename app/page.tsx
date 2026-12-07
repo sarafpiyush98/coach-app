@@ -32,6 +32,7 @@ import {
   type DeckModalKind,
 } from "@/components/deck/DeckModals";
 import { FuelCard } from "@/components/deck/FuelCard";
+import { FiveMinFloorModal } from "@/components/deck/FiveMinFloorModal";
 import { formatArenaTitle, formatSplitTitle } from "@/components/deck/GateCard";
 import { ReadingCard } from "@/components/deck/ReadingCard";
 import { VitalsStrip } from "@/components/deck/VitalsStrip";
@@ -107,6 +108,7 @@ import {
 } from "@/lib/monarch-store";
 import type {
   DailyQuestId,
+  FiveMinFloorTrackId,
   MovementKind,
   PenaltyQuestChoice,
   WorkoutLogSummary,
@@ -161,6 +163,9 @@ export default function CommandDeckPage() {
   const maybeAutoDetectContext = useMonarchStore(
     (s) => s.maybeAutoDetectContext
   );
+  const syncWeeklySplitReset = useMonarchStore(
+    (s) => s.syncWeeklySplitReset
+  );
   const setContext = useMonarchStore((s) => s.setContext);
   const clearSurvivalFloor = useMonarchStore((s) => s.clearSurvivalFloor);
   const logFoodPreset = useMonarchStore((s) => s.logFoodPreset);
@@ -181,12 +186,15 @@ export default function CommandDeckPage() {
     "system"
   );
   const [weeklyDebriefOpen, setWeeklyDebriefOpen] = useState(false);
+  const [fiveMinFloorOpen, setFiveMinFloorOpen] = useState(false);
+  const [fiveMinFloorTrack, setFiveMinFloorTrack] = useState<
+    FiveMinFloorTrackId | undefined
+  >(undefined);
   const [queueOpen, setQueueOpen] = useState(false);
   const [syncingLedger, setSyncingLedger] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => nowEpochMs());
 
   const handledUrlRef = useRef(false);
-  const autoOpenedQuestDayRef = useRef<string | null>(null);
   const autoClaimedSweepDayRef = useRef<string | null>(null);
 
   const todayKey = useTodayKey();
@@ -235,6 +243,11 @@ export default function CommandDeckPage() {
 
   const yesterdayKey = useMemo(() => shiftDateKey(fuelDateKey, -1), [fuelDateKey]);
   const yesterdayRec = store.days[yesterdayKey];
+  const priorCalendarDayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
+  const priorCalendarRec = store.days[priorCalendarDayKey];
+  const supercompensationArmed = Boolean(
+    priorCalendarRec?.restDay && (priorCalendarRec.workouts?.length ?? 0) === 0
+  );
 
   const weightTrend = useMemo(
     () =>
@@ -409,6 +422,7 @@ export default function CommandDeckPage() {
         equippedTitleId: store.equippedTitleId,
         streakDayAtLog: streakSummary.activeStreak,
         abyssalCyclesCleared: raid.abyssalCycle,
+        priorDayWasRest: supercompensationArmed,
       }).damage,
     [
       syntheticPreviewWo,
@@ -418,6 +432,7 @@ export default function CommandDeckPage() {
       raid.abyssalCycle,
       streakSummary.comboMultiplier,
       streakSummary.activeStreak,
+      supercompensationArmed,
       store.extractedShadowIds,
       store.shadowGrades,
       store.kcalTarget,
@@ -590,25 +605,7 @@ export default function CommandDeckPage() {
     store.dismissedBannerText,
   ]);
 
-  // Auto-open Daily Quest once per day
-  useEffect(() => {
-    if (!hasHydrated || systemModalOpen || typeof window === "undefined") return;
-    if (autoOpenedQuestDayRef.current === todayKey) return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("quick") || params.get("sheet")) return;
-    autoOpenedQuestDayRef.current = todayKey;
-
-    const seenKey = `monarch-daily-quest-seen:${todayKey}`;
-    if (!dailyQuest.allDone && !window.localStorage.getItem(seenKey)) {
-      window.localStorage.setItem(seenKey, "1");
-      const raf = requestAnimationFrame(() => {
-        playDailyQuestOpen();
-        setDailyQuestMode("system");
-        setDailyQuestOpen(true);
-      });
-      return () => cancelAnimationFrame(raf);
-    }
-  }, [hasHydrated, systemModalOpen, todayKey, dailyQuest.allDone]);
+  // Daily Quest modal is pull-based on tap (no nagging morning auto-popup)
 
   // Auto-claim 5/5 Sweep XP if 5/5 reached naturally
   useEffect(() => {
@@ -683,7 +680,16 @@ export default function CommandDeckPage() {
   useEffect(() => {
     if (!hasHydrated) return;
     maybeAutoDetectContext();
-  }, [hasHydrated, maybeAutoDetectContext]);
+    const res = syncWeeklySplitReset();
+    if (res.reset) {
+      addToast({
+        title: "NEW WEEK -> UPPER A",
+        message: "Weekly rotation reset cleanly to Upper A.",
+        variant: "info",
+        duration: 2800,
+      });
+    }
+  }, [hasHydrated, todayKey, maybeAutoDetectContext, syncWeeklySplitReset, addToast]);
 
   // Silent 2-way ledger sync on Web visibility & online events
   useEffect(() => {
@@ -749,8 +755,8 @@ export default function CommandDeckPage() {
   ]);
 
   // Handlers
-  function handleClear5mFloor() {
-    const res = store.clearSurvivalFloor();
+  function handleClear5mFloor(track: FiveMinFloorTrackId = "bw_circuit") {
+    const res = store.clearSurvivalFloor(track);
     if (res.alreadyCleared) {
       playSystemPing();
       addToast({
@@ -764,7 +770,7 @@ export default function CommandDeckPage() {
     emitVfx({ kind: "set_lock_spark", tone: "emerald", intensity: 0.7 });
     spawnFloat({ text: `+${res.xpAwarded} XP FLOOR`, tone: "green" });
     addToast({
-      title: "5M RECOVERY FLOOR CLEARED",
+      title: "5M HOME FLOOR CLEARED",
       message: `+${res.xpAwarded} XP · Streak protected`,
       variant: "success",
     });
@@ -927,11 +933,13 @@ export default function CommandDeckPage() {
         : "RIR 1-2";
 
   const crashOrFatAlert =
-    totals.kcal > 0 && totals.kcal < totals.crashFloorKcal
-      ? `Low Energy <${totals.crashFloorKcal} Floor (Blocked)`
-      : totals.kcal >= 800 && totals.fatG < 50
-        ? `Fat Floor ${Math.round(totals.fatG)}/50g (Blocked)`
-        : null;
+    currentHour >= 18
+      ? totals.kcal > 0 && totals.kcal < totals.crashFloorKcal
+        ? `Low Energy <${totals.crashFloorKcal} Floor (Blocked)`
+        : totals.kcal >= 800 && totals.fatG < 50
+          ? `Fat Floor ${Math.round(totals.fatG)}/50g (Blocked)`
+          : null
+      : null;
 
   const fatigueToneClass =
     readiness.fatigueBand === "CRITICAL"
@@ -1096,6 +1104,7 @@ export default function CommandDeckPage() {
         activeSessionDoneSets={activeResumeProgress?.checkedSets}
         activeSessionTotalSets={activeResumeProgress?.totalSets}
         isRestDay={Boolean(today.restDay)}
+        supercompensationArmed={supercompensationArmed}
         survivalFloorCleared={Boolean(today.survivalFloorCleared)}
         vanguardGuardArmed={vanguardGuardArmed}
         equippedTitleName={identity.equippedTitle.name}
@@ -1103,8 +1112,28 @@ export default function CommandDeckPage() {
         todayMovements={today.movements ?? []}
         rawSteps={rawSteps}
         hcStepsLive={Boolean(today.hcStepsLive)}
-        onClearSurvivalFloor={handleClear5mFloor}
-        onToggleRestDay={() => store.toggleRestDay()}
+        onClearSurvivalFloor={() => {
+          setFiveMinFloorTrack(today.restDay ? "mobility_5m" : "bw_circuit");
+          setFiveMinFloorOpen(true);
+        }}
+        onOpenFiveMinFloor={(track) => {
+          setFiveMinFloorTrack(track ?? (today.restDay ? "mobility_5m" : "bw_circuit"));
+          setFiveMinFloorOpen(true);
+        }}
+        onToggleRestDay={() => {
+          const out = store.toggleRestDay();
+          playSystemPing();
+          addToast({
+            title: out.isRest ? "RECOVERY DAY ACTIVE" : "REST DAY CLEARED",
+            message: out.isRest
+              ? out.xpAwarded > 0
+                ? `+${out.xpAwarded} XP · Supercomp +10% DMG armed for next lift`
+                : "Supercomp +10% DMG armed for next lift"
+              : "Training mode restored.",
+            variant: out.isRest ? "quest" : "info",
+            duration: 2400,
+          });
+        }}
         onLogMovement={handleQuickMove}
         onRemoveMovement={(entryId) =>
           store.removeMovementEntry(todayKey, entryId)
@@ -1332,6 +1361,56 @@ export default function CommandDeckPage() {
         }}
         onRequestUnlockIntent={() => setDeckModal("omad_unlock")}
         currentHour={currentHour}
+        savedCombos={store.savedCombos ?? []}
+        onLogQuickBucket={(label, kcal, proteinG, fatG, slot, dateKey) => {
+          const res = store.logCustomFood(label, kcal, proteinG, slot, dateKey, { fatG });
+          playQuestComplete();
+          addToast({
+            title: label,
+            message: `${proteinG}g P · ${kcal} kcal · +${res.xpAwarded} XP`,
+            variant: "success",
+            duration: 2000,
+          });
+        }}
+        onSaveTodayCombo={(label, entries) => {
+          const saved = store.saveMealCombo(label, entries);
+          if (saved) {
+            playSystemPing();
+            addToast({
+              title: "1-TAP COMBO SAVED",
+              message: `${saved.label} (${saved.totalKcal} kcal · ${saved.totalProteinG}g P)`,
+              variant: "success",
+              duration: 2200,
+            });
+          }
+        }}
+        onLogSavedCombo={(comboId, slot, dateKey) => {
+          const res = store.logMealCombo(comboId, slot, dateKey);
+          if (res.count > 0) {
+            playQuestComplete();
+            addToast({
+              title: `COMBO LOGGED (${res.count} items)`,
+              message: `+${res.xpAwarded} XP`,
+              variant: "success",
+              duration: 2000,
+            });
+          }
+        }}
+        onSetIntakeConfidence={(dateKey, status) => {
+          store.setDayIntakeConfidence(dateKey, status);
+          playSystemPing();
+          addToast({
+            title:
+              status === "complete"
+                ? "DAY MARKED COMPLETE"
+                : status === "unlogged"
+                  ? "DAY MARKED UNLOGGED"
+                  : "CLOSEOUT LOGGED",
+            message: `${dateKey} intake status saved.`,
+            variant: "info",
+            duration: 2000,
+          });
+        }}
       />
 
       <ReadingCard
@@ -1407,6 +1486,14 @@ export default function CommandDeckPage() {
       <WeeklyDebriefModal
         open={weeklyDebriefOpen}
         onClose={() => setWeeklyDebriefOpen(false)}
+      />
+      <FiveMinFloorModal
+        open={fiveMinFloorOpen}
+        isRestDay={Boolean(today.restDay)}
+        alreadyCleared={Boolean(today.survivalFloorCleared)}
+        initialTrack={fiveMinFloorTrack}
+        onClose={() => setFiveMinFloorOpen(false)}
+        onComplete={(track) => handleClear5mFloor(track)}
       />
     </main>
   );

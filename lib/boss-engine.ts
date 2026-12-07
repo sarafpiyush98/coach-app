@@ -837,6 +837,7 @@ export function computeWorkoutBossDamage(
         streakDayAtLog?: number;
         abyssalCyclesCleared?: number;
         completedTrialSplits?: string[];
+        priorDayWasRest?: boolean;
       }
 ): {
   damage: number;
@@ -986,6 +987,8 @@ export function computeWorkoutBossDamage(
   const fatigueMult =
     ctx?.fatigueBand === "CRITICAL" && !isDeloadBand ? 0.75 : 1.0;
 
+  const supercompensationMult = ctx?.priorDayWasRest ? 1.1 : 1.0;
+
   const prFlat = Math.min(2000, prsHit * 1000);
 
   const rawDamage =
@@ -993,7 +996,8 @@ export function computeWorkoutBossDamage(
     (1 + pctBonus) *
     phaseMult *
     overloadMult *
-    fatigueMult;
+    fatigueMult *
+    supercompensationMult;
   const cappedDamage = Math.min(WORKOUT_DMG_CAP, Math.max(0, Math.round(rawDamage)));
 
   const meta: WorkoutCombatMeta = {
@@ -1013,6 +1017,7 @@ export function computeWorkoutBossDamage(
     overloadMult,
     readinessBand: ctx?.fatigueBand ?? "FRESH",
     fatigueMult,
+    ...(supercompensationMult > 1 ? { supercompensationMult } : {}),
     cappedDamage,
     whetstoneConsumed: whetstoneActive,
   };
@@ -1141,6 +1146,10 @@ export function computeDungeonRaidState(
       armorBreakGoldTotal += armor.goldBonus;
     }
 
+    const prevDayKey = shiftDateKey(dt, -1);
+    const prevRec = days[prevDayKey];
+    const priorDayWasRest = Boolean(prevRec?.restDay && (prevRec.workouts?.length ?? 0) === 0);
+
     let dayHabitDmg = 0;
     for (const wo of rec.workouts ?? []) {
       const strike = computeWorkoutBossDamage(wo, {
@@ -1154,6 +1163,7 @@ export function computeDungeonRaidState(
         proteinTargetG,
         equippedTitleId,
         abyssalCyclesCleared: abyssalCycle,
+        priorDayWasRest,
       });
       dayHabitDmg += strike.damage;
     }

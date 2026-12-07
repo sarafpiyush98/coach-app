@@ -28,6 +28,8 @@ import type {
   DayRecord,
   FoodLogEntry,
   FrequentFoodItem,
+  IntakeConfidence,
+  SavedMealCombo,
 } from "@/lib/store/types";
 import { getSuggestedLateNightDateKey } from "@/lib/use-today-key";
 import { haptic, playOmadSeal } from "@/lib/sounds";
@@ -65,6 +67,18 @@ export interface FuelCardProps {
   onLockDinnerSkip: () => void;
   onRequestUnlockIntent: () => void;
   currentHour: number;
+  savedCombos?: SavedMealCombo[];
+  onLogQuickBucket?: (
+    label: string,
+    kcal: number,
+    proteinG: number,
+    fatG: number,
+    slot?: MealSlot,
+    dateKey?: string
+  ) => void;
+  onSaveTodayCombo?: (label: string, entries: FoodLogEntry[]) => void;
+  onLogSavedCombo?: (comboId: string, slot?: MealSlot, dateKey?: string) => void;
+  onSetIntakeConfidence?: (dateKey: string, status: IntakeConfidence) => void;
 }
 
 const NEXT_MULT: Record<number, number> = {
@@ -193,6 +207,21 @@ function HoldProgressButton({
   );
 }
 
+const FUEL_BUCKETS: Array<{
+  id: string;
+  short: string;
+  label: string;
+  kcal: number;
+  proteinG: number;
+  fatG: number;
+  slot?: MealSlot;
+}> = [
+  { id: "b_snack", short: "Snack", label: "Light Snack (~250)", kcal: 250, proteinG: 6, fatG: 10 },
+  { id: "b_meal", short: "Meal", label: "Normal Meal (~650)", kcal: 650, proteinG: 28, fatG: 22 },
+  { id: "b_heavy", short: "Heavy", label: "Heavy / Out (~1050)", kcal: 1050, proteinG: 35, fatG: 38 },
+  { id: "b_prot", short: "Protein", label: "Protein Hit (~150)", kcal: 150, proteinG: 25, fatG: 3, slot: "seal" },
+];
+
 export function FuelCard({
   todayKey,
   fuelDateKey,
@@ -214,8 +243,14 @@ export function FuelCard({
   onLockDinnerSkip,
   onRequestUnlockIntent,
   currentHour,
+  savedCombos = [],
+  onLogQuickBucket,
+  onSaveTodayCombo,
+  onLogSavedCombo,
+  onSetIntakeConfidence,
 }: FuelCardProps) {
   const [sealBlockedMsg, setSealBlockedMsg] = useState<string | null>(null);
+  const [comboSavedNotice, setComboSavedNotice] = useState<string | null>(null);
 
   const lateNightInfo = useMemo(() => getSuggestedLateNightDateKey(), []);
   const isViewingPriorNight = fuelDateKey !== todayKey;
@@ -231,30 +266,56 @@ export function FuelCard({
   const isLowFat = totals.fatG < 50 && totals.kcal >= 800;
   const isUnderCrashFloor =
     totals.kcal > 0 && totals.kcal < totals.crashFloorKcal;
-  const fuelAmberWarning = !isOverKcal && (isLowFat || isUnderCrashFloor);
+  const showEveningFloors = currentHour >= 18 || Boolean(sealBlockedMsg);
+  const fuelAmberWarning =
+    showEveningFloors && !isOverKcal && (isLowFat || isUnderCrashFloor);
 
   const kcalRatio = Math.max(
     0,
     Math.min(1, totals.kcal / Math.max(1, totals.targetKcal))
   );
 
-  // Build context-aware quick chips (HSR prefers Hebe's Salsa meals)
+  // Build time- & context-aware quick chips (using verified FOOD_PRESETS IDs)
   const quickPresets = useMemo<FoodPreset[]>(() => {
     const preferredIds =
-      context === "hsr_office"
+      context === "hsr_office" && currentHour < 16
         ? [
             "hebe_salsa_shrimps",
             "hebe_salsa_chicken",
-            "whey_1scoop",
-            "skyr_200",
+            "whey_1x",
+            "skyr_200g",
           ]
-        : ["whey_1scoop", "eggs_4_omelette", "chicken_breast_200", "skyr_200"];
+        : context === "hsr_office"
+          ? ["whey_1x", "skyr_200g", "hebe_salsa_shrimps", "eggs_4_whole"]
+          : ["whey_1x", "skyr_200g", "eggs_4_whole", "chicken_breast_200g"];
     const found = preferredIds
       .map((id) => FOOD_PRESETS.find((p) => p.id === id))
       .filter((p): p is FoodPreset => Boolean(p));
     if (found.length > 0) return found;
     return FOOD_PRESETS.slice(0, 4);
-  }, [context]);
+  }, [context, currentHour]);
+
+  const showCloseoutPrompt = Boolean(
+    onSetIntakeConfidence &&
+      !day.dinnerSkipped &&
+      !day.intakeConfidence &&
+      totals.kcal > 0 &&
+      totals.kcal < 1200 &&
+      (currentHour >= 20 || isViewingPriorNight)
+  );
+
+  const nonRaidFoods = useMemo(
+    () => (day.foods ?? []).filter((f) => !f.isAbsRaid && (f.kcal > 0 || f.proteinG > 0)),
+    [day.foods]
+  );
+  const hasMatchingSavedCombo = useMemo(() => {
+    if (nonRaidFoods.length < 2) return true;
+    return savedCombos.some(
+      (c) =>
+        c.totalKcal === nonRaidFoods.reduce((s, f) => s + f.kcal, 0) &&
+        c.items.length === nonRaidFoods.length
+    );
+  }, [nonRaidFoods, savedCombos]);
 
   const sealedDisplayTime = useMemo(() => {
     if (!day.omadSealedAtIso) return null;
@@ -452,6 +513,124 @@ export function FuelCard({
         </button>
       </div>
 
+      {/* 1-Tap Rough Buckets (Zero-Arithmetic Logging) */}
+      {onLogQuickBucket && (
+        <div className="grid grid-cols-4 gap-1.5">
+          {FUEL_BUCKETS.map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              onClick={() => {
+                haptic("tap");
+                onLogQuickBucket(
+                  b.label,
+                  b.kcal,
+                  b.proteinG,
+                  b.fatG,
+                  b.slot ?? nextSlot,
+                  fuelDateKey
+                );
+              }}
+              className="flex min-h-[42px] flex-col items-center justify-center rounded-xl border border-white/12 bg-white/[0.03] px-1.5 py-1 text-center transition hover:border-[var(--border-accent)] active:scale-[0.98]"
+            >
+              <span className="text-[11px] font-bold text-[var(--text-1)] leading-tight">
+                {b.short}
+              </span>
+              <span className="font-mono text-[9px] text-[var(--text-3)] tabular-nums">
+                {b.kcal} · {b.proteinG}P
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* 1-Tap Saved Combos */}
+      {savedCombos.length > 0 && onLogSavedCombo && (
+        <div className="flex flex-wrap gap-1.5">
+          {savedCombos.slice(0, 3).map((combo) => (
+            <button
+              key={combo.id}
+              type="button"
+              onClick={() => {
+                haptic("tap");
+                onLogSavedCombo(combo.id, nextSlot, fuelDateKey);
+              }}
+              className="flex min-h-[40px] max-w-full items-center gap-1.5 rounded-xl border border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.12)] px-2.5 py-1 text-left transition hover:border-[var(--sys-accent)]"
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--sys-accent-text,var(--sys-accent))]" />
+              <span className="max-w-[140px] truncate text-[11px] font-bold text-[var(--text-1)]">
+                {combo.label}
+              </span>
+              <span className="shrink-0 font-mono text-[10px] text-[var(--text-2)] tabular-nums">
+                {combo.totalKcal} · {combo.totalProteinG}P
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* 2-Sec Evening / Prior-Night Closeout Strip */}
+      {showCloseoutPrompt && onSetIntakeConfidence && (
+        <div className="space-y-1.5 rounded-xl border border-[var(--border-accent)] bg-[var(--surface-2)] p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-[var(--text-1)]">
+              Anything else eaten {isViewingPriorNight ? "that day" : "tonight"}?
+            </span>
+            <span className="font-mono text-[10px] text-[var(--text-3)] tabular-nums">
+              {totals.kcal} kcal logged
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                haptic("tap");
+                onSetIntakeConfidence(fuelDateKey, "complete");
+              }}
+              className="min-h-[36px] rounded-lg border border-emerald-400/40 bg-emerald-500/14 px-2.5 font-mono text-[10px] font-bold text-emerald-200"
+            >
+              Nothing else
+            </button>
+            {onLogQuickBucket && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic("tap");
+                    onLogQuickBucket("Closeout Snack (~250)", 250, 6, 10, "dinner", fuelDateKey);
+                    onSetIntakeConfidence(fuelDateKey, "estimated");
+                  }}
+                  className="min-h-[36px] rounded-lg border border-white/15 bg-white/[0.04] px-2.5 font-mono text-[10px] font-bold text-[var(--text-1)]"
+                >
+                  + Snack ~250
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic("tap");
+                    onLogQuickBucket("Closeout Meal (~650)", 650, 28, 22, "dinner", fuelDateKey);
+                    onSetIntakeConfidence(fuelDateKey, "estimated");
+                  }}
+                  className="min-h-[36px] rounded-lg border border-white/15 bg-white/[0.04] px-2.5 font-mono text-[10px] font-bold text-[var(--text-1)]"
+                >
+                  + Meal ~650
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                haptic("tap");
+                onSetIntakeConfidence(fuelDateKey, "unlogged");
+              }}
+              className="min-h-[36px] rounded-lg border border-white/12 bg-white/[0.03] px-2.5 font-mono text-[10px] font-semibold text-[var(--text-3)]"
+            >
+              Unlogged day
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Food Tier Legend + Quick-Log Chips (HSR / Staple Foods / Recent Repeats) */}
       <FoodTierLegend compact />
       <div className="flex flex-wrap gap-2">
@@ -599,6 +778,30 @@ export function FuelCard({
               </div>
             );
           })}
+          {onSaveTodayCombo && nonRaidFoods.length >= 2 && !hasMatchingSavedCombo && (
+            <button
+              type="button"
+              onClick={() => {
+                haptic("tap");
+                const firstSpot = nonRaidFoods[0]?.spot?.split(",")[0]?.trim();
+                const defaultName = firstSpot
+                  ? `${firstSpot} Combo`
+                  : `Usual ${nonRaidFoods.length}-Item Plate`;
+                onSaveTodayCombo(defaultName, nonRaidFoods);
+                setComboSavedNotice(`Saved "${defaultName}" as 1-tap combo`);
+                setTimeout(() => setComboSavedNotice(null), 2600);
+              }}
+              className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--border-accent)] bg-[rgba(var(--sys-rgb),0.08)] px-3 py-1.5 font-mono text-[10px] font-bold uppercase text-[var(--sys-accent-text,var(--sys-accent))] transition hover:bg-[rgba(var(--sys-rgb),0.14)]"
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              Save Today&apos;s Plate as 1-Tap Combo ({nonRaidFoods.length} items)
+            </button>
+          )}
+          {comboSavedNotice && (
+            <p className="text-center font-mono text-[10px] text-emerald-300">
+              {comboSavedNotice}
+            </p>
+          )}
         </div>
       )}
     </section>

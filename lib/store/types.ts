@@ -48,6 +48,30 @@ export interface ArisePayload {
   subtitle?: string;
 }
 
+export type FiveMinFloorTrackId = "bw_circuit" | "mobility_5m" | "walk_5m";
+export type IntakeConfidence = "partial" | "complete" | "estimated" | "unlogged";
+
+export interface SavedMealComboItem {
+  presetId?: string;
+  label: string;
+  spot?: string;
+  kcal: number;
+  proteinG: number;
+  fatG?: number;
+  fiberG?: number;
+  multiplier: number;
+}
+
+export interface SavedMealCombo {
+  id: string;
+  label: string;
+  items: SavedMealComboItem[];
+  totalKcal: number;
+  totalProteinG: number;
+  totalFatG: number;
+  createdAtIso: string;
+}
+
 export interface DayXpLedger {
   ritualWaterXp?: number;
   ritualElectrolytesXp?: number;
@@ -66,6 +90,7 @@ export interface DayXpLedger {
   nightBridgeXp?: number;
   ironTrialXp?: number;
   foodSlotXp?: number;
+  restDayXp?: number;
 }
 
 export interface CaffeineLogEntry {
@@ -92,6 +117,7 @@ export interface WorkoutCombatMeta {
   overloadMult?: number;
   readinessBand?: FatigueBand;
   fatigueMult?: number;
+  supercompensationMult?: number;
   cappedDamage?: number;
   goldEarned?: number;
   whetstoneConsumed?: boolean;
@@ -285,8 +311,11 @@ export interface DayRecord {
   dailyQuestSweepXpAwarded?: boolean;
   dinnerOutMode?: boolean;
   restDay?: boolean;
+  restDayXpAwarded?: boolean;
   earlySealXpAwarded: boolean;
   survivalFloorCleared: boolean;
+  survivalFloorTrack?: FiveMinFloorTrackId;
+  intakeConfidence?: IntakeConfidence;
   gluttonyRaidAwarded: boolean;
   activeFlexKcal: number;
   scaleWeightKg: number | null;
@@ -430,6 +459,7 @@ export interface MonarchPersistedState {
   lastHcSyncSummary?: string | null;
   lastCloudBackupAt?: string | null;
   lastAutoContextDate: string | null;
+  lastSplitResetWeekKey?: string | null;
   pendingSyncDates: string[];
   benchBest: BenchBest;
   exerciseLogs: Record<string, ExerciseProgress>;
@@ -447,6 +477,7 @@ export interface MonarchPersistedState {
   swappedExercises: Record<string, boolean>;
   activeSession: ActiveWorkoutSession | null;
   savedFoods: SavedFoodItem[];
+  savedCombos?: SavedMealCombo[];
   weeklyMealPlan: Record<WeekdayKey, DayMealPlan>;
   weeklyMealPlanCustomized: boolean;
   mealPlanVersion?: number;
@@ -498,6 +529,7 @@ export interface MonarchActions {
   dismissCoachBanner: () => void;
   setContext: (c: ContextId) => void;
   maybeAutoDetectContext: () => void;
+  syncWeeklySplitReset: (now?: Date) => { reset: boolean; weekKey: string };
   setSplit: (s: SplitId) => void;
   setArena: (a: ArenaId) => void;
   setGateRank: (g: GateRankId) => void;
@@ -553,7 +585,7 @@ export interface MonarchActions {
   extendActiveRestTimer: (deltaSec: number) => void;
   clearActiveRestTimer: () => void;
   discardActiveSession: () => void;
-  toggleRestDay: () => { isRest: boolean };
+  toggleRestDay: () => { isRest: boolean; xpAwarded: number };
   toggleDailyRitual: (kind: "water" | "electrolytes" | "creatine") => {
     done: boolean;
     xpAwarded: number;
@@ -574,7 +606,9 @@ export interface MonarchActions {
     goldBalance: number;
   };
   markDeloadWeek: () => void;
-  clearSurvivalFloor: () => { xpAwarded: number; alreadyCleared: boolean };
+  clearSurvivalFloor: (
+    track?: FiveMinFloorTrackId
+  ) => { xpAwarded: number; alreadyCleared: boolean; track?: FiveMinFloorTrackId };
   clearPenaltyQuest: (choice: PenaltyQuestChoice) => {
     xpAwarded: number;
     alreadyCleared: boolean;
@@ -739,6 +773,14 @@ export interface MonarchActions {
     defaultSlot?: MealSlot;
   }) => SavedFoodItem;
   deleteSavedFood: (id: string) => void;
+  saveMealCombo: (label: string, entries: FoodLogEntry[]) => SavedMealCombo | null;
+  deleteMealCombo: (comboId: string) => void;
+  logMealCombo: (
+    comboId: string,
+    slot?: MealSlot,
+    targetDateKey?: string
+  ) => { count: number; xpAwarded: number };
+  setDayIntakeConfidence: (dateKey: string, status: IntakeConfidence) => void;
   setTodayDinnerOutMode: (enabled: boolean) => void;
   updateWeeklyPlanDay: (day: WeekdayKey, patch: Partial<DayMealPlan>) => void;
   resetWeeklyMealPlan: () => void;

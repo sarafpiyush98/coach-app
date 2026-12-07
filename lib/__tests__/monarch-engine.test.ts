@@ -171,7 +171,7 @@ describe("Streaks, Igris Shield & Exploit Guards", () => {
     expect(res.fastingStreak).toBe(0); // strict consecutive dinnerSkipped count
   });
 
-  it("does not count 0 kcal Diet Coke as active and caps consecutive rest days at 2", () => {
+  it("does not count 0 kcal Diet Coke as active and caps consecutive rest days at 3", () => {
     const today = new Date(2026, 10, 28, 14, 0, 0);
     const dietCokeDay: DayRecord = {
       ...createEmptyDay("2026-11-28"),
@@ -196,7 +196,7 @@ describe("Streaks, Igris Shield & Exploit Guards", () => {
       "2026-11-25": { ...createEmptyDay("2026-11-25"), restDay: true },
     };
     const streak = computeStreakAndCombo(restSpamDays, today);
-    expect(streak.activeStreak).toBeLessThanOrEqual(2);
+    expect(streak.activeStreak).toBeLessThanOrEqual(3);
   });
 });
 
@@ -643,10 +643,11 @@ describe("Dec 1 BBQ Nation Backfill, Past-Date Logging & 2-Block CG Regimen", ()
     const b1LowerB = getPrescribedWorkout("cg_gym", "lower_b", "regular", "block_1");
 
     expect(b1UpperA.some((e) => e.id === "cg_bench_dips")).toBe(true);
-    expect(b1LowerA.some((e) => e.id === "cg_goblet_squat")).toBe(true);
+    expect(b1LowerA.some((e) => e.id === "cg_leg_press")).toBe(true);
+    expect(b1LowerA.some((e) => e.id === "cg_goblet_squat")).toBe(false);
     expect(b1UpperB.some((e) => e.id === "cg_cable_fly")).toBe(true);
     expect(b1UpperB.some((e) => e.id === "cg_pushups_deficit")).toBe(false);
-    expect(b1LowerB.some((e) => e.id === "cg_sumo_squat")).toBe(true);
+    expect(b1LowerB.some((e) => e.id === "cg_goblet_squat")).toBe(true);
     expect(b1LowerB.some((e) => e.id === "cg_bench_hip_thrust")).toBe(true);
 
     const allBlock1 = [...b1UpperA, ...b1LowerA, ...b1UpperB, ...b1LowerB];

@@ -915,10 +915,18 @@ export function computeWeeklyMuscleVolume(
     (muscle) => {
       const sets = round1(totals[muscle]);
       const base = MUSCLE_VOLUME_LANDMARKS[muscle];
-      const mavHigh = isCut ? Math.round(base.mavHigh * 0.85) : base.mavHigh;
+      const isLargeGroup =
+        muscle === "Chest" ||
+        muscle === "Back" ||
+        muscle === "Quads" ||
+        muscle === "Hamstrings" ||
+        muscle === "Glutes";
+      const mev = isCut ? (isLargeGroup ? 6 : 4) : base.mev;
+      const mavLow = isCut ? (isLargeGroup ? 6 : 4) : base.mavLow;
+      const mavHigh = isCut ? (isLargeGroup ? 10 : 8) : base.mavHigh;
       const mrv = isCut ? Math.round(base.mrv * 0.8) : base.mrv;
-      const targetMin = isDeloadBand ? base.mv : base.mev;
-      const targetMax = isDeloadBand ? base.mev : mavHigh;
+      const targetMin = isDeloadBand ? base.mv : mev;
+      const targetMax = isDeloadBand ? mev : mavHigh;
       const proRatedMin = round1((targetMin * dowMon1ToSun7) / 7);
       const pct = Math.min(100, Math.round((sets / Math.max(1, targetMax)) * 100));
       const status: "under" | "optimal" | "high" =
@@ -929,8 +937,8 @@ export function computeWeeklyMuscleVolume(
         targetMin,
         targetMax,
         mv: base.mv,
-        mev: base.mev,
-        mavLow: base.mavLow,
+        mev,
+        mavLow,
         mavHigh,
         mrv,
         proRatedMin,
@@ -1168,7 +1176,7 @@ export function computeSystemTacticalDirective(
       sentinel: "System",
       tone: "amber",
       title: "RECOVERY GATE REQUIRED",
-      body: "Prior day open without Phoenix protection. Clear 10m Walk or 4L Hydration to restore full cadence.",
+      body: "Prior day open without Phoenix protection. Clear 10m Walk or 5m Mobility to restore cadence.",
       actionLabel: "CLEAR RECOVERY",
       actionKind: "penalty_quest",
     };

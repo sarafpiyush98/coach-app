@@ -211,7 +211,7 @@ function CombatSheetBody({ onClose }: { onClose: () => void }) {
   const extendActiveRestTimer = useMonarchStore((s) => s.extendActiveRestTimer);
   const clearActiveRestTimer = useMonarchStore((s) => s.clearActiveRestTimer);
   const discardActiveSession = useMonarchStore((s) => s.discardActiveSession);
-  const clearSurvivalFloor = useMonarchStore((s) => s.clearSurvivalFloor);
+  const toggleRestDay = useMonarchStore((s) => s.toggleRestDay);
   const completeGateWorkout = useMonarchStore((s) => s.completeGateWorkout);
   const toggleBreathGuard = useMonarchStore((s) => s.toggleBreathGuard);
   const equipTitle = useMonarchStore((s) => s.equipTitle);
@@ -1272,19 +1272,26 @@ function CombatSheetBody({ onClose }: { onClose: () => void }) {
     submitWorkout();
   }
 
-  function handleLog5mFloorFromSheet() {
-    const res = clearSurvivalFloor();
+  function handleCloseEmptyGate() {
     discardActiveSession();
-    const floorBossDmg = equippedTitleId === "awakened_hunter" ? 1800 : 1500;
-    playQuestComplete();
-    dispatchCue("quest_complete");
-    emitVfx({ kind: "set_lock_spark", tone: "emerald", label: "5M FLOOR" });
+    setZeroFinishPrompt(false);
+    setConfirmPartialFinish(false);
+    cancelNativeRestNotification();
+    onClose();
+  }
+
+  function handleSwitchToRestFromSheet() {
+    const alreadyRest = Boolean(days[todayKey]?.restDay);
+    const res = alreadyRest ? { isRest: true, xpAwarded: 0 } : toggleRestDay();
+    discardActiveSession();
+    playSystemPing();
     addToast({
-      title: res.alreadyCleared ? "GATE ALREADY GREEN" : "5M SURVIVAL FLOOR CLEARED",
-      message: res.alreadyCleared
-        ? "No-Skip streak already locked today."
-        : `No-Skip protected · +${floorBossDmg.toLocaleString()} Boss DMG · +${res.xpAwarded} XP`,
-      variant: "success",
+      title: "REST DAY ACTIVE",
+      message:
+        res.xpAwarded > 0
+          ? `Recovery protected (+${res.xpAwarded} XP) + Supercomp +10% armed for next lift.`
+          : "Recovery protected + Supercomp +10% armed for next lift.",
+      variant: "info",
     });
     setZeroFinishPrompt(false);
     setConfirmPartialFinish(false);
@@ -3251,22 +3258,29 @@ function CombatSheetBody({ onClose }: { onClose: () => void }) {
           {zeroFinishPrompt && (
             <div className="p-3 rounded-xl bg-[var(--surface-1)] border border-[#f59e0b]/45 space-y-2">
               <p className="text-xs text-[var(--text-primary)] font-medium">
-                0 sets checked yet. Log the 5-min survival floor or keep lifting.
+                0 sets checked yet. Close the gate, switch to Rest Day, or keep lifting.
               </p>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
-                  onClick={handleLog5mFloorFromSheet}
-                  className="h-11 px-3 rounded-xl bg-[#22c55e]/20 border border-[#22c55e]/45 text-[#4ade80] text-xs font-semibold"
+                  onClick={handleCloseEmptyGate}
+                  className="h-11 px-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[11px] font-semibold"
                 >
-                  5m Floor (+50 XP)
+                  Close Gate
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSwitchToRestFromSheet}
+                  className="h-11 px-2 rounded-xl bg-violet-500/20 border border-violet-400/45 text-violet-200 text-[11px] font-semibold"
+                >
+                  Rest Day
                 </button>
                 <button
                   type="button"
                   onClick={() => setZeroFinishPrompt(false)}
-                  className="h-11 px-3 rounded-xl bg-[var(--surface-2)] text-[var(--text-secondary)] text-xs font-medium"
+                  className="h-11 px-2 rounded-xl bg-[var(--surface-2)] text-[var(--text-secondary)] text-[11px] font-medium"
                 >
-                  Keep lifting
+                  Keep Lifting
                 </button>
               </div>
             </div>

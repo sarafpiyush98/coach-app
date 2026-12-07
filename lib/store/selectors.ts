@@ -349,7 +349,7 @@ export function computeWeeklyTraining(
     (completedThisWeek.cardio_pool ?? 0);
 
   let lastCore: SplitId | null = null;
-  for (let i = 0; i < 21 && !lastCore; i++) {
+  for (let i = 0; i <= offsetFromMon && !lastCore; i++) {
     const d = new Date(localToday);
     d.setDate(localToday.getDate() - i);
     const rec = days[getTodayKey(d)];
@@ -372,7 +372,7 @@ export function computeWeeklyTraining(
   }
 
   let nextCoreSplit: SplitId = "upper_a";
-  if (lastCore) {
+  if (totalSessionsThisWeek > 0 && lastCore) {
     const idx = CORE_SPLIT_ORDER.indexOf(lastCore);
     const rotated = CORE_SPLIT_ORDER[(idx + 1) % CORE_SPLIT_ORDER.length];
     if ((completedThisWeek[rotated] ?? 0) > 0 && coreDoneCount < 4) {
@@ -683,10 +683,12 @@ export function computeDailyQuestStatus(
   const { rawSteps, sportStepEquiv, effectiveSteps } = computeMovementStepEquiv(safeDay);
   const pages = getDailyReadingPages(safeDay);
   const validMove = (safeDay?.movements ?? []).some((m) => !m.swimBeforeLiftViolation);
+  const isPlannedRest = Boolean(safeDay?.restDay && safeDay.workouts.length === 0);
   const gateDone = Boolean(
     safeDay &&
       (safeDay.survivalFloorCleared ||
         safeDay.workouts.length > 0 ||
+        safeDay.restDay ||
         validMove ||
         effectiveSteps >= 8000)
   );
@@ -702,8 +704,14 @@ export function computeDailyQuestStatus(
   const items: DailyQuestItem[] = [
     {
       id: "gate",
-      label: "Gate / Movement",
-      progress: gateDone ? "1/1" : "0/1",
+      label: isPlannedRest ? "Planned Rest & Recovery" : "Gate / Movement",
+      progress: isPlannedRest
+        ? safeDay?.survivalFloorCleared
+          ? "REST + 5m OK"
+          : "REST OK"
+        : gateDone
+          ? "1/1"
+          : "0/1",
       done: gateDone,
     },
     {
@@ -832,7 +840,7 @@ export function computeStreakAndCombo(
       if (rec.penaltyQuestCleared) {
         recoveryBoost = Math.min(0.2, recoveryBoost + 0.2);
       }
-    } else if (rec?.restDay && consecutiveRestOnly < 2) {
+    } else if (rec?.restDay && consecutiveRestOnly < 3) {
       activeStreak++;
       consecutiveRestOnly++;
     } else if (rec?.restDay) {
@@ -856,7 +864,7 @@ export function computeStreakAndCombo(
         (todayKey < EPOCH_START_DATE || nextBackKey >= EPOCH_START_DATE) &&
         (isRealActivityDay(nextBackRec) ||
           Boolean(nextBackRec?.amnestyTagged) ||
-          Boolean(nextBackRec?.restDay && consecutiveRestOnly < 2));
+          Boolean(nextBackRec?.restDay && consecutiveRestOnly < 3));
       if (nextDayCounts) {
         shieldAvailable = false;
         phoenixUsedThisWeek = true;

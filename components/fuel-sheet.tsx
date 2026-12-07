@@ -79,15 +79,15 @@ const ROUGH_LOG_PRESETS: Array<{
   fatG: number;
   isSeal?: boolean;
 }> = [
-  { key: "rough:light_p", label: "Light High-P", kcal: 450, proteinG: 35, fatG: 14 },
-  { key: "rough:normal", label: "Normal Meal", kcal: 700, proteinG: 30, fatG: 24 },
-  { key: "rough:heavy", label: "Heavy/Out", kcal: 1100, proteinG: 35, fatG: 42 },
+  { key: "rough:snack", label: "Light Snack (~250)", kcal: 250, proteinG: 6, fatG: 10 },
+  { key: "rough:normal", label: "Normal Meal (~650)", kcal: 650, proteinG: 28, fatG: 22 },
+  { key: "rough:heavy", label: "Heavy / Out (~1050)", kcal: 1050, proteinG: 35, fatG: 38 },
   {
-    key: "rough:rescue",
-    label: "Protein Rescue",
-    kcal: 380,
-    proteinG: 70,
-    fatG: 4,
+    key: "rough:protein",
+    label: "Protein Hit (~150)",
+    kcal: 150,
+    proteinG: 25,
+    fatG: 3,
     isSeal: true,
   },
 ];
@@ -168,6 +168,80 @@ const DAILY_STAPLE_RANK_IDS = new Set([
   "chicken_breast_200g",
 ]);
 
+const PHRASE_HEURISTICS: Array<{
+  re: RegExp;
+  kcal: number;
+  protein: number;
+  fat: number;
+}> = [
+  { re: /\bsamosa\b/i, kcal: 180, protein: 4, fat: 9 },
+  { re: /\b(chai|tea)\b/i, kcal: 90, protein: 2, fat: 3 },
+  { re: /\b(coffee|latte|cappuccino)\b/i, kcal: 110, protein: 4, fat: 4 },
+  { re: /\b(black coffee|espresso|americano)\b/i, kcal: 5, protein: 0, fat: 0 },
+  { re: /\b(tandoori|tikka|kebab|grill(?:ed)? chicken)\b/i, kcal: 380, protein: 46, fat: 14 },
+  { re: /\b(roti|chapati|phulka|naan)\b/i, kcal: 120, protein: 3, fat: 3 },
+  { re: /\b(biryani)\b/i, kcal: 680, protein: 28, fat: 24 },
+  { re: /\b(dosa)\b/i, kcal: 240, protein: 6, fat: 8 },
+  { re: /\b(idli)\b/i, kcal: 130, protein: 4, fat: 1 },
+  { re: /\b(omelette|omlette|egg)\b/i, kcal: 220, protein: 16, fat: 15 },
+  { re: /\b(whey|protein shake|shake)\b/i, kcal: 180, protein: 26, fat: 4 },
+  { re: /\b(skyr|curd|yogurt|dahi)\b/i, kcal: 130, protein: 14, fat: 3 },
+  { re: /\b(sandwich|burger|wrap)\b/i, kcal: 460, protein: 20, fat: 18 },
+  { re: /\b(pizza)\b/i, kcal: 580, protein: 22, fat: 24 },
+  { re: /\b(dal|rice|bowl|thali|curry)\b/i, kcal: 450, protein: 18, fat: 14 },
+  { re: /\b(snack|biscuit|chips|namkeen|bite)\b/i, kcal: 250, protein: 5, fat: 11 },
+];
+
+function estimateDefaultFatG(kcal: number, proteinG: number): number {
+  if (kcal <= 0) return 0;
+  return Math.round(Math.min(45, Math.max(2, ((kcal - proteinG * 4) * 0.3) / 9)));
+}
+
+function estimatePhraseMacros(raw: string): {
+  label: string;
+  kcal: string;
+  protein: string;
+  fat: string;
+} | null {
+  const parts = raw
+    .split(/[+,&]|\band\b/i)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+
+  let totalKcal = 0;
+  let totalP = 0;
+  let totalF = 0;
+  let hits = 0;
+
+  for (const part of parts) {
+    const qtyMatch = part.match(/\b(\d+)\b/);
+    const isHalf = /\bhalf\b/i.test(part);
+    const qty = qtyMatch ? Math.min(6, Math.max(1, Number(qtyMatch[1]))) : 1;
+    let partMatched = false;
+    for (const h of PHRASE_HEURISTICS) {
+      if (h.re.test(part)) {
+        const mult = isHalf && qty === 1 ? 1 : qty;
+        totalKcal += h.kcal * mult;
+        totalP += h.protein * mult;
+        totalF += h.fat * mult;
+        hits++;
+        partMatched = true;
+        break;
+      }
+    }
+    if (!partMatched) continue;
+  }
+
+  if (hits === 0) return null;
+  return {
+    label: raw.trim(),
+    kcal: String(Math.round(totalKcal)),
+    protein: String(Math.round(totalP)),
+    fat: String(Math.round(totalF)),
+  };
+}
+
 function parseMacroLineText(raw: string): {
   label: string;
   kcal: string;
@@ -212,7 +286,7 @@ function parseMacroLineText(raw: string): {
       ...(inlineMatch[5] ? { fiber: inlineMatch[5] } : {}),
     };
   }
-  return null;
+  return estimatePhraseMacros(trimmed);
 }
 
 export function tierBadgeStyle(tier: FoodTier): string {
@@ -370,15 +444,19 @@ function FuelSheetBody({
     [store.days, priorDateKey]
   );
 
+  const currentHour = new Date().getHours();
+  const isEveningOrBackfill = currentHour >= 18 || isBackfill;
   const hasTrackedFat = Boolean(
     totals.fatG > 0 || targetDay.foods.some((f) => f.fatG !== undefined)
   );
   const showUnderCrashFloor = Boolean(
-    totals.kcal > 0 && totals.kcal < totals.crashFloorKcal
+    isEveningOrBackfill && totals.kcal > 0 && totals.kcal < totals.crashFloorKcal
   );
   const showLowFatWarning = Boolean(
-    (totals.kcal >= 1000 && hasTrackedFat && totals.fatG < FAT_FLOOR_G) ||
-      (totals.kcal > 0 && hasTrackedFat && totals.fatG < FAT_FLOOR_G)
+    isEveningOrBackfill &&
+      totals.kcal >= 800 &&
+      hasTrackedFat &&
+      totals.fatG < FAT_FLOOR_G
   );
 
   const [tab, setTab] = useState<FuelTab>(initialTab);
@@ -394,8 +472,11 @@ function FuelSheetBody({
   const [fallbackProtein, setFallbackProtein] = useState<number | null>(null);
   const [fallbackFat, setFallbackFat] = useState<number | null>(null);
 
-  // Composable HSR Builder state
-  const [hsrOpen, setHsrOpen] = useState(true);
+  // Quick Type / Voice-Paste Bar on Tab 1
+  const [quickPasteText, setQuickPasteText] = useState("");
+
+  // Composable HSR Builder state (collapsed by default so Quick Buckets & Combos sit above fold)
+  const [hsrOpen, setHsrOpen] = useState(false);
   const [hsrBaseId, setHsrBaseId] = useState<string>("hebe_salsa_shrimps");
   const [hsrAddonIds, setHsrAddonIds] = useState<string[]>([]);
 
@@ -542,7 +623,12 @@ function FuelSheetBody({
 
   const customKcalNum = Math.max(0, Number(customKcal) || 0);
   const customProteinNum = Math.max(0, Number(customProtein) || 0);
-  const customFatNum = customFat.trim() !== "" ? Math.max(0, Number(customFat) || 0) : undefined;
+  const customFatNum =
+    customFat.trim() !== ""
+      ? Math.max(0, Number(customFat) || 0)
+      : customKcalNum > 0
+        ? estimateDefaultFatG(customKcalNum, customProteinNum)
+        : undefined;
   const customFiberNum =
     customFiber.trim() !== "" ? Math.max(0, Number(customFiber) || 0) : undefined;
   const hasCustomInput = customKcal.trim() !== "" || customProtein.trim() !== "";
@@ -1644,7 +1730,10 @@ function FuelSheetBody({
                           {
                             fatG: parsedQueryMacro.fat
                               ? Number(parsedQueryMacro.fat)
-                              : undefined,
+                              : estimateDefaultFatG(
+                                  Number(parsedQueryMacro.kcal),
+                                  Number(parsedQueryMacro.protein)
+                                ),
                             fiberG: parsedQueryMacro.fiber
                               ? Number(parsedQueryMacro.fiber)
                               : undefined,
@@ -1673,7 +1762,10 @@ function FuelSheetBody({
                           {
                             fatG: parsedQueryMacro.fat
                               ? Number(parsedQueryMacro.fat)
-                              : undefined,
+                              : estimateDefaultFatG(
+                                  Number(parsedQueryMacro.kcal),
+                                  Number(parsedQueryMacro.protein)
+                                ),
                             fiberG: parsedQueryMacro.fiber
                               ? Number(parsedQueryMacro.fiber)
                               : undefined,
@@ -1867,6 +1959,194 @@ function FuelSheetBody({
           {/* Tab 1: Quick */}
           {!isSearching && tab === "quick" && (
             <div className="space-y-4">
+              {/* Top 1: Quick Type / Voice-Paste Bar */}
+              <div className="p-2.5 rounded-2xl border border-[var(--border-accent)] bg-[var(--surface-0)] space-y-2">
+                <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--sys-accent)]">
+                  Quick Type or Voice-Paste
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    placeholder='e.g. "2 samosas + chai" or "Bowl | 650 | 45P"'
+                    value={quickPasteText}
+                    onChange={(e) => setQuickPasteText(e.target.value)}
+                    className="flex-1 min-w-0 h-11 px-3 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-accent)]"
+                  />
+                  {(() => {
+                    const parsedQuick = parseMacroLineText(quickPasteText);
+                    return (
+                      <button
+                        type="button"
+                        disabled={!parsedQuick}
+                        onClick={(e) => {
+                          if (!parsedQuick) return;
+                          const k = Number(parsedQuick.kcal);
+                          const p = Number(parsedQuick.protein);
+                          const f =
+                            parsedQuick.fat !== undefined
+                              ? Number(parsedQuick.fat)
+                              : estimateDefaultFatG(k, p);
+                          logCustomInstant(parsedQuick.label, k, p, {
+                            fatG: f,
+                            fiberG: parsedQuick.fiber ? Number(parsedQuick.fiber) : undefined,
+                            coords: { x: e.clientX, y: e.clientY },
+                          });
+                          setQuickPasteText("");
+                        }}
+                        className="h-11 px-3.5 rounded-xl text-xs font-semibold border disabled:opacity-40 shrink-0"
+                        style={{
+                          background: "var(--sys-cta-bg, var(--sys-accent-2))",
+                          borderColor: "rgba(var(--sys-rgb), 0.55)",
+                          color: "var(--sys-cta-fg, #ffffff)",
+                        }}
+                      >
+                        Log
+                      </button>
+                    );
+                  })()}
+                </div>
+                {quickPasteText.trim() && (() => {
+                  const preview = parseMacroLineText(quickPasteText);
+                  return preview ? (
+                    <p className="text-[11px] font-mono text-[var(--text-secondary)]">
+                      Ready: {preview.label} ({preview.kcal} kcal · {preview.protein}g P ·{" "}
+                      {preview.fat ?? estimateDefaultFatG(Number(preview.kcal), Number(preview.protein))}g F)
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Tap a Quick Bucket below or add kcal/protein numbers (e.g. &quot;Plate 600 40p&quot;).
+                    </p>
+                  );
+                })()}
+              </div>
+
+              {/* Top 2: 2-Sec Rough Estimate Buckets */}
+              <div className="space-y-1.5">
+                <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                  2-Sec Rough Estimate
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {ROUGH_LOG_PRESETS.map((r) => {
+                    const matchedEntry = findLatestMatchingEntry(targetDay.foods, {
+                      roughLabel: r.label,
+                    });
+                    return (
+                      <button
+                        key={r.key}
+                        type="button"
+                        onClick={(e) =>
+                          logCustomInstant(r.label, r.kcal, r.proteinG, {
+                            isSeal: r.isSeal,
+                            fatG: r.fatG,
+                            spot: "Rough Estimate",
+                            coords: { x: e.clientX, y: e.clientY },
+                          })
+                        }
+                        className="min-h-[44px] px-3 py-2 rounded-xl border text-left transition-colors bg-[var(--surface-0)]"
+                        style={
+                          matchedEntry
+                            ? {
+                                backgroundColor: "rgba(var(--sys-rgb), 0.12)",
+                                borderColor: "rgba(var(--sys-rgb), 0.45)",
+                              }
+                            : { borderColor: "var(--border-subtle)" }
+                        }
+                      >
+                        <div className="flex items-center justify-between gap-1 text-xs font-medium text-[var(--text-primary)]">
+                          <span className="truncate">{r.label}</span>
+                          {matchedEntry ? (
+                            <span
+                              className="font-mono text-[11px] shrink-0"
+                              style={{ color: "var(--sys-accent)" }}
+                            >
+                              {matchedEntry.multiplier || 1}x
+                            </span>
+                          ) : (
+                            <Plus size={12} className="text-[var(--text-muted)] shrink-0" />
+                          )}
+                        </div>
+                        <p className="text-[11px] font-mono text-[var(--text-muted)]">
+                          {r.kcal} kcal · {r.proteinG}P · {r.fatG}F
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Top 3: 1-Tap Saved Combos */}
+              {((store.savedCombos ?? []).length > 0 || targetDay.foods.filter((f) => !f.isAbsRaid).length >= 2) && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                      1-Tap Saved Combos
+                    </span>
+                    {targetDay.foods.filter((f) => !f.isAbsRaid).length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const items = targetDay.foods.filter((f) => !f.isAbsRaid);
+                          const spot = items[0]?.spot?.split(",")[0]?.trim();
+                          const name = spot ? `${spot} Combo` : `Usual ${items.length}-Item Plate`;
+                          store.saveMealCombo(name, items);
+                          playSystemPing();
+                          addToast({
+                            title: "COMBO SAVED",
+                            message: `${name} ready for 1-tap logging.`,
+                            variant: "success",
+                          });
+                        }}
+                        className="text-[11px] font-mono font-semibold text-[var(--sys-accent)]"
+                      >
+                        + Save Current Plate
+                      </button>
+                    )}
+                  </div>
+                  {(store.savedCombos ?? []).length > 0 && (
+                    <div className="space-y-1.5">
+                      {(store.savedCombos ?? []).map((combo) => (
+                        <div
+                          key={combo.id}
+                          className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-0)]"
+                        >
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              const out = store.logMealCombo(combo.id, "lunch", targetDateKey);
+                              if (out.count > 0) {
+                                playQuestComplete();
+                                spawnFloat({
+                                  text: `+${out.xpAwarded} XP`,
+                                  tone: "green",
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                });
+                              }
+                            }}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                              {combo.label} ({combo.items.length} items)
+                            </p>
+                            <p className="text-[11px] font-mono text-[var(--text-muted)]">
+                              {combo.totalKcal} kcal · {combo.totalProteinG}P · {combo.totalFatG}F
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => store.deleteMealCombo(combo.id)}
+                            className="w-10 h-10 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-muted)] hover:text-rose-300 shrink-0"
+                            aria-label={`Delete combo ${combo.label}`}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <FoodTierLegend compact />
               {/* 1. My Staples (1-Tap, 44x44 controls) */}
               <div className="space-y-2">
@@ -2246,61 +2526,7 @@ function FuelSheetBody({
                 )}
               </div>
 
-              {/* 5. 2-Sec Rough Estimate */}
-              <div className="space-y-1.5">
-                <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
-                  2-Sec Rough Estimate
-                </p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {ROUGH_LOG_PRESETS.map((r) => {
-                    const matchedEntry = findLatestMatchingEntry(targetDay.foods, {
-                      roughLabel: r.label,
-                    });
-                    return (
-                      <button
-                        key={r.key}
-                        type="button"
-                        onClick={(e) =>
-                          logCustomInstant(r.label, r.kcal, r.proteinG, {
-                            isSeal: r.isSeal,
-                            fatG: r.fatG,
-                            spot: "Rough Estimate",
-                            coords: { x: e.clientX, y: e.clientY },
-                          })
-                        }
-                        className="min-h-[44px] px-3 py-2 rounded-xl border text-left transition-colors bg-[var(--surface-0)]"
-                        style={
-                          matchedEntry
-                            ? {
-                                backgroundColor: "rgba(var(--sys-rgb), 0.12)",
-                                borderColor: "rgba(var(--sys-rgb), 0.45)",
-                              }
-                            : { borderColor: "var(--border-subtle)" }
-                        }
-                      >
-                        <div className="flex items-center justify-between gap-1 text-xs font-medium text-[var(--text-primary)]">
-                          <span className="truncate">{r.label}</span>
-                          {matchedEntry ? (
-                            <span
-                              className="font-mono text-[11px] shrink-0"
-                              style={{ color: "var(--sys-accent)" }}
-                            >
-                              {matchedEntry.multiplier || 1}x
-                            </span>
-                          ) : (
-                            <Plus size={12} className="text-[var(--text-muted)] shrink-0" />
-                          )}
-                        </div>
-                        <p className="text-[11px] font-mono text-[var(--text-muted)]">
-                          {r.kcal} kcal · {r.proteinG}P · {r.fatG}F
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 6. Spots & Catalog + Dedicated 380px Legend Row + 44x44 [?] */}
+              {/* 5. Spots & Catalog + Dedicated 380px Legend Row + 44x44 [?] */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">

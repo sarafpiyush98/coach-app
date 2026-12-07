@@ -24,6 +24,7 @@ import {
 import type {
   ArmorBreakTier,
   BossPhase,
+  FiveMinFloorTrackId,
   MovementKind,
   MovementLogEntry,
 } from "@/lib/store/types";
@@ -178,6 +179,7 @@ export interface ActiveBossCardProps {
   activeSessionDoneSets?: number;
   activeSessionTotalSets?: number;
   isRestDay: boolean;
+  supercompensationArmed?: boolean;
   survivalFloorCleared: boolean;
   vanguardGuardArmed: boolean;
   equippedTitleName: string;
@@ -186,6 +188,7 @@ export interface ActiveBossCardProps {
   rawSteps: number;
   hcStepsLive?: boolean;
   onClearSurvivalFloor: () => void;
+  onOpenFiveMinFloor?: (track?: FiveMinFloorTrackId) => void;
   onToggleRestDay: () => void;
   onLogMovement: (kind: MovementKind) => void;
   onRemoveMovement: (entryId: string) => void;
@@ -208,6 +211,7 @@ export function ActiveBossCard({
   activeSessionDoneSets = 0,
   activeSessionTotalSets = 0,
   isRestDay,
+  supercompensationArmed = false,
   survivalFloorCleared,
   vanguardGuardArmed,
   equippedTitleName,
@@ -216,6 +220,7 @@ export function ActiveBossCard({
   rawSteps,
   hcStepsLive = false,
   onClearSurvivalFloor,
+  onOpenFiveMinFloor,
   onToggleRestDay,
   onLogMovement,
   onRemoveMovement,
@@ -381,10 +386,68 @@ export function ActiveBossCard({
           <span className="pointer-events-none rounded-md border border-rose-400/30 bg-rose-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-200">
             Weak: {formattedWeakness}
           </span>
+          {supercompensationArmed && !isRestDay && (
+            <span className="pointer-events-none inline-flex items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-200">
+              <Sparkles className="h-3 w-3" />
+              SUPERCOMP +10% DMG ARMED
+            </span>
+          )}
         </div>
 
-        {/* Row 5: Full-Width 48px STRIKE CTA (opens CombatSheet directly on /) */}
-        {onStrike ? (
+        {/* Row 5: Calm Recovery State when Rest Day Active, else 48px STRIKE CTA */}
+        {isRestDay && !hasActiveSession ? (
+          <div className="space-y-2 rounded-xl border border-violet-400/40 bg-violet-500/12 p-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 font-mono text-[12px] font-extrabold tracking-wider uppercase text-violet-100">
+                  <Moon className="h-3.5 w-3.5 shrink-0 text-violet-300" />
+                  <span>RECOVERY DAY ACTIVE</span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-violet-200/85">
+                  Muscle Repair + Supercompensation (+10% Next Strike DMG)
+                </p>
+              </div>
+              <span className="shrink-0 rounded-md border border-violet-400/40 bg-violet-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-violet-200">
+                FLOOR OK
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  haptic("tap");
+                  if (onOpenFiveMinFloor) {
+                    onOpenFiveMinFloor("mobility_5m");
+                  } else {
+                    onClearSurvivalFloor();
+                  }
+                }}
+                className="min-h-[40px] flex-1 rounded-lg border border-violet-400/40 bg-violet-500/20 px-2.5 font-mono text-[10px] font-bold uppercase text-violet-100 transition hover:bg-violet-500/30"
+              >
+                {survivalFloorCleared ? "5m Mobility OK" : "5m Mobility"}
+              </button>
+              {onStrike ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic("tap");
+                    onStrike();
+                  }}
+                  className="min-h-[40px] rounded-lg border border-white/15 bg-white/[0.04] px-3 font-mono text-[10px] font-semibold uppercase text-[var(--text-2)] transition hover:border-white/30"
+                >
+                  Train Anyway
+                </button>
+              ) : (
+                <Link
+                  href="/?sheet=gate"
+                  className="flex min-h-[40px] items-center rounded-lg border border-white/15 bg-white/[0.04] px-3 font-mono text-[10px] font-semibold uppercase text-[var(--text-2)]"
+                >
+                  Train Anyway
+                </Link>
+              )}
+            </div>
+          </div>
+        ) : onStrike ? (
           <button
             type="button"
             onClick={() => {
@@ -394,13 +457,10 @@ export function ActiveBossCard({
             }}
             className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2 font-extrabold tracking-wide transition active:scale-[0.99]"
             style={{
-              background: isRestDay
-                ? "rgba(var(--sys-accent-2-rgb), 0.24)"
-                : "var(--sys-cta-bg, linear-gradient(90deg, rgba(var(--sys-accent-2-rgb), 0.94), rgba(var(--sys-rgb), 0.88)))",
-              color: isRestDay ? "var(--text-1)" : "var(--sys-cta-fg, #ffffff)",
-              border: isRestDay
-                ? "1px solid rgba(var(--sys-accent-2-rgb), 0.45)"
-                : "1px solid rgba(var(--sys-rgb), 0.55)",
+              background:
+                "var(--sys-cta-bg, linear-gradient(90deg, rgba(var(--sys-accent-2-rgb), 0.94), rgba(var(--sys-rgb), 0.88)))",
+              color: "var(--sys-cta-fg, #ffffff)",
+              border: "1px solid rgba(var(--sys-rgb), 0.55)",
             }}
           >
             <span className="flex min-w-0 items-center gap-2 truncate text-[14px] tracking-wider uppercase">
@@ -408,9 +468,7 @@ export function ActiveBossCard({
               <span className="truncate">
                 {hasActiveSession
                   ? `RESUME ${splitLabel} (${activeSessionDoneSets}/${Math.max(1, activeSessionTotalSets)})`
-                  : isRestDay
-                    ? `STRIKE ANYWAY - ${splitLabel}`
-                    : `STRIKE - ${splitLabel}`}
+                  : `STRIKE - ${splitLabel}`}
               </span>
             </span>
             <span className="shrink-0 font-mono text-[11px] font-bold opacity-95">
@@ -426,13 +484,10 @@ export function ActiveBossCard({
             }}
             className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2 font-extrabold tracking-wide transition active:scale-[0.99]"
             style={{
-              background: isRestDay
-                ? "rgba(var(--sys-accent-2-rgb), 0.24)"
-                : "var(--sys-cta-bg, linear-gradient(90deg, rgba(var(--sys-accent-2-rgb), 0.94), rgba(var(--sys-rgb), 0.88)))",
-              color: isRestDay ? "var(--text-1)" : "var(--sys-cta-fg, #ffffff)",
-              border: isRestDay
-                ? "1px solid rgba(var(--sys-accent-2-rgb), 0.45)"
-                : "1px solid rgba(var(--sys-rgb), 0.55)",
+              background:
+                "var(--sys-cta-bg, linear-gradient(90deg, rgba(var(--sys-accent-2-rgb), 0.94), rgba(var(--sys-rgb), 0.88)))",
+              color: "var(--sys-cta-fg, #ffffff)",
+              border: "1px solid rgba(var(--sys-rgb), 0.55)",
             }}
           >
             <span className="flex min-w-0 items-center gap-2 truncate text-[14px] tracking-wider uppercase">
@@ -440,9 +495,7 @@ export function ActiveBossCard({
               <span className="truncate">
                 {hasActiveSession
                   ? `RESUME ${splitLabel} (${activeSessionDoneSets}/${Math.max(1, activeSessionTotalSets)})`
-                  : isRestDay
-                    ? `STRIKE ANYWAY - ${splitLabel}`
-                    : `STRIKE - ${splitLabel}`}
+                  : `STRIKE - ${splitLabel}`}
               </span>
             </span>
             <span className="shrink-0 font-mono text-[11px] font-bold opacity-95">
@@ -451,17 +504,17 @@ export function ActiveBossCard({
           </Link>
         )}
 
-        {/* Row 6: Compact Telemetry Line (no redundant arena or Vanguard Guard) */}
+        {/* Row 6: Compact Telemetry Line */}
         <div className="min-w-0 truncate font-mono text-[10px] text-[var(--text-3)]">
           {contextShortLabel} · {modeShortLabel} · {equippedTitleName}
         </div>
 
-        {/* Row 7: 3-Slot 44px Footer */}
-        <div className="flex items-center gap-2">
+        {/* Row 7: 4-Slot Compact 44px Footer (Loadout | 5m Home | 1-Tap Rest | Move Drawer) */}
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => toggleDrawer("loadout")}
-            className={`flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-1.5 rounded-xl border px-3 py-1.5 text-left font-mono text-[11px] font-bold transition ${
+            className={`flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-1 rounded-xl border px-2.5 py-1.5 text-left font-mono text-[11px] font-bold transition ${
               drawer === "loadout"
                 ? "border-[var(--border-accent)] bg-[var(--surface-2)] text-[var(--text-1)]"
                 : "border-white/12 bg-white/[0.04] text-[var(--text-2)] hover:border-white/25"
@@ -481,34 +534,48 @@ export function ActiveBossCard({
             type="button"
             onClick={() => {
               haptic("tap");
-              onClearSurvivalFloor();
+              if (onOpenFiveMinFloor) {
+                onOpenFiveMinFloor(isRestDay ? "mobility_5m" : "bw_circuit");
+              } else {
+                onClearSurvivalFloor();
+              }
             }}
-            className={`min-h-[44px] shrink-0 rounded-xl border px-3 py-1.5 font-mono text-[11px] font-bold tracking-wider uppercase transition ${
+            className={`min-h-[44px] shrink-0 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-bold tracking-wider uppercase transition ${
               survivalFloorCleared
                 ? "border-emerald-400/45 bg-emerald-500/18 text-emerald-200"
                 : "border-white/12 bg-white/[0.04] text-[var(--text-2)] hover:border-white/25"
             }`}
           >
-            {survivalFloorCleared ? "Floor OK" : "5m Floor"}
+            {survivalFloorCleared ? "5m OK" : "5m Home"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              haptic("tap");
+              onToggleRestDay();
+            }}
+            className={`flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-bold tracking-wider uppercase transition ${
+              isRestDay
+                ? "border-violet-400/50 bg-violet-500/20 text-violet-200"
+                : "border-white/12 bg-white/[0.04] text-[var(--text-2)] hover:border-white/25"
+            }`}
+          >
+            <Moon className="h-3.5 w-3.5 shrink-0" />
+            <span>{isRestDay ? "Rest ON" : "Rest"}</span>
           </button>
 
           <button
             type="button"
             onClick={() => toggleDrawer("move")}
-            className={`flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border px-3 py-1.5 font-mono text-[11px] font-bold tracking-wider uppercase transition ${
+            aria-label="Toggle quick movement drawer"
+            className={`flex min-h-[44px] w-11 shrink-0 items-center justify-center rounded-xl border transition ${
               drawer === "move"
                 ? "border-[var(--border-accent)] bg-[var(--surface-2)] text-[var(--text-1)]"
-                : isRestDay
-                  ? "border-[var(--omad-accent,var(--purple))]/45 bg-[var(--surface-2)] text-[var(--omad-accent,var(--purple))]"
-                  : "border-white/12 bg-white/[0.04] text-[var(--text-2)] hover:border-white/25"
+                : "border-white/12 bg-white/[0.04] text-[var(--text-2)] hover:border-white/25"
             }`}
           >
-            <span>{isRestDay ? "Rest ON" : "Move / Rest"}</span>
-            {drawer === "move" ? (
-              <ChevronUp className="h-3.5 w-3.5 shrink-0" />
-            ) : (
-              <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-            )}
+            <Footprints className="h-4 w-4 shrink-0" />
           </button>
         </div>
       </div>

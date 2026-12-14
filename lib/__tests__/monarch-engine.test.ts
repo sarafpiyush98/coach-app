@@ -645,7 +645,8 @@ describe("Dec 1 BBQ Nation Backfill, Past-Date Logging & 2-Block CG Regimen", ()
     expect(b1UpperA.some((e) => e.id === "cg_bench_dips")).toBe(true);
     expect(b1LowerA.some((e) => e.id === "cg_leg_press")).toBe(true);
     expect(b1LowerA.some((e) => e.id === "cg_goblet_squat")).toBe(false);
-    expect(b1UpperB.some((e) => e.id === "cg_cable_fly")).toBe(true);
+    expect(b1UpperB.some((e) => e.id === "cg_db_fly")).toBe(true);
+    expect(b1UpperB.some((e) => e.id === "cg_cable_fly")).toBe(false);
     expect(b1UpperB.some((e) => e.id === "cg_pushups_deficit")).toBe(false);
     expect(b1LowerB.some((e) => e.id === "cg_goblet_squat")).toBe(true);
     expect(b1LowerB.some((e) => e.id === "cg_bench_hip_thrust")).toBe(true);

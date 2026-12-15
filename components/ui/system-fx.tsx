@@ -338,25 +338,27 @@ export const useSystemFxStore = create<SystemFxState>((set, get) => ({
   },
 
   dismissArise: () => {
+    const dismissedId = get().ariseQueue[0]?.id;
     set((s) => {
-      const [, ...rest] = s.ariseQueue;
+      const rest = dismissedId
+        ? s.ariseQueue.filter((item) => item.id !== dismissedId)
+        : s.ariseQueue.slice(1);
       return {
         ariseQueue: rest,
         ariseModal: rest[0] ?? null,
       };
     });
-    useMonarchStore.getState().shiftArise();
+    if (dismissedId) {
+      useMonarchStore.getState().dismissAriseById(dismissedId);
+    } else {
+      useMonarchStore.getState().shiftArise();
+    }
     triggerBreathGapIfQueued(set, get);
   },
 
   claimAllArise: () => {
     set({ ariseQueue: [], ariseModal: null });
-    const monarch = useMonarchStore.getState();
-    let safety = 0;
-    while ((monarch.ariseQueue?.length ?? 0) > 0 && safety < 24) {
-      monarch.shiftArise();
-      safety += 1;
-    }
+    useMonarchStore.getState().clearAriseQueue();
     triggerBreathGapIfQueued(set, get);
   },
 
@@ -952,7 +954,7 @@ function AriseBody({
     emitVfx({
       kind: "shadow_arise",
       tone: "violet",
-      label: modal.name.toUpperCase(),
+      label: (modal.name ?? "SHADOW").toUpperCase(),
     });
   };
 
@@ -1001,14 +1003,14 @@ function AriseBody({
 
         <div className="space-y-1">
           <p className="font-[family-name:var(--font-rajdhani)] text-xs font-bold uppercase tracking-widest text-[var(--text-secondary)]">
-            {sanitizeToAsciiSystemText(modal.title)} ·{" "}
+            {sanitizeToAsciiSystemText(modal.title ?? "SHADOW EXTRACTION")} ·{" "}
             <span className="text-[var(--omad-accent,var(--purple))]">{gradeLabel}</span>
           </p>
           <h2
             className="font-[family-name:var(--font-rajdhani)] text-3xl font-bold uppercase tracking-[0.14em] text-[var(--text-primary)]"
             style={{ textShadow: "0 1px 10px rgba(var(--sys-rgb), 0.45)" }}
           >
-            {modal.name}
+            {modal.name ?? "SHADOW"}
           </h2>
         </div>
 
@@ -1274,6 +1276,7 @@ export function SystemFxOverlay() {
   const auraRgb = rankAuraRgb(lvl.rank.title);
 
   const initializedRef = useRef(false);
+  const syncingShadowsRef = useRef(false);
   const prevLevelRef = useRef<number | null>(null);
   const prevRankRef = useRef<string | null>(null);
   const lastCueKeyRef = useRef<string>("");
@@ -1292,32 +1295,38 @@ export function SystemFxOverlay() {
 
   useEffect(() => {
     const syncShadowExtractions = (state: ReturnType<typeof useMonarchStore.getState>) => {
-      const fx = useSystemFxStore.getState();
-      const persistedQueue = state.ariseQueue ?? [];
-      if (persistedQueue.length > 0) {
-        fx.enqueueAriseBatch(
-          persistedQueue.map((item) => ({
-            id: item.id,
-            name: item.name,
-            title: item.title,
-            subtitle: item.subtitle,
-            reason: item.subtitle,
-          }))
-        );
-      }
+      if (syncingShadowsRef.current) return;
+      syncingShadowsRef.current = true;
+      try {
+        const fx = useSystemFxStore.getState();
+        const persistedQueue = state.ariseQueue ?? [];
+        if (persistedQueue.length > 0) {
+          fx.enqueueAriseBatch(
+            persistedQueue.map((item) => ({
+              id: item.id,
+              name: item.name,
+              title: item.title,
+              subtitle: item.subtitle,
+              reason: item.subtitle,
+            }))
+          );
+        }
 
-      const extraction = evaluateShadowExtractions(state);
-      if (extraction.newlyUnlocked.length > 0) {
-        const claimed = useMonarchStore.getState().claimShadowExtractions();
-        const batch = claimed.length > 0 ? claimed : extraction.newlyUnlocked;
-        fx.enqueueAriseBatch(
-          batch.map((item) => ({
-            id: item.id,
-            name: item.name,
-            title: item.title,
-            reason: item.reason,
-          }))
-        );
+        const extraction = evaluateShadowExtractions(state);
+        if (extraction.newlyUnlocked.length > 0) {
+          const claimed = useMonarchStore.getState().claimShadowExtractions();
+          const batch = claimed.length > 0 ? claimed : extraction.newlyUnlocked;
+          fx.enqueueAriseBatch(
+            batch.map((item) => ({
+              id: item.id,
+              name: item.name,
+              title: item.title,
+              reason: item.reason,
+            }))
+          );
+        }
+      } finally {
+        syncingShadowsRef.current = false;
       }
     };
 

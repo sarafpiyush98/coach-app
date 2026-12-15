@@ -1708,6 +1708,64 @@ describe("Monarch v2.8 Gamification Engine", () => {
     expect(useMonarchStore.getState().claimShadowExtractions()).toEqual([]);
   });
 
+  it("extracts shadows atomically under synchronous store subscribers and dismisses/clears ariseQueue cleanly", () => {
+    useMonarchStore.setState({
+      hasHydrated: true,
+      extractedShadowIds: ["igris"],
+      ariseQueue: [],
+      legacyWorkouts: 10,
+      lateNightsSaved: 0,
+      weightEma: 112,
+      benchBest: { weightKg: 50, reps: 10, e1rm: 67 },
+    });
+
+    // Mirror SystemFxOverlay synchronous subscriber that claims newly unlocked shadows on any store update
+    let subscriberCalls = 0;
+    const unsub = useMonarchStore.subscribe((state) => {
+      subscriberCalls += 1;
+      const evaluation = evaluateShadowExtractions(state);
+      if (evaluation.newlyUnlocked.length > 0) {
+        useMonarchStore.getState().claimShadowExtractions();
+      }
+    });
+
+    try {
+      // Trigger extraction (10+ workouts -> iron) while subscriber is active; must not recurse or duplicate
+      useMonarchStore.setState({ lateNightsSaved: 1 });
+
+      const after = useMonarchStore.getState();
+      expect(subscriberCalls).toBeLessThan(10);
+      expect(after.extractedShadowIds).toContain("iron");
+      expect(after.ariseQueue?.filter((item) => item.id === "iron")).toHaveLength(1);
+
+      // enqueueArise deduplicates repeated shadow IDs
+      after.enqueueArise({
+        id: "iron",
+        name: "IRON",
+        title: "2nd Shadow · Ironclad Shield",
+        subtitle: "Duplicate push should be ignored",
+      });
+      expect(useMonarchStore.getState().ariseQueue?.filter((item) => item.id === "iron")).toHaveLength(1);
+
+      // dismissAriseById removes all matching entries atomically without re-triggering extraction
+      useMonarchStore.setState({
+        ariseQueue: [
+          { id: "iron", name: "IRON", title: "2nd Shadow", subtitle: "dup 1" },
+          { id: "iron", name: "IRON", title: "2nd Shadow", subtitle: "dup 2" },
+          { id: "greed", name: "GREED", title: "3rd Shadow", subtitle: "next" },
+        ],
+      });
+      useMonarchStore.getState().dismissAriseById("iron");
+      expect(useMonarchStore.getState().ariseQueue?.map((item) => item.id)).toEqual(["greed"]);
+
+      // clearAriseQueue empties the persisted queue atomically
+      useMonarchStore.getState().clearAriseQueue();
+      expect(useMonarchStore.getState().ariseQueue).toEqual([]);
+    } finally {
+      unsub();
+    }
+  });
+
   it("computes Weekly Sovereign Debrief metrics, banner prompt windows, and dismissal", () => {
     const prev = useMonarchStore.getState();
     const days: Record<string, DayRecord> = {

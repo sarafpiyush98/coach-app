@@ -660,6 +660,8 @@ export interface MonarchActions {
   clearStorageError: () => void;
   enqueueArise: (payload: ArisePayload) => void;
   shiftArise: () => ArisePayload | null;
+  dismissAriseById: (id: string) => void;
+  clearAriseQueue: () => void;
   markStatusViewed: () => void;
   acknowledgeRankAndJob: (level: number, job: string) => void;
   logCaffeine: (mg: number, source?: string, targetDateKey?: string) => void;

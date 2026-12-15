@@ -407,6 +407,21 @@ const INITIAL_PERSISTED_STATE: MonarchPersistedState = {
   days: {},
 };
 
+function dedupeAriseQueue(queue: ArisePayload[] | undefined): ArisePayload[] {
+  if (!Array.isArray(queue) || queue.length === 0) return [];
+  const seen = new Set<string>();
+  const out: ArisePayload[] = [];
+  for (const item of queue) {
+    if (!item || typeof item !== "object") continue;
+    const id = typeof item.id === "string" ? item.id.trim() : "";
+    const name = typeof item.name === "string" ? item.name.trim() : "";
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    out.push(item);
+  }
+  return out;
+}
+
 export function computeMinimumEarnedXpFromDays(days: Record<string, DayRecord>): number {
   let earnedXp = 0;
   for (const dt of Object.keys(days ?? {}).sort()) {
@@ -2994,24 +3009,29 @@ export const useMonarchStore = create<MonarchStore>()(
           igris: 1,
           ...(state.shadowGrades ?? {}),
         };
+        const newlyQueued: ArisePayload[] = [];
         for (const s of evaluation.newlyUnlocked) {
           const sid = s.id as ShadowId;
           if (!nextGrades[sid]) {
             nextGrades[sid] = 1;
           }
-          set((cur) => ({
-            ariseQueue: [
-              ...(cur.ariseQueue ?? []),
-              {
-                id: s.id,
-                name: s.name,
-                title: s.title,
-                subtitle: s.reason,
-              },
-            ],
-          }));
+          newlyQueued.push({
+            id: s.id,
+            name: s.name,
+            title: s.title,
+            subtitle: s.reason,
+          });
         }
-        set({ extractedShadowIds: merged, shadowGrades: nextGrades });
+        const nextAriseQueue = dedupeAriseQueue([
+          ...(state.ariseQueue ?? []),
+          ...newlyQueued,
+        ]);
+        // Single atomic state update prevents synchronous subscribers from re-entering claimShadowExtractions before extractedShadowIds is saved.
+        set({
+          extractedShadowIds: merged,
+          shadowGrades: nextGrades,
+          ariseQueue: nextAriseQueue,
+        });
         emitVfx({
           kind: "shadow_arise",
           tone: "violet",
@@ -3291,7 +3311,7 @@ export const useMonarchStore = create<MonarchStore>()(
 
       enqueueArise: (payload: ArisePayload) => {
         set((s) => ({
-          ariseQueue: [...(s.ariseQueue ?? []), payload],
+          ariseQueue: dedupeAriseQueue([...(s.ariseQueue ?? []), payload]),
         }));
       },
 
@@ -3301,6 +3321,16 @@ export const useMonarchStore = create<MonarchStore>()(
         const [first, ...rest] = queue;
         set({ ariseQueue: rest });
         return first;
+      },
+
+      dismissAriseById: (id: string) => {
+        set((s) => ({
+          ariseQueue: (s.ariseQueue ?? []).filter((item) => item?.id !== id),
+        }));
+      },
+
+      clearAriseQueue: () => {
+        set({ ariseQueue: [] });
       },
 
       markStatusViewed: () => {
@@ -6100,6 +6130,7 @@ export const useMonarchStore = create<MonarchStore>()(
             extractedShadowIds: Array.isArray(parsed.extractedShadowIds)
               ? parsed.extractedShadowIds
               : ["igris"],
+            ariseQueue: dedupeAriseQueue(parsed.ariseQueue),
             lastDebriefWeekKey:
               typeof parsed.lastDebriefWeekKey === "string"
                 ? parsed.lastDebriefWeekKey
@@ -6169,6 +6200,7 @@ export const useMonarchStore = create<MonarchStore>()(
         return {
           ...currentState,
           ...persisted,
+          ariseQueue: dedupeAriseQueue(persisted.ariseQueue),
           v4LedgerMigrated: persisted.v4LedgerMigrated === true,
           xpCurveMigratedV4: persisted.xpCurveMigratedV4 === true,
         };

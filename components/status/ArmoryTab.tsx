@@ -1,6 +1,7 @@
 "use client";
 
 import { Coins, Lock, Palette, Shield, Sparkles, Ticket } from "lucide-react";
+import { useSystemFxStore } from "@/components/ui/system-fx";
 import { useToastStore } from "@/components/ui/system-toast";
 import {
   SHADOW_GRADING_COSTS,
@@ -55,12 +56,10 @@ export function ArmoryTab({
   const ariseQueue = store.ariseQueue ?? [];
 
   function handleAriseAll() {
+    const hadQueue = (useMonarchStore.getState().ariseQueue?.length ?? 0) > 0;
     const claimed = store.claimShadowExtractions();
-    let drained = 0;
-    while (store.shiftArise()) {
-      drained += 1;
-    }
-    if (claimed.length > 0 || drained > 0) {
+    useSystemFxStore.getState().claimAllArise();
+    if (claimed.length > 0 || hadQueue) {
       haptic("seal");
       playShadowArise();
       addToast({
